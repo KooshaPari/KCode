@@ -121,9 +121,15 @@ fn resume_command_with_context(
     default_kind: &str,
     session_id: &str,
 ) -> crate::terminal_launch::TerminalCommand {
-    let (program, args) = match client_kcode_home_for_spawn(context) {
-        Some(home) => forward_kcode_home_for_spawn_with(exe.to_path_buf(), args, Some(&home)),
-        None => forward_kcode_home_for_spawn(exe.to_path_buf(), args),
+    let (program, args) = if context.client_terminal_env.is_empty() {
+        // No requesting client snapshot: a server-owned spawn legitimately
+        // uses the server process's store root.
+        forward_kcode_home_for_spawn(exe.to_path_buf(), args)
+    } else {
+        // A client snapshot is authoritative. If it has no KCODE_HOME the
+        // client used its default store, so do not substitute the server's.
+        let home = client_kcode_home_for_spawn(context);
+        forward_kcode_home_for_spawn_with(exe.to_path_buf(), args, home.as_deref())
     };
     let wrapped = program.as_path() != exe;
     let command = crate::terminal_launch::TerminalCommand::new(program, args)
@@ -837,6 +843,28 @@ mod tests {
             assert_eq!(command.program, PathBuf::from(EXE));
             assert_eq!(command.args, resume_args());
         }
+    }
+
+    #[test]
+    fn client_snapshot_without_home_does_not_inherit_server_home() {
+        let _lock = crate::storage::lock_test_env();
+        let _guard = KcodeHomeGuard(std::env::var_os("KCODE_HOME"));
+        crate::env::set_var("KCODE_HOME", "/tmp/server-store");
+
+        let context = SessionSpawnContext::kind("swarm-agent")
+            .with_client_terminal_env(vec![("TMUX_PANE".to_string(), "%1".to_string())]);
+        let command = resume_command_with_context(
+            std::path::Path::new(EXE),
+            resume_args(),
+            "session title".to_string(),
+            &context,
+            "resume",
+            "ses-1",
+        );
+
+        assert_eq!(command.program, PathBuf::from(EXE));
+        assert_eq!(command.args, resume_args());
+        assert!(command.metadata_program.is_none());
     }
 
     #[test]
