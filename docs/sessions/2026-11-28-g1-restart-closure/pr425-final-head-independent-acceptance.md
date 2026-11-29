@@ -482,12 +482,31 @@ Exactly two crates have more than one env-mutating module in the same test binar
 
 | Crate | State | Handling |
 |---|---|---|
-| `jcode-terminal-launch` | two statics (`lib.rs:810`, `client_env_unset_tests.rs:8`) | fixed in #425 by lane `pr425-env-lock-3c43f1231` |
+| `jcode-terminal-launch` | two statics (`lib.rs:810`, `client_env_unset_tests.rs:8`) | **not yet fixed**: the first attempt `fc01401f8` was rejected by the reviewer and left 12 env-observing tests unlocked; a superseding fix is in flight on #425, durable class tracked in #434 |
 | `jcode-harness-api-server` | **no lock at all**; `lib.rs:558`, `:579` and `translate_tests.rs:87`, `:99-100`, `:2518` all mutate `KCODE_HOME`/`KCODE_RUNTIME_DIR` | filed as KooshaPari/KCode#431 |
 
 Issue #431 states the defect, cites the same class from review `6101785335`, and sets the acceptance bar at one crate-wide lock plus repeated ambient-shell passes. It deliberately stays out of #425 so that PR remains a terminal-env change rather than a repo-wide test-hygiene sweep. The `translate.rs:20` `Mutex` was checked and guards translation state, not the process environment, so it is not a counter-example.
 
-## Addendum 5 — the `CHANGES_REQUESTED` finding is fixed at `fc01401f8` (2026-11-29T06:53Z)
+## Addendum 5 — the `CHANGES_REQUESTED` finding: the `fc01401f8` fix was REJECTED (2026-11-29T06:53Z, corrected 2026-11-29T07:06Z)
+
+> **SUPERSEDED / CORRECTION (2026-11-29T07:06Z, [mac]).** The claim that this finding was "fixed at
+> `fc01401f8`" is **not true** and is retained below only as the historical record. The `fc01401f8`
+> change routed only the 6 direct env **mutators** through the lock. On re-verification at that exact
+> head, CodeRabbit did **not** mark the finding addressed (review comment `4730394217`, review
+> `6101817062`, state `COMMENTED`):
+>
+> > In `crates/jcode-terminal-launch/src/lib.rs`, Line 1419, `no_terminal_available_returns_ok_false`
+> > does not acquire the lock. Its call to `spawn_command_in_new_terminal_with` reads `KCODE_TERMINAL`
+> > and other ambient variables while `EnvBaseline` can modify them in another test... I could not
+> > mark the finding as addressed yet.
+>
+> Coordinator measurement at `fc01401f8` found **6 tests hold the lock and 12 do not** but still
+> call env-observing entry points, including `no_terminal_available_returns_ok_false` at `lib.rs:1419`.
+> The real defect class is that a test which **observes** process env through production code races a
+> mutator exactly as badly as a second mutator; the rule is that every test which mutates **or
+> observes** process env must hold the one crate-wide lock. A superseding fix is in flight on PR #425;
+> the durable class is tracked in issue #434. This addendum now records the **rejection**, not a
+> resolution, and **no SHA here resolves the finding**.
 
 ### The finding, verbatim (comment `4730365135`, review `6101785335`)
 
@@ -503,7 +522,7 @@ declarations in one test binary are two different mutexes and serialize nothing.
 a prior lane's "34/37 in an ambient herdr shell, 37/37 under `env -u`" measurement, which had been
 recorded as ambient contamination. It was not contamination; it was this defect.
 
-### The fix — option 1, one crate-wide lock (commit `fc01401f8`)
+### The fix — option 1, one crate-wide lock (commit `fc01401f8`) — SUPERSEDED (routed mutators only)
 
 3 files, **+110/−45**, single commit, scoped staging verified with `git diff --cached --name-only`:
 
