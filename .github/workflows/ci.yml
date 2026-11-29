@@ -894,6 +894,24 @@ jobs:
             "$(rustup which cargo)" test --target ${{ matrix.target }} \
             -p jcode-provider-core --lib -- --nocapture
 
+      # No step above covers this crate: `cargo test --lib --bins --no-run`
+      # compiles the default member only and never runs, and this crate is not in
+      # the cohort allowlist. Its library tests were therefore compiled past and
+      # executed on no platform, including the env-isolation tests added to prove
+      # the fix in #425.
+      - name: Run jcode-terminal-launch lib tests
+        shell: bash
+        run: |
+          # 1800s for the same reason as the retention-readiness cohort: this
+          # harness is not pre-built by the `--no-run` step, so its first compile
+          # happens here. The tests themselves finish in well under a second.
+          # `--test-threads=1` because the crate's env tests mutate process env
+          # and share one crate-wide lock; sequential execution keeps a single
+          # failure from colouring the rest of the binary.
+          python3 .github/scripts/run_with_timeout.py 1800 \
+            "$(rustup which cargo)" test --target ${{ matrix.target }} \
+            -p jcode-terminal-launch --lib -- --nocapture --test-threads=1
+
       - name: Compile integration test binaries
         shell: bash
         # Build the integration-test binaries up front (not counted against the
