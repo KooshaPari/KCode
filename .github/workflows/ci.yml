@@ -1198,10 +1198,21 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install probe shells
+        # Why the retries and --no-install-recommends: on master 03ff9baf7
+        # (2026-11-29T08:53:59Z) this step failed with `E: Failed to fetch
+        # .../xsel_1.2.1-1build1_amd64v3.deb  Could not wait for server fd -
+        # select (11: Resource temporarily unavailable)` and exit 100. Nothing
+        # was wrong with the commit: the identical job passed on the PR head
+        # and on the three master pushes before it, so a single mirror stall
+        # was enough to redden master. Acquire::Retries rides out that stall.
+        # xsel was only being pulled as a fish Recommends and the shell probes
+        # below never use it, so skipping Recommends shrinks the fetch surface
+        # to the two packages this job actually needs.
         run: |
           if ! command -v fish >/dev/null 2>&1 || ! command -v zsh >/dev/null 2>&1; then
             if command -v apt-get >/dev/null 2>&1; then
-              sudo apt-get update && sudo apt-get install -y fish zsh
+              sudo apt-get update -o Acquire::Retries=5
+              sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 fish zsh
             else
               sudo dnf install -y fish zsh
             fi
