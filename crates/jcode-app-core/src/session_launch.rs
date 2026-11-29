@@ -44,7 +44,11 @@ pub struct SessionSpawnContext {
     /// the spawn (tmux/zellij/kitty/DISPLAY/...). Re-exported to spawn/focus
     /// hooks so the new window lands in the client's terminal instead of the
     /// server's stale startup env (#405).
-    pub client_terminal_env: Vec<(String, String)>,
+    ///
+    /// `None` means no snapshot is attached (a server-owned spawn). `Some`,
+    /// including `Some(vec![])`, means an attached snapshot is authoritative:
+    /// a key it omits must be removed from the child, never inherited (#425).
+    pub client_terminal_env: Option<Vec<(String, String)>>,
 }
 
 impl SessionSpawnContext {
@@ -52,7 +56,7 @@ impl SessionSpawnContext {
         Self {
             kind: Some(kind.into()),
             extra_env: Vec::new(),
-            client_terminal_env: Vec::new(),
+            client_terminal_env: None,
         }
     }
 
@@ -62,8 +66,14 @@ impl SessionSpawnContext {
     }
 
     /// Attach the requesting client's terminal env snapshot (#405).
-    pub fn with_client_terminal_env(mut self, env: Vec<(String, String)>) -> Self {
-        self.client_terminal_env = env;
+    ///
+    /// Accepts a bare `Vec` (an attached snapshot) or an `Option` so callers
+    /// can express "no client snapshot" distinctly from "attached but empty".
+    pub fn with_client_terminal_env(
+        mut self,
+        env: impl Into<Option<Vec<(String, String)>>>,
+    ) -> Self {
+        self.client_terminal_env = env.into();
         self
     }
 
@@ -79,8 +89,8 @@ impl SessionSpawnContext {
         for (key, value) in &self.extra_env {
             command = command.spawn_env(key.clone(), value.clone());
         }
-        if !self.client_terminal_env.is_empty() {
-            command = command.client_terminal_env(self.client_terminal_env.clone());
+        if let Some(env) = &self.client_terminal_env {
+            command = command.client_terminal_env(env.clone());
         }
         command
     }
@@ -104,6 +114,7 @@ fn kcode_home_env_value() -> Option<String> {
 fn client_kcode_home_for_spawn(context: &SessionSpawnContext) -> Option<String> {
     context
         .client_terminal_env
+        .as_deref()?
         .iter()
         .find(|(key, _)| key == "KCODE_HOME")
         .map(|(_, value)| value.clone())
@@ -121,7 +132,7 @@ fn resume_command_with_context(
     default_kind: &str,
     session_id: &str,
 ) -> crate::terminal_launch::TerminalCommand {
-    let (program, args) = if context.client_terminal_env.is_empty() {
+    let (program, args) = if context.client_terminal_env.is_none() {
         // No requesting client snapshot: a server-owned spawn legitimately
         // uses the server process's store root.
         forward_kcode_home_for_spawn(exe.to_path_buf(), args)
@@ -416,7 +427,7 @@ pub fn spawn_selfdev_in_new_terminal_with_context(
         focus_session_window_best_effort_with_env(
             session_id,
             &selfdev_title,
-            &context.client_terminal_env,
+            context.client_terminal_env.as_deref().unwrap_or(&[]),
         );
     }
     Ok(spawned)
@@ -817,7 +828,38 @@ mod tests {
             assert_eq!(command.program, PathBuf::from(EXE));
             assert_eq!(command.args, resume_args());
         }
-        assert_eq!(command.client_terminal_env, context.client_terminal_env);
+        assert_eq!(
+            context.client_terminal_env.as_deref(),
+            Some(command.client_terminal_env.as_slice())
+        );
+        assert!(command.client_terminal_env_attached);
+    }
+
+    #[test]
+    fn empty_attached_snapshot_is_authoritative_and_suppresses_server_prefix() {
+        let _lock = crate::storage::lock_test_env();
+        let _guard = KcodeHomeGuard(std::env::var_os("KCODE_HOME"));
+        crate::env::set_var("KCODE_HOME", "/tmp/server-store");
+
+        let context = SessionSpawnContext::kind("swarm-agent").with_client_terminal_env(Vec::new());
+        let command = resume_command_with_context(
+            std::path::Path::new(EXE),
+            resume_args(),
+            "session title".to_string(),
+            &context,
+            "resume",
+            "ses-1",
+        );
+
+        assert_eq!(
+            context.client_terminal_env.as_deref(),
+            Some(&[][..]),
+            "an attached-but-empty snapshot must not collapse into no snapshot"
+        );
+        assert_eq!(command.program, PathBuf::from(EXE));
+        assert_eq!(command.args, resume_args());
+        assert!(command.client_terminal_env_attached);
+        assert!(command.metadata_program.is_none());
     }
 
     #[test]

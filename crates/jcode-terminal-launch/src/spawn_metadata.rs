@@ -103,6 +103,27 @@ pub fn apply_client_terminal_env(cmd: &mut Command, env: &[(String, String)]) {
     }
 }
 
+/// Apply the client snapshot to a spawn command only when one is attached.
+///
+/// An attached snapshot is authoritative even when it is empty: every known
+/// key is removed, so a client that reported no store root must not inherit
+/// the server's `KCODE_HOME` (#425).
+pub(crate) fn apply_client_terminal_env_for_spawn(cmd: &mut Command, command: &TerminalCommand) {
+    if command.client_terminal_env_attached {
+        apply_client_terminal_env(cmd, &command.client_terminal_env);
+    }
+}
+
+/// Apply the `KCODE_SPAWN_*` metadata env plus the authoritative client
+/// snapshot to a spawn command. Shared by the hook and built-in spawn paths so
+/// a snapshot-attached spawn always removes keys it did not report (#425).
+pub(crate) fn apply_spawn_metadata(cmd: &mut Command, command: &TerminalCommand, cwd: &Path) {
+    for (key, value) in spawn_metadata_env(command, cwd) {
+        cmd.env(key, value);
+    }
+    apply_client_terminal_env_for_spawn(cmd, command);
+}
+
 /// The `KCODE_SPAWN_*` metadata env exported to spawn hooks and to terminals
 /// launched by the built-in fallback:
 ///

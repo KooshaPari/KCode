@@ -34,6 +34,11 @@ pub struct TerminalCommand {
     /// and are also exported under a `KCODE_CLIENT_*` prefix so spawn/focus
     /// hooks can target the terminal the user is actually attached to (#405).
     pub client_terminal_env: Vec<(String, String)>,
+    /// Whether `client_terminal_env` is an attached snapshot rather than "no
+    /// snapshot". Attached is authoritative even when empty, in which case
+    /// every known key is removed from the child instead of inheriting the
+    /// server's value (#425).
+    pub client_terminal_env_attached: bool,
 }
 
 impl TerminalCommand {
@@ -48,6 +53,7 @@ impl TerminalCommand {
             session_id: None,
             extra_env: Vec::new(),
             client_terminal_env: Vec::new(),
+            client_terminal_env_attached: false,
         }
     }
 
@@ -88,16 +94,19 @@ impl TerminalCommand {
     /// requesting client is attached to instead of the server's stale env.
     pub fn client_terminal_env(mut self, env: Vec<(String, String)>) -> Self {
         self.client_terminal_env = env;
+        self.client_terminal_env_attached = true;
         self
     }
 }
 
 mod spawn_metadata;
 
-use spawn_metadata::spawn_metadata_env;
 pub use spawn_metadata::{
     CLIENT_TERMINAL_ENV_VARS, apply_client_terminal_env, snapshot_client_terminal_env,
 };
+use spawn_metadata::{apply_client_terminal_env_for_spawn, apply_spawn_metadata};
+#[cfg(test)]
+use spawn_metadata::spawn_metadata_env;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpawnAttempt {
@@ -524,9 +533,7 @@ pub fn build_hook_spawn_command(
     if command.fresh_spawn {
         cmd.env("KCODE_FRESH_SPAWN", "1");
     }
-    for (key, value) in spawn_metadata_env(command, cwd) {
-        cmd.env(key, value);
-    }
+    apply_spawn_metadata(&mut cmd, command, cwd);
     Ok(cmd)
 }
 
@@ -545,7 +552,8 @@ fn build_spawn_command(term: &str, command: &TerminalCommand, cwd: &Path) -> Opt
         #[cfg(unix)]
         "herdr" => {
             let program_line = shell_command(&command_parts(command));
-            if let Some(hc) = herdr_runtime::hc_run_command(command, cwd) {
+            if let Some(mut hc) = herdr_runtime::hc_run_command(command, cwd) {
+                apply_client_terminal_env_for_spawn(&mut hc, command);
                 return Some(hc);
             }
             cmd = herdr_runtime::legacy_herdr_spawn(command, cwd, &program_line);
@@ -683,9 +691,7 @@ fn build_spawn_command(term: &str, command: &TerminalCommand, cwd: &Path) -> Opt
     // inside (shells, multiplexers) can also see why the window was opened.
     // Note: terminals launched indirectly (macOS `open`/`osascript` paths) do
     // not inherit this env, matching the existing KCODE_FRESH_SPAWN caveat.
-    for (key, value) in spawn_metadata_env(command, cwd) {
-        cmd.env(key, value);
-    }
+    apply_spawn_metadata(&mut cmd, command, cwd);
 
     Some(cmd)
 }
@@ -790,6 +796,9 @@ fn macos_terminal_applescript(command: &TerminalCommand, cwd: &Path) -> String {
     format!("tell application \"Terminal\"\n    activate\n    do script \"{escaped}\"\nend tell")
 }
 
+#[cfg(all(test, unix))]
+#[path = "client_env_unset_tests.rs"]
+mod client_env_unset_tests;
 #[cfg(test)]
 #[path = "windows_portable_tests.rs"]
 mod windows_portable_tests;

@@ -54,14 +54,13 @@ fn spawn_admission_lock(swarm_id: &str) -> Arc<Mutex<()>> {
 async fn client_terminal_env_for_session(
     session_id: &str,
     client_connections: &ClientConnections,
-) -> Vec<(String, String)> {
+) -> Option<Vec<(String, String)>> {
     let connections = client_connections.read().await;
     connections
         .values()
-        .filter(|info| info.session_id == session_id && !info.terminal_env.is_empty())
+        .filter(|info| info.session_id == session_id)
         .max_by_key(|info| info.last_seen)
         .map(|info| info.terminal_env.clone())
-        .unwrap_or_default()
 }
 
 fn create_visible_spawn_session(
