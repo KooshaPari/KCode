@@ -57,6 +57,11 @@ def is_test_rust_file(path: Path) -> bool:
         # middle (`lifecycle_tests_live_smoke.rs`), which none of the suffix
         # rules above can see, so the split would be counted as production.
         or "_tests_" in stem
+        # A sibling test-support module (e.g. `foo_test_support.rs`) that is
+        # declared behind `#[cfg(test)] mod` carries the singular `_test_`
+        # marker; without this rule it is counted as production even though it
+        # never compiles outside tests.
+        or "_test_" in stem
     )
 
 
