@@ -7,18 +7,7 @@ use crate::external_auth::{
 };
 use crate::provider_catalog::{self, resolve_login_selection, resolve_openai_compatible_profile};
 use std::collections::HashSet;
-use std::sync::{Mutex, OnceLock};
 use tempfile::TempDir;
-
-static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-
-fn lock_env() -> std::sync::MutexGuard<'static, ()> {
-    let mutex = ENV_LOCK.get_or_init(|| Mutex::new(()));
-    match mutex.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
 
 #[test]
 #[allow(deprecated)]
@@ -91,7 +80,7 @@ fn novita_cli_aliases_select_the_builtin_profile() {
     reason = "test env locks intentionally stay held across provider init to isolate process-global auth env"
 )]
 async fn explicit_anthropic_api_choice_pins_api_key_over_available_oauth() {
-    let _guard = lock_env();
+    let _guard = crate::cli::test_env_lock::acquire();
     let _env_guard = crate::storage::lock_test_env();
     let dir = TempDir::new().expect("temp dir");
     let keys = [
@@ -162,7 +151,7 @@ async fn explicit_anthropic_api_choice_pins_api_key_over_available_oauth() {
     reason = "test env locks intentionally stay held across provider init to isolate process-global auth env"
 )]
 async fn explicit_openai_api_choice_overrides_configured_compatible_default() {
-    let _guard = lock_env();
+    let _guard = crate::cli::test_env_lock::acquire();
     let _env_guard = crate::storage::lock_test_env();
     let dir = TempDir::new().expect("temp dir");
     let keys = [
@@ -282,7 +271,7 @@ fn test_auto_init_login_selection_preserves_order() {
 
 #[test]
 fn test_init_provider_jcode_delegates_runtime_profile_to_wrapper() {
-    let _guard = lock_env();
+    let _guard = crate::cli::test_env_lock::acquire();
     let _env_guard = crate::storage::lock_test_env();
     // Sandbox KCODE_HOME: with the real home, persisted auth/credential state
     // (e.g. a pinned anthropic api-key route) re-pins KCODE_RUNTIME_PROVIDER
@@ -339,7 +328,7 @@ fn test_init_provider_jcode_delegates_runtime_profile_to_wrapper() {
 
 #[test]
 fn test_openai_compatible_profile_overrides() {
-    let _guard = lock_env();
+    let _guard = crate::cli::test_env_lock::acquire();
     let keys = [
         "KCODE_OPENAI_COMPAT_API_BASE",
         "KCODE_OPENAI_COMPAT_API_KEY_NAME",
@@ -379,7 +368,7 @@ fn test_openai_compatible_profile_overrides() {
 
 #[test]
 fn test_openai_compatible_profile_rejects_invalid_overrides() {
-    let _guard = lock_env();
+    let _guard = crate::cli::test_env_lock::acquire();
     let keys = [
         "KCODE_OPENAI_COMPAT_API_BASE",
         "KCODE_OPENAI_COMPAT_API_KEY_NAME",
@@ -609,7 +598,7 @@ fn auth_integration_registry_matches_cli_choice_runtime_wiring() {
 
 #[test]
 fn resolved_profile_default_model_uses_openai_compatible_override() {
-    let _guard = lock_env();
+    let _guard = crate::cli::test_env_lock::acquire();
     let _env_guard = crate::storage::lock_test_env();
     let saved: Vec<(String, Option<String>)> = [
         "KCODE_OPENAI_COMPAT_API_BASE",
@@ -644,7 +633,7 @@ fn apply_login_provider_profile_env_keeps_an_explicit_named_profile() {
     // KCODE_NAMED_PROVIDER_PROFILE before probing, so the probe evaluated the
     // built-in generic openai-compatible slot and false-negatived every custom
     // named profile.
-    let _guard = lock_env();
+    let _guard = crate::cli::test_env_lock::acquire();
     let _env_guard = crate::storage::lock_test_env();
     let saved: Vec<(String, Option<String>)> = [
         "KCODE_OPENROUTER_API_BASE",
@@ -689,7 +678,7 @@ fn apply_login_provider_profile_env_keeps_an_explicit_named_profile() {
 
 #[test]
 fn apply_login_provider_profile_env_preserves_compatible_profile_for_auto_spawn() {
-    let _guard = lock_env();
+    let _guard = crate::cli::test_env_lock::acquire();
     let _env_guard = crate::storage::lock_test_env();
     let saved: Vec<(String, Option<String>)> = [
         "KCODE_OPENROUTER_API_BASE",
@@ -777,7 +766,7 @@ fn apply_login_provider_profile_env_preserves_compatible_profile_for_auto_spawn(
 )]
 async fn init_provider_for_ollama_reapplies_local_compat_runtime_env_after_disabling_subscription_mode()
  {
-    let _guard = lock_env();
+    let _guard = crate::cli::test_env_lock::acquire();
     let _env_guard = crate::storage::lock_test_env();
     let dir = TempDir::new().expect("temp dir");
     let saved: Vec<(String, Option<String>)> = [
@@ -856,7 +845,7 @@ async fn init_provider_for_ollama_reapplies_local_compat_runtime_env_after_disab
     reason = "test env locks intentionally stay held across provider init to isolate process-global runtime env"
 )]
 async fn auto_provider_uses_config_default_named_no_auth_provider() {
-    let _guard = lock_env();
+    let _guard = crate::cli::test_env_lock::acquire();
     let _env_guard = crate::storage::lock_test_env();
     let dir = TempDir::new().expect("temp dir");
     let saved: Vec<(String, Option<String>)> = [
@@ -955,7 +944,7 @@ id = "llama3.1:8b"
     reason = "test env locks intentionally stay held across provider init to isolate process-global auth env"
 )]
 async fn auto_provider_noninteractive_skips_untrusted_external_auth_instead_of_blocking() {
-    let _guard = lock_env();
+    let _guard = crate::cli::test_env_lock::acquire();
     let _env_guard = crate::storage::lock_test_env();
     let dir = TempDir::new().expect("temp dir");
     let saved: Vec<(String, Option<String>)> = [
@@ -1055,7 +1044,7 @@ async fn auto_provider_noninteractive_skips_untrusted_external_auth_instead_of_b
 
 #[test]
 fn pending_external_auth_review_candidates_include_shared_and_legacy_sources() {
-    let _guard = lock_env();
+    let _guard = crate::cli::test_env_lock::acquire();
     let _env_guard = crate::storage::lock_test_env();
     let dir = TempDir::new().expect("temp dir");
     let prev_home = std::env::var_os("KCODE_HOME");
