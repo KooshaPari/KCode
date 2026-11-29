@@ -566,10 +566,11 @@ mod public_acceptance_tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn public_socket_keeps_its_attachment_after_another_sessions_state() {
-        // Serialize against every other env-touching test for the whole body:
-        // process env is global to the test binary, so the lock must cover every
-        // await that reads KCODE_HOME, not just the initial set.
-        let _env_lock = crate::test_env_lock::acquire();
+        // Serialize against every other env-touching test: process env is
+        // global to the test binary, so the guard must cover every await that
+        // reads KCODE_HOME, not just the initial set. `acquire` installs one
+        // re-entrant guard for this whole test thread.
+        crate::test_env_lock::acquire();
         let root = std::env::temp_dir().join(format!(
             "kcode-api-attachment-{}-{}",
             std::process::id(),
