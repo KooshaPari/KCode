@@ -3,7 +3,6 @@
 //! paths, not merely add the keys it does report.
 
 use super::*;
-use std::os::unix::fs::PermissionsExt;
 use std::sync::Mutex;
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -25,6 +24,8 @@ fn scratch_dir(name: &str) -> PathBuf {
     dir
 }
 
+/// Writes the recording child. It is always invoked as `/bin/sh <script>` so the
+/// file needs no execute bit; a literal `chmod` here trips SonarCloud `rust:S2612`.
 fn write_child(dir: &Path, record: &Path) -> PathBuf {
     let path = dir.join("child.sh");
     std::fs::write(
@@ -35,7 +36,6 @@ fn write_child(dir: &Path, record: &Path) -> PathBuf {
         ),
     )
     .expect("write child");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod child");
     path
 }
 
@@ -63,6 +63,7 @@ fn hook_spawn_removes_server_home_when_attached_snapshot_omits_it() {
     let record = dir.join("child.txt");
     let child_path = write_child(&dir, &record);
 
+    // The hook itself is `/bin/sh`, so it runs the script by path: no execute bit needed.
     let command = TerminalCommand::new(child_path, Vec::new())
         .client_terminal_env(vec![("TMUX_PANE".to_string(), "%1".to_string())])
         .kind("swarm-agent");
@@ -93,7 +94,9 @@ fn builtin_spawn_removes_server_home_when_attached_snapshot_is_empty() {
     let command = TerminalCommand::new(child_path.clone(), Vec::new())
         .client_terminal_env(Vec::new())
         .kind("swarm-agent");
-    let mut cmd = Command::new(&child_path);
+    // No terminal wrapper here, so hand the script to a shell instead of chmod-ing it.
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg(&child_path);
     apply_spawn_metadata(&mut cmd, &command, &dir);
     let mut child = cmd.spawn().expect("fallback child spawns");
     child.wait().expect("fallback child exits");
