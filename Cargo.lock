@@ -3591,20 +3591,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "jcode-hc-reporter"
+version = "0.1.0"
+
+[[package]]
 name = "jcode-herdr"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "jcode-hc-reporter",
  "serde_json",
  "tempfile",
  "tokio",
  "toml",
  "tracing",
 ]
-
-[[package]]
-name = "jcode-hc-reporter"
-version = "0.1.0"
 
 [[package]]
 name = "jcode-import-core"
