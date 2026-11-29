@@ -3,9 +3,7 @@
 //! paths, not merely add the keys it does report.
 
 use super::*;
-use std::sync::Mutex;
-
-static ENV_LOCK: Mutex<()> = Mutex::new(());
+use crate::test_env_lock;
 
 struct KcodeHomeGuard(Option<std::ffi::OsString>);
 
@@ -53,9 +51,7 @@ fn wait_for_file(path: &Path) -> String {
 
 #[test]
 fn hook_spawn_removes_server_home_when_attached_snapshot_omits_it() {
-    let _lock = ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _lock = test_env_lock::acquire();
     let _guard = KcodeHomeGuard(std::env::var_os("KCODE_HOME"));
     unsafe { std::env::set_var("KCODE_HOME", "/tmp/server-store") };
 
@@ -81,9 +77,7 @@ fn hook_spawn_removes_server_home_when_attached_snapshot_omits_it() {
 
 #[test]
 fn builtin_spawn_removes_server_home_when_attached_snapshot_is_empty() {
-    let _lock = ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _lock = test_env_lock::acquire();
     let _guard = KcodeHomeGuard(std::env::var_os("KCODE_HOME"));
     unsafe { std::env::set_var("KCODE_HOME", "/tmp/server-store") };
 
@@ -111,9 +105,7 @@ fn builtin_spawn_removes_server_home_when_attached_snapshot_is_empty() {
 
 #[test]
 fn builtin_spawn_keeps_server_home_when_no_snapshot_attached() {
-    let _lock = ENV_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _lock = test_env_lock::acquire();
     let _guard = KcodeHomeGuard(std::env::var_os("KCODE_HOME"));
     unsafe { std::env::set_var("KCODE_HOME", "/tmp/server-store") };
 

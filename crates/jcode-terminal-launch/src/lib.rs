@@ -799,15 +799,16 @@ fn macos_terminal_applescript(command: &TerminalCommand, cwd: &Path) -> String {
 #[cfg(all(test, unix))]
 #[path = "client_env_unset_tests.rs"]
 mod client_env_unset_tests;
+#[cfg(all(test, unix))]
+pub(crate) mod test_env_lock;
 #[cfg(test)]
 #[path = "windows_portable_tests.rs"]
 mod windows_portable_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    #[cfg(unix)]
+    use crate::test_env_lock;
 
     #[test]
     fn client_terminal_env_replaces_inherited_identity_and_exports_aliases() {
@@ -888,11 +889,10 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn snapshot_client_terminal_env_captures_set_vars_only() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        unsafe {
-            std::env::set_var("ZELLIJ_SESSION_NAME", "snapshot-test");
-            std::env::remove_var("TMUX");
-        }
+        let _guard = test_env_lock::acquire();
+        let baseline =
+            test_env_lock::EnvBaseline::clear(&["TMUX", "ZELLIJ_SESSION_NAME", "HERDR_ENV"]);
+        baseline.set("ZELLIJ_SESSION_NAME", "snapshot-test");
         let snapshot = snapshot_client_terminal_env();
         assert!(
             snapshot
@@ -900,29 +900,16 @@ mod tests {
                 .any(|(k, v)| k == "ZELLIJ_SESSION_NAME" && v == "snapshot-test")
         );
         assert!(!snapshot.iter().any(|(k, _)| k == "TMUX"));
-        unsafe {
-            std::env::remove_var("ZELLIJ_SESSION_NAME");
-        }
     }
 
     #[test]
     #[cfg(unix)]
     fn detected_resume_terminal_recognizes_ghostty_env() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        unsafe {
-            std::env::remove_var("HANDTERM_SESSION");
-            std::env::remove_var("HANDTERM_PID");
-            std::env::remove_var("KITTY_PID");
-            std::env::remove_var("WEZTERM_EXECUTABLE");
-            std::env::remove_var("WEZTERM_PANE");
-            std::env::remove_var("ALACRITTY_WINDOW_ID");
-            std::env::set_var("GHOSTTY_RESOURCES_DIR", "/tmp/ghostty");
-        }
+        let _guard = test_env_lock::acquire();
+        let baseline = test_env_lock::EnvBaseline::clear(test_env_lock::TERMINAL_DETECTION_KEYS);
+        baseline.set("GHOSTTY_RESOURCES_DIR", "/tmp/ghostty");
         #[cfg(target_os = "macos")]
         assert_eq!(detected_resume_terminal().as_deref(), Some("ghostty"));
-        unsafe {
-            std::env::remove_var("GHOSTTY_RESOURCES_DIR");
-        }
     }
 
     #[test]
@@ -1038,11 +1025,8 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn missing_tmux_binary_falls_back_to_detected_emulator() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        let previous_terminal = std::env::var_os("KCODE_TERMINAL");
-        unsafe {
-            std::env::remove_var("KCODE_TERMINAL");
-        }
+        let _guard = test_env_lock::acquire();
+        let _baseline = test_env_lock::EnvBaseline::clear(test_env_lock::TERMINAL_DETECTION_KEYS);
         let command =
             TerminalCommand::new("/usr/local/bin/jcode", vec![]).client_terminal_env(vec![
                 (
@@ -1065,10 +1049,6 @@ mod tests {
                 }
             });
 
-        match previous_terminal {
-            Some(value) => unsafe { std::env::set_var("KCODE_TERMINAL", value) },
-            None => unsafe { std::env::remove_var("KCODE_TERMINAL") },
-        }
         assert!(matches!(result, Ok(true)));
         assert_eq!(attempts, vec!["tmux", "kitty"]);
     }
