@@ -95,11 +95,20 @@ impl HookEvent {
 ///
 /// Shared-server request handlers use this to keep lifecycle hooks scoped to
 /// the requesting pane instead of the environment inherited by the server.
-pub async fn with_client_terminal_env<F>(env: Vec<(String, String)>, future: F) -> F::Output
+pub async fn with_client_terminal_env<F>(env: Option<Vec<(String, String)>>, future: F) -> F::Output
 where
     F: std::future::Future,
 {
-    CLIENT_TERMINAL_ENV.scope(env, future).await
+    // `None` means no client snapshot is attached (a server-owned request): run
+    // outside the task-local scope so the hook process keeps the server-owned
+    // terminal environment and removes nothing. `Some(..)`, including an empty
+    // vec, is authoritative and is applied by the hook-process builder, which
+    // removes every tracked key first and then sets the snapshot's entries
+    // (#425: the absent-vs-explicit-empty distinction must survive this far).
+    match env {
+        Some(env) => CLIENT_TERMINAL_ENV.scope(env, future).await,
+        None => future.await,
+    }
 }
 
 /// The configured commands for `event`, in declaration order.
@@ -1050,7 +1059,7 @@ mod tests {
     #[tokio::test]
     async fn concurrent_client_terminal_environments_remain_isolated() {
         async fn pane_id(env: Vec<(String, String)>) -> Option<String> {
-            with_client_terminal_env(env, async {
+            with_client_terminal_env(Some(env), async {
                 let event = HookEvent::new("session_start");
                 let command = build_hook_process("hook", &event).unwrap();
                 command.get_envs().find_map(|(key, value)| {
@@ -1091,10 +1100,10 @@ mod tests {
         let run_for_pane = |tmux: &'static str, herdr: &'static str| {
             let script = script.clone();
             with_client_terminal_env(
-                vec![
+                Some(vec![
                     ("TMUX_PANE".to_string(), tmux.to_string()),
                     ("HERDR_PANE_ID".to_string(), herdr.to_string()),
-                ],
+                ]),
                 async move {
                     tokio::task::yield_now().await;
                     build_hook_process(&script.to_string_lossy(), &HookEvent::new("turn_start"))

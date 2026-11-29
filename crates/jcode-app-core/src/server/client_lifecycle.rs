@@ -595,17 +595,15 @@ pub(super) async fn handle_client(
 
     // Create a new session for this client
     let t0 = std::time::Instant::now();
-    let mut new_agent = crate::hooks::with_client_terminal_env(
-        active_terminal_env.clone().unwrap_or_default(),
-        async {
+    let mut new_agent =
+        crate::hooks::with_client_terminal_env(active_terminal_env.clone(), async {
             Agent::new_provisional_with_initial_working_dir(
                 Arc::clone(&provider),
                 registry.clone(),
                 Some(&initial_working_dir),
             )
-        },
-    )
-    .await;
+        })
+        .await;
     let agent_new_ms = t0.elapsed().as_millis();
 
     new_agent.set_memory_enabled(crate::config::config().features.memory);
@@ -1286,7 +1284,7 @@ pub(super) async fn handle_client(
                     &agent,
                     &client_event_tx,
                     &processing_done_tx,
-                    active_terminal_env.clone().unwrap_or_default(),
+                    active_terminal_env.clone(),
                     &SwarmStatusRefs {
                         members: &swarm_members,
                         swarms_by_id: &swarms_by_id,
@@ -1378,7 +1376,7 @@ pub(super) async fn handle_client(
                         &agent,
                         &client_event_tx,
                         &processing_done_tx,
-                        active_terminal_env.clone().unwrap_or_default(),
+                        active_terminal_env.clone(),
                         &SwarmStatusRefs {
                             members: &swarm_members,
                             swarms_by_id: &swarms_by_id,
@@ -1427,7 +1425,7 @@ pub(super) async fn handle_client(
                     continue;
                 }
                 crate::hooks::with_client_terminal_env(
-                    active_terminal_env.clone().unwrap_or_default(),
+                    active_terminal_env.clone(),
                     handle_clear_session(
                         id,
                         client_selfdev,
@@ -1679,7 +1677,7 @@ pub(super) async fn handle_client(
                     if target_mcp.is_existing_session {
                         let pre_resume_session_id = client_session_id.clone();
                         agent = crate::hooks::with_client_terminal_env(
-                            active_terminal_env.clone().unwrap_or_default(),
+                            active_terminal_env.clone(),
                             handle_resume_session(
                                 id,
                                 target_session_id.clone(),
@@ -1934,7 +1932,7 @@ pub(super) async fn handle_client(
                     }
                 }
                 agent = crate::hooks::with_client_terminal_env(
-                    active_terminal_env.clone().unwrap_or_default(),
+                    active_terminal_env.clone(),
                     handle_resume_session(
                         id,
                         session_id,
@@ -3202,7 +3200,7 @@ pub(super) async fn handle_client(
     // rather than just an Agent whose processing task was already aborted.
     let event_handle = if !continue_on_disconnect {
         let retained = crate::hooks::with_client_terminal_env(
-            active_terminal_env.clone().unwrap_or_default(),
+            active_terminal_env.clone(),
             cleanup_client_connection(
                 &sessions,
                 &client_session_id,
@@ -3298,7 +3296,7 @@ pub(super) async fn handle_client(
     }
 
     crate::hooks::with_client_terminal_env(
-        active_terminal_env.unwrap_or_default(),
+        active_terminal_env,
         cleanup_client_connection(
             &sessions,
             &client_session_id,
@@ -3432,9 +3430,10 @@ async fn start_processing_message(
     agent: &Arc<Mutex<Agent>>,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
     processing_done_tx: &mpsc::UnboundedSender<(u64, Result<()>, Option<String>)>,
-    client_terminal_env: Vec<(String, String)>,
+    client_terminal_env: impl Into<Option<Vec<(String, String)>>>,
     swarm: &SwarmStatusRefs<'_>,
 ) {
+    let client_terminal_env: Option<Vec<(String, String)>> = client_terminal_env.into();
     let ProcessingMessage {
         id,
         content,
