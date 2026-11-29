@@ -444,9 +444,10 @@ mod tests {
         assert!(!encoded.contains(&format!("id={}", "a".repeat(MAX_FIELD_BYTES + 1))));
 
         let app = "b".repeat(MAX_FIELD_BYTES);
-        assert!(encode(HcState::Working, None, &Record::new().app(app)).contains(
-            &format!("app={}", "b".repeat(MAX_FIELD_BYTES))
-        ));
+        assert!(
+            encode(HcState::Working, None, &Record::new().app(app))
+                .contains(&format!("app={}", "b".repeat(MAX_FIELD_BYTES)))
+        );
     }
 
     #[test]
