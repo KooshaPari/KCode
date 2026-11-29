@@ -1652,9 +1652,8 @@ pub(super) async fn handle_client(
                 ) {
                     agent.lock().await.set_system_prompt(prompt);
                 }
-                // Every Subscribe carries an authoritative snapshot. An empty
-                // snapshot must clear terminal vars inherited by the daemon
-                // rather than retaining a prior pane's values.
+                // An explicit empty snapshot clears inherited terminal vars;
+                // an absent snapshot keeps the server-owned fallback.
                 continue_on_disconnect = requested_continuation;
                 supports_pdf_panels = requested_pdf_panels;
                 active_terminal_env = terminal_env;
@@ -3431,9 +3430,10 @@ async fn start_processing_message(
     agent: &Arc<Mutex<Agent>>,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
     processing_done_tx: &mpsc::UnboundedSender<(u64, Result<()>, Option<String>)>,
-    client_terminal_env: Vec<(String, String)>,
+    client_terminal_env: impl Into<Option<Vec<(String, String)>>>,
     swarm: &SwarmStatusRefs<'_>,
 ) {
+    let client_terminal_env: Option<Vec<(String, String)>> = client_terminal_env.into();
     let ProcessingMessage {
         id,
         content,

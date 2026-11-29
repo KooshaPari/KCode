@@ -814,7 +814,7 @@ fn subscribe_request(working_dir: Option<&str>) -> Request {
         allow_session_takeover: false,
         crash_on_disconnect: false,
         continue_on_disconnect: false,
-        terminal_env: Vec::new(),
+        terminal_env: None,
     }
 }
 

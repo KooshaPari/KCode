@@ -101,7 +101,7 @@ impl Client {
             allow_session_takeover,
             crash_on_disconnect: false,
             continue_on_disconnect: false,
-            terminal_env: crate::terminal_launch::snapshot_client_terminal_env(),
+            terminal_env: Some(crate::terminal_launch::snapshot_client_terminal_env()),
         };
         let json = serde_json::to_string(&request)? + "\n";
         self.writer.write_all(json.as_bytes()).await?;

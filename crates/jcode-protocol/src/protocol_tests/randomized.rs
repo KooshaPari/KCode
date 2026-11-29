@@ -76,7 +76,7 @@ fn test_protocol_request_roundtrip_randomized_samples() -> Result<()> {
             allow_session_takeover,
             crash_on_disconnect,
             continue_on_disconnect,
-            terminal_env: Vec::new(),
+            terminal_env: None,
         };
         let decoded = parse_request_json(&serde_json::to_string(&req)?)?;
         let Request::Subscribe {

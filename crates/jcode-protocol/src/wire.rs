@@ -151,8 +151,10 @@ pub enum Request {
         /// Terminal-identifying env vars (tmux/zellij/kitty/DISPLAY/...) captured
         /// from the connecting client so the server can route spawn/focus hooks
         /// to the client's terminal instead of its own stale startup env (#405).
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        terminal_env: Vec<(String, String)>,
+        ///
+        /// `None` (absent) = no snapshot, server fallback; `Some([])` = explicit empty snapshot.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        terminal_env: Option<Vec<(String, String)>>,
     },
 
     /// Declare that this client is intentionally detaching before its transport

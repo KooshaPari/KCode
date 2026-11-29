@@ -152,7 +152,7 @@ mod transcript_routing_tests {
             last_seen,
             is_processing: false,
             current_tool_name: None,
-            terminal_env: Vec::new(),
+            terminal_env: None,
             disconnect_tx: mpsc::unbounded_channel().0,
         }
     }
