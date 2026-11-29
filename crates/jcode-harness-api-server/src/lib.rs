@@ -23,6 +23,9 @@ pub mod translate;
 #[cfg(all(test, unix))]
 mod stdio_tests;
 
+#[cfg(test)]
+pub(crate) mod test_env_lock;
+
 use anyhow::{Context, Result};
 use jcode_harness_api::{API_VERSION_MAJOR, ApiEvent, ErrorCode, ServerFrame};
 use serde_json::Value;
@@ -563,22 +566,21 @@ mod public_acceptance_tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn public_socket_keeps_its_attachment_after_another_sessions_state() {
-        // Scope the MutexGuard so it drops before the first .await point.
-        let (root, previous_home) = {
-            let _home_lock = translate::jcode_home_test_lock();
-            let root = std::env::temp_dir().join(format!(
-                "kcode-api-attachment-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            std::fs::create_dir_all(&root).unwrap();
-            let previous_home = std::env::var_os("KCODE_HOME");
-            unsafe { std::env::set_var("KCODE_HOME", &root) };
-            (root, previous_home)
-        };
+        // Serialize against every other env-touching test for the whole body:
+        // process env is global to the test binary, so the lock must cover every
+        // await that reads KCODE_HOME, not just the initial set.
+        let _env_lock = crate::test_env_lock::acquire();
+        let root = std::env::temp_dir().join(format!(
+            "kcode-api-attachment-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let previous_home = std::env::var_os("KCODE_HOME");
+        unsafe { std::env::set_var("KCODE_HOME", &root) };
         let _home_guard = JcodeHomeGuard(previous_home);
         let sessions = root.join("sessions");
         std::fs::create_dir_all(&sessions).unwrap();

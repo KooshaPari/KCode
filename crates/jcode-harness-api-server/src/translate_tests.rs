@@ -1,3 +1,4 @@
+use super::translate_test_support::{write_session_record, write_session_record_with_titles};
 use super::*;
 
 use std::ffi::OsString;
@@ -66,13 +67,15 @@ fn jcode_protocol_like_kv_miss() -> Value {
 struct ScopedJcodeHome {
     path: PathBuf,
     previous: Option<OsString>,
+    previous_runtime: Option<OsString>,
     _guard: MutexGuard<'static, ()>,
 }
 
 impl ScopedJcodeHome {
     fn new(label: &str) -> Self {
-        let guard = jcode_home_test_lock();
+        let guard = crate::test_env_lock::acquire();
         let previous = std::env::var_os("KCODE_HOME");
+        let previous_runtime = std::env::var_os("KCODE_RUNTIME_DIR");
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -82,12 +85,17 @@ impl ScopedJcodeHome {
             std::process::id()
         ));
         std::fs::create_dir_all(&path).expect("create isolated KCODE_HOME");
-        // SAFETY: all tests in this module that mutate KCODE_HOME share `LOCK`,
-        // and this guard restores the prior value before it is released.
+        // SAFETY: every test that mutates env in this crate shares the crate-wide
+        // `test_env_lock`, and this guard restores the prior values before it is
+        // released.
         unsafe { std::env::set_var("KCODE_HOME", &path) };
+        // Deterministic runtime baseline so an ambient KCODE_RUNTIME_DIR from a
+        // herdr-hosted shell cannot leak into these tests.
+        unsafe { std::env::set_var("KCODE_RUNTIME_DIR", path.join("runtime")) };
         Self {
             path,
             previous,
+            previous_runtime,
             _guard: guard,
         }
     }
@@ -99,36 +107,12 @@ impl Drop for ScopedJcodeHome {
             Some(value) => unsafe { std::env::set_var("KCODE_HOME", value) },
             None => unsafe { std::env::remove_var("KCODE_HOME") },
         }
+        match self.previous_runtime.take() {
+            Some(value) => unsafe { std::env::set_var("KCODE_RUNTIME_DIR", value) },
+            None => unsafe { std::env::remove_var("KCODE_RUNTIME_DIR") },
+        }
         let _ = std::fs::remove_dir_all(&self.path);
     }
-}
-
-fn write_session_record(home: &Path, session_id: &str, working_dir: &Path) -> PathBuf {
-    write_session_record_with_titles(home, session_id, working_dir, None, None)
-}
-
-fn write_session_record_with_titles(
-    home: &Path,
-    session_id: &str,
-    working_dir: &Path,
-    title: Option<&str>,
-    custom_title: Option<&str>,
-) -> PathBuf {
-    let sessions = home.join("sessions");
-    std::fs::create_dir_all(&sessions).expect("create sessions directory");
-    let path = sessions.join(format!("{session_id}.json"));
-    std::fs::write(
-        &path,
-        json!({
-            "working_dir": working_dir,
-            "title": title,
-            "custom_title": custom_title,
-            "messages": [{"role": "user", "content": "hello"}],
-        })
-        .to_string(),
-    )
-    .expect("write session record");
-    path
 }
 
 #[test]
