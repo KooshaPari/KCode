@@ -908,13 +908,17 @@ mod tests {
         let _guard = test_env_lock::acquire();
         let baseline = test_env_lock::EnvBaseline::clear(test_env_lock::TERMINAL_DETECTION_KEYS);
         baseline.set("GHOSTTY_RESOURCES_DIR", "/tmp/ghostty");
-        #[cfg(target_os = "macos")]
+        // The GHOSTTY_RESOURCES_DIR branch is not macOS-only: it lives in the
+        // shared `#[cfg(unix)]` detector, and the baseline above clears every
+        // ambient TERM_PROGRAM/multiplexer key, so the assertion is
+        // deterministic and must execute on Linux too (not just macOS).
         assert_eq!(detected_resume_terminal().as_deref(), Some("ghostty"));
     }
 
     #[test]
     #[cfg(unix)]
     fn tmux_client_context_is_preferred_over_terminal_emulator() {
+        let _guard = test_env_lock::acquire();
         let client_env = vec![
             (
                 "TMUX".to_string(),
@@ -932,6 +936,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn inner_multiplexers_are_preferred_over_outer_tmux() {
+        let _guard = test_env_lock::acquire();
         for (marker, value, expected) in [
             ("ZELLIJ", "0", "zellij"),
             ("STY", "1234.pts-1.host", "screen"),
@@ -951,6 +956,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn term_program_detects_supported_emulators_cross_platform() {
+        let _guard = test_env_lock::acquire();
         for (value, expected) in [
             ("ghostty", "ghostty"),
             ("kitty", "kitty"),
@@ -968,6 +974,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn explicit_terminal_override_stays_ahead_of_tmux() {
+        let _guard = test_env_lock::acquire();
         let client_env = vec![
             (
                 "TMUX".to_string(),
@@ -984,6 +991,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn authoritative_non_tmux_client_context_ignores_server_tmux() {
+        let _guard = test_env_lock::acquire();
         let client_env = vec![("TERM".to_string(), "xterm-256color".to_string())];
 
         let candidates = resume_terminal_candidates_with_client_env(&client_env, None);
@@ -993,6 +1001,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn tmux_context_without_current_pane_uses_emulator_fallbacks() {
+        let _guard = test_env_lock::acquire();
         let client_env = vec![
             (
                 "TMUX".to_string(),
@@ -1009,6 +1018,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn herdr_context_is_preferred_over_outer_emulator_and_tmux() {
+        let _guard = test_env_lock::acquire();
         let client_env = vec![
             ("HERDR_ENV".to_string(), "1".to_string()),
             ("HERDR_PANE_ID".to_string(), "w2:p7".to_string()),
@@ -1206,6 +1216,8 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn herdr_spawn_adapter_executes_split_then_run_with_quoted_values() {
+        // `std::env::temp_dir()` reads TMPDIR from the process environment.
+        let _guard = test_env_lock::acquire();
         use std::os::unix::fs::PermissionsExt;
 
         let dir = std::env::temp_dir().join(format!(
@@ -1273,6 +1285,7 @@ mod tests {
     #[test]
     #[cfg(not(unix))]
     fn windows_candidates_end_with_cmd_fallback() {
+        let _guard = crate::test_env_lock::acquire();
         let candidates = resume_terminal_candidates();
         assert!(candidates.contains(&"alacritty".to_string()));
         assert!(candidates.contains(&"wt".to_string()));
@@ -1367,6 +1380,8 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn macos_ghostty_wrapper_falls_back_when_applescript_fails() {
+        // `std::env::temp_dir()` reads TMPDIR from the process environment.
+        let _guard = test_env_lock::acquire();
         use std::os::unix::fs::PermissionsExt;
 
         let dir = std::env::temp_dir().join(format!(
@@ -1417,6 +1432,10 @@ mod tests {
     // surfaces as "No terminal found. Resume manually:".
     #[test]
     fn no_terminal_available_returns_ok_false() {
+        // The candidate list this drains is built from ambient env
+        // (`KCODE_TERMINAL` and the terminal-detection variables), so this
+        // observer must hold the same crate-wide lock the mutating tests take.
+        let _guard = crate::test_env_lock::acquire();
         let command = TerminalCommand::new(
             std::path::PathBuf::from("/usr/local/bin/jcode"),
             vec!["--resume".to_string(), "abc-123".to_string()],
