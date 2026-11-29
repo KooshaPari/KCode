@@ -101,12 +101,12 @@ impl TerminalCommand {
 
 mod spawn_metadata;
 
+#[cfg(test)]
+use spawn_metadata::spawn_metadata_env;
 pub use spawn_metadata::{
     CLIENT_TERMINAL_ENV_VARS, apply_client_terminal_env, snapshot_client_terminal_env,
 };
 use spawn_metadata::{apply_client_terminal_env_for_spawn, apply_spawn_metadata};
-#[cfg(test)]
-use spawn_metadata::spawn_metadata_env;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpawnAttempt {
