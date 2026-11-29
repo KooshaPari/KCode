@@ -50,17 +50,17 @@ fn spawn_admission_lock(swarm_id: &str) -> Arc<Mutex<()>> {
 /// Look up the most recent terminal env snapshot for the live client connection
 /// driving `session_id`, so spawn hooks target that client's terminal instead
 /// of the long-lived server's stale startup env (#405). Prefers the most
-/// recently seen connection when a session has more than one client attached.
-async fn client_terminal_env_for_session(
+/// recently seen connection that reported a snapshot; explicit-empty still wins.
+pub(super) async fn client_terminal_env_for_session(
     session_id: &str,
     client_connections: &ClientConnections,
 ) -> Option<Vec<(String, String)>> {
     let connections = client_connections.read().await;
     connections
         .values()
-        .filter(|info| info.session_id == session_id)
+        .filter(|info| info.session_id == session_id && info.terminal_env.is_some())
         .max_by_key(|info| info.last_seen)
-        .map(|info| info.terminal_env.clone())
+        .and_then(|info| info.terminal_env.clone())
 }
 
 fn create_visible_spawn_session(

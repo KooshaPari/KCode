@@ -25,9 +25,9 @@ pub(super) fn new_session_system_prompt<'a>(
 }
 
 /// The terminal environment carried by the initial `Subscribe` request.
-pub(super) fn initial_subscribe_terminal_env(request: &Request) -> Vec<(String, String)> {
+pub(super) fn initial_subscribe_terminal_env(request: &Request) -> Option<Vec<(String, String)>> {
     match request {
         Request::Subscribe { terminal_env, .. } => terminal_env.clone(),
-        _ => Vec::new(),
+        _ => None,
     }
 }

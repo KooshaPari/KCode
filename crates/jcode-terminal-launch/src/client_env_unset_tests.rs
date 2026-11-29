@@ -108,3 +108,32 @@ fn builtin_spawn_removes_server_home_when_attached_snapshot_is_empty() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn builtin_spawn_keeps_server_home_when_no_snapshot_attached() {
+    let _lock = ENV_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _guard = KcodeHomeGuard(std::env::var_os("KCODE_HOME"));
+    unsafe { std::env::set_var("KCODE_HOME", "/tmp/server-store") };
+
+    let dir = scratch_dir("absent");
+    let record = dir.join("child.txt");
+    let child_path = write_child(&dir, &record);
+
+    // No `.client_terminal_env(...)`: this spawn has no attached client snapshot,
+    // so the server-owned KCODE_HOME must remain visible to the child.
+    let command = TerminalCommand::new(child_path.clone(), Vec::new()).kind("swarm-agent");
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg(&child_path);
+    apply_spawn_metadata(&mut cmd, &command, &dir);
+    let mut child = cmd.spawn().expect("absent child spawns");
+    child.wait().expect("absent child exits");
+
+    assert_eq!(
+        wait_for_file(&record),
+        "/tmp/server-store",
+        "an absent snapshot must leave the server KCODE_HOME visible to the child"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

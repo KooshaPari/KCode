@@ -602,7 +602,7 @@ async fn notify_session_runs_scheduled_task_immediately_for_idle_live_session() 
             last_seen: Instant::now(),
             is_processing: false,
             current_tool_name: None,
-            terminal_env: Vec::new(),
+            terminal_env: None,
             disconnect_tx: mpsc::unbounded_channel().0,
         },
     )])));
@@ -720,7 +720,7 @@ async fn notify_session_queues_soft_interrupt_when_live_session_is_busy() {
             last_seen: Instant::now(),
             is_processing: false,
             current_tool_name: None,
-            terminal_env: Vec::new(),
+            terminal_env: None,
             disconnect_tx: mpsc::unbounded_channel().0,
         },
     )])));

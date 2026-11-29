@@ -595,15 +595,17 @@ pub(super) async fn handle_client(
 
     // Create a new session for this client
     let t0 = std::time::Instant::now();
-    let mut new_agent =
-        crate::hooks::with_client_terminal_env(active_terminal_env.clone(), async {
+    let mut new_agent = crate::hooks::with_client_terminal_env(
+        active_terminal_env.clone().unwrap_or_default(),
+        async {
             Agent::new_provisional_with_initial_working_dir(
                 Arc::clone(&provider),
                 registry.clone(),
                 Some(&initial_working_dir),
             )
-        })
-        .await;
+        },
+    )
+    .await;
     let agent_new_ms = t0.elapsed().as_millis();
 
     new_agent.set_memory_enabled(crate::config::config().features.memory);
@@ -1284,7 +1286,7 @@ pub(super) async fn handle_client(
                     &agent,
                     &client_event_tx,
                     &processing_done_tx,
-                    active_terminal_env.clone(),
+                    active_terminal_env.clone().unwrap_or_default(),
                     &SwarmStatusRefs {
                         members: &swarm_members,
                         swarms_by_id: &swarms_by_id,
@@ -1376,7 +1378,7 @@ pub(super) async fn handle_client(
                         &agent,
                         &client_event_tx,
                         &processing_done_tx,
-                        active_terminal_env.clone(),
+                        active_terminal_env.clone().unwrap_or_default(),
                         &SwarmStatusRefs {
                             members: &swarm_members,
                             swarms_by_id: &swarms_by_id,
@@ -1425,7 +1427,7 @@ pub(super) async fn handle_client(
                     continue;
                 }
                 crate::hooks::with_client_terminal_env(
-                    active_terminal_env.clone(),
+                    active_terminal_env.clone().unwrap_or_default(),
                     handle_clear_session(
                         id,
                         client_selfdev,
@@ -1652,9 +1654,8 @@ pub(super) async fn handle_client(
                 ) {
                     agent.lock().await.set_system_prompt(prompt);
                 }
-                // Every Subscribe carries an authoritative snapshot. An empty
-                // snapshot must clear terminal vars inherited by the daemon
-                // rather than retaining a prior pane's values.
+                // An explicit empty snapshot clears inherited terminal vars;
+                // an absent snapshot keeps the server-owned fallback.
                 continue_on_disconnect = requested_continuation;
                 supports_pdf_panels = requested_pdf_panels;
                 active_terminal_env = terminal_env;
@@ -1678,7 +1679,7 @@ pub(super) async fn handle_client(
                     if target_mcp.is_existing_session {
                         let pre_resume_session_id = client_session_id.clone();
                         agent = crate::hooks::with_client_terminal_env(
-                            active_terminal_env.clone(),
+                            active_terminal_env.clone().unwrap_or_default(),
                             handle_resume_session(
                                 id,
                                 target_session_id.clone(),
@@ -1933,7 +1934,7 @@ pub(super) async fn handle_client(
                     }
                 }
                 agent = crate::hooks::with_client_terminal_env(
-                    active_terminal_env.clone(),
+                    active_terminal_env.clone().unwrap_or_default(),
                     handle_resume_session(
                         id,
                         session_id,
@@ -3201,7 +3202,7 @@ pub(super) async fn handle_client(
     // rather than just an Agent whose processing task was already aborted.
     let event_handle = if !continue_on_disconnect {
         let retained = crate::hooks::with_client_terminal_env(
-            active_terminal_env.clone(),
+            active_terminal_env.clone().unwrap_or_default(),
             cleanup_client_connection(
                 &sessions,
                 &client_session_id,
@@ -3297,7 +3298,7 @@ pub(super) async fn handle_client(
     }
 
     crate::hooks::with_client_terminal_env(
-        active_terminal_env,
+        active_terminal_env.unwrap_or_default(),
         cleanup_client_connection(
             &sessions,
             &client_session_id,

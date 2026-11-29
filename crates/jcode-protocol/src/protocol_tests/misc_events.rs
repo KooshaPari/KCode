@@ -350,7 +350,7 @@ fn test_subscribe_request_roundtrip_preserves_session_takeover_flags() -> Result
         allow_session_takeover: true,
         crash_on_disconnect: true,
         continue_on_disconnect: true,
-        terminal_env: vec![("ZELLIJ_SESSION_NAME".to_string(), "sessionB".to_string())],
+        terminal_env: Some(vec![("ZELLIJ_SESSION_NAME".to_string(), "sessionB".to_string())]),
     };
     let json = serde_json::to_string(&req)?;
     assert!(json.contains("\"type\":\"subscribe\""));
@@ -384,7 +384,7 @@ fn test_subscribe_request_roundtrip_preserves_session_takeover_flags() -> Result
     assert!(continue_on_disconnect);
     assert_eq!(
         terminal_env,
-        vec![("ZELLIJ_SESSION_NAME".to_string(), "sessionB".to_string())]
+        Some(vec![("ZELLIJ_SESSION_NAME".to_string(), "sessionB".to_string())])
     );
     Ok(())
 }
@@ -420,7 +420,7 @@ fn test_subscribe_request_defaults_optional_flags() -> Result<()> {
     assert!(!allow_session_takeover);
     assert!(!crash_on_disconnect);
     assert!(!continue_on_disconnect);
-    assert!(terminal_env.is_empty());
+    assert!(terminal_env.is_none());
     Ok(())
 }
 
@@ -630,6 +630,70 @@ fn tool_input_optional_id_preserves_legacy_wire_format() -> Result<()> {
     assert_eq!(
         serde_json::to_value(keyed)?,
         serde_json::json!({"type":"tool_input","id":"a","delta":"{}"})
+    );
+    Ok(())
+}
+
+#[test]
+fn test_subscribe_terminal_env_presence_roundtrip() -> Result<()> {
+    // Absent key => None (no client snapshot reported).
+    let decoded = parse_request_json(r#"{"type":"subscribe","id":201}"#)?;
+    let Request::Subscribe { terminal_env, .. } = decoded else {
+        return Err(anyhow!("expected Subscribe"));
+    };
+    assert_eq!(terminal_env, None, "absent terminal_env must decode to None");
+
+    // Explicit empty array => Some(vec![]): a snapshot was taken and is empty.
+    let decoded = parse_request_json(r#"{"type":"subscribe","id":202,"terminal_env":[]}"#)?;
+    let Request::Subscribe { terminal_env, .. } = decoded else {
+        return Err(anyhow!("expected Subscribe"));
+    };
+    assert_eq!(
+        terminal_env,
+        Some(Vec::new()),
+        "empty array must decode to Some(vec![])"
+    );
+
+    // Serialising None omits the key entirely.
+    let none_req = Request::Subscribe {
+        system_prompt: None,
+        supports_pdf_panels: false,
+        id: 203,
+        working_dir: None,
+        selfdev: None,
+        target_session_id: None,
+        client_instance_id: None,
+        client_has_local_history: false,
+        allow_session_takeover: false,
+        crash_on_disconnect: false,
+        continue_on_disconnect: false,
+        terminal_env: None,
+    };
+    let none_json = serde_json::to_string(&none_req)?;
+    assert!(
+        !none_json.contains("terminal_env"),
+        "None must omit terminal_env key: {none_json}"
+    );
+
+    // Serialising Some(vec![]) emits the key as an empty array.
+    let empty_req = Request::Subscribe {
+        system_prompt: None,
+        supports_pdf_panels: false,
+        id: 204,
+        working_dir: None,
+        selfdev: None,
+        target_session_id: None,
+        client_instance_id: None,
+        client_has_local_history: false,
+        allow_session_takeover: false,
+        crash_on_disconnect: false,
+        continue_on_disconnect: false,
+        terminal_env: Some(Vec::new()),
+    };
+    let empty_json = serde_json::to_string(&empty_req)?;
+    assert!(
+        empty_json.contains("\"terminal_env\":[]"),
+        "explicit empty snapshot must serialise as []: {empty_json}"
     );
     Ok(())
 }

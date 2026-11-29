@@ -55,7 +55,9 @@ pub(super) struct ClientConnectionInfo {
     /// Terminal-identifying env vars captured from this client (tmux/zellij/
     /// kitty/DISPLAY/...). Used to route spawn/focus hooks to the client's
     /// terminal instead of the long-lived server's stale startup env (#405).
-    pub(super) terminal_env: Vec<(String, String)>,
+    /// `None` means the client never reported a snapshot; `Some([])` is an
+    /// explicitly empty, authoritative snapshot.
+    pub(super) terminal_env: Option<Vec<(String, String)>>,
     pub(super) disconnect_tx: mpsc::UnboundedSender<()>,
 }
 
