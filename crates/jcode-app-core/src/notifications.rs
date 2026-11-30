@@ -418,7 +418,7 @@ fn controlling_tty() -> Option<String> {
 
 #[cfg(target_os = "macos")]
 fn macos_notification_broker_app_path() -> Option<std::path::PathBuf> {
-    if let Some(path) = std::env::var_os("KCODE_MACOS_NOTIFICATION_BROKER_APP") {
+    if let Some(path) = std::env::var_os("JCODE_MACOS_NOTIFICATION_BROKER_APP") {
         return Some(path.into());
     }
     let home = dirs::home_dir()?;
@@ -442,7 +442,7 @@ fn macos_notification_broker_app_path() -> Option<std::path::PathBuf> {
 
 /// The durable inbox consumed by the bundled macOS broker.
 pub fn macos_notification_inbox_dir() -> Option<std::path::PathBuf> {
-    if let Some(path) = std::env::var_os("KCODE_MACOS_NOTIFICATION_INBOX") {
+    if let Some(path) = std::env::var_os("JCODE_MACOS_NOTIFICATION_INBOX") {
         return Some(path.into());
     }
     dirs::home_dir().map(|home| {

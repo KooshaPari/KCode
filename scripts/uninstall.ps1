@@ -11,7 +11,7 @@
 .PARAMETER InstallDir
     Override the launcher directory (default: $env:LOCALAPPDATA\kcode\bin)
 .PARAMETER Purge
-    Also delete user data in $env:KCODE_HOME or %USERPROFILE%\.kcode.
+    Also delete user data in $env:JCODE_HOME or %USERPROFILE%\.kcode.
 .PARAMETER DryRun
     Print what would be removed without deleting anything.
 .PARAMETER Yes
@@ -210,7 +210,7 @@ function Resolve-KcodePathRemoval {
 }
 
 function Send-KcodeEnvironmentChangedBroadcast {
-    if ($env:KCODE_DISABLE_ENV_BROADCAST -eq "1") { return $false }
+    if ($env:JCODE_DISABLE_ENV_BROADCAST -eq "1") { return $false }
     if (-not ("Kcode.EnvironmentBroadcast" -as [type])) {
         Add-Type -TypeDefinition @"
 using System;
@@ -280,8 +280,8 @@ if (-not $InstallDir) { $InstallDir = Get-DefaultKcodeInstallDir }
 $localKcodeRoot = Join-Path (Get-KcodeLocalAppDataDir) "kcode"
 $launcherPath = Join-Path $InstallDir "kcode.exe"
 $buildsDir = Join-Path $localKcodeRoot "builds"
-$userDataDir = if ($env:KCODE_HOME) {
-    $env:KCODE_HOME
+$userDataDir = if ($env:JCODE_HOME) {
+    $env:JCODE_HOME
 } elseif ($env:USERPROFILE) {
     Join-Path $env:USERPROFILE ".kcode"
 } else {
@@ -296,7 +296,7 @@ $launcherBackupPaths = if (Test-Path -LiteralPath $InstallDir) {
     @()
 }
 if ($Purge -and -not (Test-KcodeSafePurgePath $userDataDir)) {
-    Write-Err "Refusing to purge unsafe KCODE_HOME path '$userDataDir'. Use a dedicated .kcode or kcode-* directory."
+    Write-Err "Refusing to purge unsafe JCODE_HOME path '$userDataDir'. Use a dedicated .kcode or kcode-* directory."
 }
 
 $targets = @()
@@ -410,7 +410,7 @@ Write-Info "Reinstall with: irm https://kcode.sh/install.ps1 | iex"
     return 0
 }
 
-if ($env:KCODE_UNINSTALL_PS1_IMPORT_ONLY -ne "1") {
+if ($env:JCODE_UNINSTALL_PS1_IMPORT_ONLY -ne "1") {
     $exitCode = Invoke-KcodeUninstall -InstallDir $InstallDir -Purge:$Purge -DryRun:$DryRun -Yes:$Yes
     if ($null -ne $exitCode -and [int]$exitCode -ne 0) {
         if ($MyInvocation.MyCommand.Path) { exit ([int]$exitCode) }

@@ -32,9 +32,9 @@ fn test_session_exists_roundtrip() -> Result<()> {
 #[test]
 fn derive_session_provider_key_prefers_runtime_identity_over_transport() {
     let _lock = lock_env();
-    let _runtime = EnvVarGuard::set("KCODE_RUNTIME_PROVIDER", "azure-openai");
-    let _namespace = EnvVarGuard::set("KCODE_OPENROUTER_CACHE_NAMESPACE", "azure-cache");
-    let _active = EnvVarGuard::set("KCODE_ACTIVE_PROVIDER", "openrouter");
+    let _runtime = EnvVarGuard::set("JCODE_RUNTIME_PROVIDER", "azure-openai");
+    let _namespace = EnvVarGuard::set("JCODE_OPENROUTER_CACHE_NAMESPACE", "azure-cache");
+    let _active = EnvVarGuard::set("JCODE_ACTIVE_PROVIDER", "openrouter");
 
     assert_eq!(
         derive_session_provider_key("openrouter").as_deref(),
@@ -45,9 +45,9 @@ fn derive_session_provider_key_prefers_runtime_identity_over_transport() {
 #[test]
 fn derive_session_provider_key_falls_back_to_openrouter_namespace() {
     let _lock = lock_env();
-    let _runtime = EnvVarGuard::remove("KCODE_RUNTIME_PROVIDER");
-    let _namespace = EnvVarGuard::set("KCODE_OPENROUTER_CACHE_NAMESPACE", "azure-openai");
-    let _active = EnvVarGuard::set("KCODE_ACTIVE_PROVIDER", "openrouter");
+    let _runtime = EnvVarGuard::remove("JCODE_RUNTIME_PROVIDER");
+    let _namespace = EnvVarGuard::set("JCODE_OPENROUTER_CACHE_NAMESPACE", "azure-openai");
+    let _active = EnvVarGuard::set("JCODE_ACTIVE_PROVIDER", "openrouter");
 
     assert_eq!(
         derive_session_provider_key("openrouter").as_deref(),
@@ -58,9 +58,9 @@ fn derive_session_provider_key_falls_back_to_openrouter_namespace() {
 #[test]
 fn derive_session_provider_key_keeps_openai_compatible_profile_namespace() {
     let _lock = lock_env();
-    let _runtime = EnvVarGuard::set("KCODE_RUNTIME_PROVIDER", "openai-compatible");
-    let _namespace = EnvVarGuard::set("KCODE_OPENROUTER_CACHE_NAMESPACE", "zai");
-    let _active = EnvVarGuard::set("KCODE_ACTIVE_PROVIDER", "openrouter");
+    let _runtime = EnvVarGuard::set("JCODE_RUNTIME_PROVIDER", "openai-compatible");
+    let _namespace = EnvVarGuard::set("JCODE_OPENROUTER_CACHE_NAMESPACE", "zai");
+    let _active = EnvVarGuard::set("JCODE_ACTIVE_PROVIDER", "openrouter");
 
     assert_eq!(
         derive_session_provider_key("openrouter").as_deref(),
@@ -468,7 +468,7 @@ fn load_startup_stub_preserves_metadata_but_skips_heavy_vectors() -> Result<()> 
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-startup-stub-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let session_id = "session_startup_stub_roundtrip";
     let mut session = Session::create_with_id(
@@ -543,7 +543,7 @@ fn load_for_remote_startup_preserves_messages_and_replay_but_skips_heavy_vectors
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-remote-startup-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let session_id = "session_remote_startup_roundtrip";
     let mut session = Session::create_with_id(
@@ -609,7 +609,7 @@ fn load_for_remote_startup_preserves_messages_and_replay_but_skips_heavy_vectors
 #[test]
 fn test_create_marks_debug_when_test_session_env_enabled() {
     let _env_lock = lock_env();
-    let _test_flag = EnvVarGuard::set("KCODE_TEST_SESSION", "1");
+    let _test_flag = EnvVarGuard::set("JCODE_TEST_SESSION", "1");
 
     let s1 = Session::create(None, None);
     assert!(s1.is_debug);
@@ -621,7 +621,7 @@ fn test_create_marks_debug_when_test_session_env_enabled() {
 #[test]
 fn test_create_not_debug_when_test_session_env_disabled() {
     let _env_lock = lock_env();
-    let _test_flag = EnvVarGuard::set("KCODE_TEST_SESSION", "0");
+    let _test_flag = EnvVarGuard::set("JCODE_TEST_SESSION", "0");
 
     let s = Session::create(None, None);
     assert!(!s.is_debug);
@@ -632,8 +632,8 @@ fn test_recover_crashed_sessions_preserves_debug_flag() -> Result<()> {
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-recover-debug-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
-    let _test_flag = EnvVarGuard::set("KCODE_TEST_SESSION", "0");
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
+    let _test_flag = EnvVarGuard::set("JCODE_TEST_SESSION", "0");
 
     let mut crashed = Session::create_with_id(
         "session_recover_debug_source".to_string(),
@@ -664,8 +664,8 @@ fn test_recover_crashed_sessions_by_ids_restores_only_selected_group() -> Result
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-recover-selected-crash-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
-    let _test_flag = EnvVarGuard::set("KCODE_TEST_SESSION", "0");
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
+    let _test_flag = EnvVarGuard::set("JCODE_TEST_SESSION", "0");
 
     let now = Utc::now();
     for (id, active_at) in [
@@ -706,7 +706,7 @@ fn untouched_session_is_not_persisted_until_real_conversation_starts() -> Result
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-session-lazy-save-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let id = "session_untouched_lazy_save";
     let mut session = Session::create_with_id(id.to_string(), None, None);
@@ -730,7 +730,7 @@ fn untouched_session_is_not_persisted_until_real_conversation_starts() -> Result
 fn empty_fork_is_persisted_before_first_visible_message() -> Result<()> {
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir()?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
     let mut child = Session::create(Some("session_empty_parent".into()), None);
     child.append_fork_notice("session_empty_parent", "empty parent");
     assert_eq!(child.visible_conversation_message_count(), 0);
@@ -758,7 +758,7 @@ fn session_created_with_title_is_persisted_before_first_visible_message() -> Res
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-session-titled-save-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let id = "session_titled_eager_save";
     let mut session = Session::create_with_id(id.to_string(), None, Some("review".to_string()));
@@ -776,7 +776,7 @@ fn test_save_persists_full_session_content() -> Result<()> {
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-session-save-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let mut session = Session::create_with_id(
         "session_save_persist_test".to_string(),
@@ -829,7 +829,7 @@ fn test_save_persists_compaction_state() -> Result<()> {
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-session-compaction-save-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let mut session = Session::create_with_id(
         "session_compaction_persist_test".to_string(),
@@ -856,7 +856,7 @@ fn test_save_persists_provider_key() -> Result<()> {
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-session-provider-key-save-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let mut session = Session::create_with_id(
         "session_provider_key_persist_test".to_string(),
@@ -880,7 +880,7 @@ fn test_save_persists_reasoning_effort() -> Result<()> {
     let temp_home =
         crate::test_temp::tempdir_with_prefix("kcode-session-reasoning-effort-save-test-")
             .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let mut session = Session::create_with_id(
         "session_reasoning_effort_persist_test".to_string(),
@@ -903,7 +903,7 @@ fn test_save_appends_journal_and_load_replays_it() -> Result<()> {
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-session-journal-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let mut session = Session::create_with_id(
         "session_journal_append_test".to_string(),
@@ -948,7 +948,7 @@ fn test_save_checkpoints_after_full_mutation_and_clears_journal() -> Result<()> 
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-session-checkpoint-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let mut session = Session::create_with_id(
         "session_journal_checkpoint_test".to_string(),
@@ -994,7 +994,7 @@ fn test_journal_replay_skips_corrupt_line_and_keeps_tail() -> Result<()> {
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-session-journal-corrupt-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let session_id = "session_journal_corrupt_tail_test";
     let mut session = Session::create_with_id(
@@ -1066,7 +1066,7 @@ fn test_interrupted_checkpoint_does_not_duplicate_journal_messages() -> Result<(
     let temp_home =
         crate::test_temp::tempdir_with_prefix("kcode-session-journal-interrupted-checkpoint-")
             .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let session_id = "session_interrupted_checkpoint_test";
     let mut session = Session::create_with_id(session_id.to_string(), None, Some("t".into()));
@@ -1132,7 +1132,7 @@ fn test_load_repairs_snapshot_with_duplicated_message_ids() -> Result<()> {
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-session-duplicate-ids-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let session_id = "session_duplicate_ids_test";
     let mut session = Session::create_with_id(session_id.to_string(), None, Some("t".into()));
@@ -1157,7 +1157,7 @@ fn test_journal_replay_salvages_glued_entries_on_torn_line() -> Result<()> {
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-session-journal-glued-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let session_id = "session_journal_glued_test";
     let mut session = Session::create_with_id(
@@ -1212,7 +1212,7 @@ fn test_corrupt_journal_heals_via_checkpoint_on_next_save() -> Result<()> {
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-session-journal-heal-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let session_id = "session_journal_heal_test";
     let mut session = Session::create_with_id(
@@ -1594,7 +1594,7 @@ fn test_render_messages_renders_reasoning_before_answer_in_stored_order() {
     use jcode_render_core::REASONING_SENTINEL;
 
     let _env_lock = lock_env();
-    let _mode = EnvVarGuard::set("KCODE_REASONING_DISPLAY", "full");
+    let _mode = EnvVarGuard::set("JCODE_REASONING_DISPLAY", "full");
     crate::config::invalidate_config_cache();
 
     let mut session = Session::create_with_id(
@@ -1637,7 +1637,7 @@ fn test_render_messages_renders_persisted_reasoning() {
     use jcode_render_core::REASONING_SENTINEL;
 
     let _env_lock = lock_env();
-    let _mode = EnvVarGuard::set("KCODE_REASONING_DISPLAY", "full");
+    let _mode = EnvVarGuard::set("JCODE_REASONING_DISPLAY", "full");
     crate::config::invalidate_config_cache();
 
     let mut session = Session::create_with_id(
@@ -1686,7 +1686,7 @@ fn test_render_messages_renders_legacy_reasoning_variant() {
     use jcode_render_core::REASONING_SENTINEL;
 
     let _env_lock = lock_env();
-    let _mode = EnvVarGuard::set("KCODE_REASONING_DISPLAY", "full");
+    let _mode = EnvVarGuard::set("JCODE_REASONING_DISPLAY", "full");
     crate::config::invalidate_config_cache();
 
     let mut session = Session::create_with_id(
@@ -1718,7 +1718,7 @@ fn test_render_messages_hides_persisted_reasoning_in_current_mode() {
     use jcode_render_core::REASONING_SENTINEL;
 
     let _env_lock = lock_env();
-    let _mode = EnvVarGuard::set("KCODE_REASONING_DISPLAY", "current");
+    let _mode = EnvVarGuard::set("JCODE_REASONING_DISPLAY", "current");
     crate::config::invalidate_config_cache();
 
     let mut session = Session::create_with_id(
@@ -1765,7 +1765,7 @@ fn test_render_messages_hides_persisted_reasoning_in_off_mode() {
     use jcode_render_core::REASONING_SENTINEL;
 
     let _env_lock = lock_env();
-    let _mode = EnvVarGuard::set("KCODE_REASONING_DISPLAY", "off");
+    let _mode = EnvVarGuard::set("JCODE_REASONING_DISPLAY", "off");
     crate::config::invalidate_config_cache();
 
     let mut session = Session::create_with_id(
@@ -2229,7 +2229,7 @@ fn reasoning_trace_survives_session_save_and_load() -> Result<()> {
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-reasoning-persist-test-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
 
     let session_id = "session_reasoning_trace_roundtrip";
     let mut session = Session::create_with_id(session_id.to_string(), None, None);
@@ -2456,7 +2456,7 @@ fn fork_notice_is_model_visible_but_hidden_from_transcript() {
 fn streaming_guard_creates_visible_macos_sleep_assertion() {
     let _lock = lock_env();
     let temp = crate::test_temp::tempdir().expect("tempdir");
-    let _home = EnvVarGuard::set("KCODE_HOME", temp.path());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp.path());
 
     let reason = "Jcode streaming model response";
     {
@@ -2825,7 +2825,7 @@ fn cache_prompt_totals_preserve_mixed_provider_accounting_and_legacy_unknown() {
 fn system_prompt_persists_before_first_message_and_across_metadata_updates() -> Result<()> {
     let _lock = lock_env();
     let home = crate::test_temp::tempdir()?;
-    let _home = EnvVarGuard::set("KCODE_HOME", home.path());
+    let _home = EnvVarGuard::set("JCODE_HOME", home.path());
     for prompt in ["custom system prompt", ""] {
         let mut session = Session::create(None, None);
         assert_eq!(session.system_prompt, None);

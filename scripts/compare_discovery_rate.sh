@@ -26,7 +26,7 @@ CASES=(
 run() {
   local binary="$1" out="$2"
   echo "=== $out ($binary)"
-  KCODE_BIN="$binary" python scripts/benchmark_discovery_rate.py \
+  JCODE_BIN="$binary" python scripts/benchmark_discovery_rate.py \
     --provider "${PROVIDER:-jcode}" --model "$MODEL" --timeout 150 --trials "$TRIALS" \
     "${CASES[@]}" --output "target/discovery-rate/$out.json" || true
 }

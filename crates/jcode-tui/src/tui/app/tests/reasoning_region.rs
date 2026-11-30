@@ -383,7 +383,7 @@ fn reasoning_preceded_by_answer_keeps_order_and_drops_reasoning() {
 
 #[test]
 fn multiple_reasoning_blocks_anchor_in_order_and_clear_next_prompt() {
-    // Hermetic KCODE_HOME: these assertions depend on the default
+    // Hermetic JCODE_HOME: these assertions depend on the default
     // `reasoning_display = "current"` config (see sibling anchor/GC tests).
     with_reasoning_current_home(|| {
         // Each closed block anchors in the transcript flow, in order, and stays
@@ -440,7 +440,7 @@ fn multiple_reasoning_blocks_anchor_in_order_and_clear_next_prompt() {
 
 #[test]
 fn anchored_trace_never_moves_and_clears_on_next_prompt() {
-    // Hermetic KCODE_HOME: these assertions depend on the default
+    // Hermetic JCODE_HOME: these assertions depend on the default
     // `reasoning_display = "current"` config and on ambient/info state
     // not leaking in from the developer's real ~/.kcode (other tests
     // write config overrides into the shared per-process test home).
@@ -580,7 +580,7 @@ fn remote_reasoning_then_text_preserves_order_through_paced_buffer() {
 
 #[test]
 fn anchored_trace_survives_tool_commit_and_answer_commit() {
-    // Hermetic KCODE_HOME: these assertions depend on the default
+    // Hermetic JCODE_HOME: these assertions depend on the default
     // `reasoning_display = "current"` config and on ambient/info state
     // not leaking in from the developer's real ~/.kcode (other tests
     // write config overrides into the shared per-process test home).
@@ -627,7 +627,7 @@ fn trace_count(app: &App) -> usize {
 
 #[test]
 fn gc_dissolves_stale_traces_only_when_provably_offscreen() {
-    // Hermetic KCODE_HOME: these assertions depend on the default
+    // Hermetic JCODE_HOME: these assertions depend on the default
     // `reasoning_display = "current"` config and on ambient/info state
     // not leaking in from the developer's real ~/.kcode (other tests
     // write config overrides into the shared per-process test home).
@@ -677,7 +677,7 @@ fn gc_dissolves_stale_traces_only_when_provably_offscreen() {
 
 #[test]
 fn gc_never_runs_while_user_scrolled_up() {
-    // Hermetic KCODE_HOME: these assertions depend on the default
+    // Hermetic JCODE_HOME: these assertions depend on the default
     // `reasoning_display = "current"` config and on ambient/info state
     // not leaking in from the developer's real ~/.kcode (other tests
     // write config overrides into the shared per-process test home).
@@ -825,7 +825,7 @@ fn open_reasoning_region_closed_at_turn_finish_is_anchored_not_dropped() {
 
 #[test]
 fn gc_keeps_single_trace_indefinitely() {
-    // Hermetic KCODE_HOME: these assertions depend on the default
+    // Hermetic JCODE_HOME: these assertions depend on the default
     // `reasoning_display = "current"` config and on ambient/info state
     // not leaking in from the developer's real ~/.kcode (other tests
     // write config overrides into the shared per-process test home).

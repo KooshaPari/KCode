@@ -22,7 +22,7 @@ pub const DEFAULT_KEEP_RECENT_VERSIONS: usize = 5;
 const MIN_VERSION_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Override how many unreferenced versions to keep. `0` disables cleanup.
-pub const KEEP_VERSIONS_ENV: &str = "KCODE_KEEP_BUILD_VERSIONS";
+pub const KEEP_VERSIONS_ENV: &str = "JCODE_KEEP_BUILD_VERSIONS";
 
 const PRUNE_INTERVAL_SECS: u64 = 24 * 60 * 60;
 const PRUNE_MARKER: &str = "versions-prune.stamp";

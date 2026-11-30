@@ -429,15 +429,15 @@ async fn configured_swarm_root_effort_resolves_without_changing_stored_mode() {
 fn configured_swarm_root_effort_reads_real_config() {
     // Run this single test in a child process so changing config cannot race
     // other provider tests or reuse an already-initialized global config cache.
-    if std::env::var_os("KCODE_TEST_SWARM_ROOT_CHILD").is_none() {
+    if std::env::var_os("JCODE_TEST_SWARM_ROOT_CHILD").is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
                 std::thread::current().name().unwrap(),
                 "--nocapture",
             ])
-            .env("KCODE_TEST_SWARM_ROOT_CHILD", "1")
-            .env("KCODE_SWARM_ROOT_EFFORT", "low")
+            .env("JCODE_TEST_SWARM_ROOT_CHILD", "1")
+            .env("JCODE_SWARM_ROOT_EFFORT", "low")
             .env("KCODE_SWARM_DEEP_ROOT_EFFORT", "none")
             .output()
             .expect("run isolated config test");

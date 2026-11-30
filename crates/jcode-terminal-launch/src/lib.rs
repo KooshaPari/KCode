@@ -13,25 +13,25 @@ pub struct TerminalCommand {
     pub program: PathBuf,
     pub args: Vec<String>,
     /// The jcode executable this command ultimately runs when `program` has
-    /// been rewritten to an env wrapper such as `env KCODE_HOME=...`. Spawn
+    /// been rewritten to an env wrapper such as `env JCODE_HOME=...`. Spawn
     /// metadata must name this original binary, not the wrapper (#424).
     pub metadata_program: Option<PathBuf>,
     pub title: Option<String>,
     pub fresh_spawn: bool,
     /// What this spawn is for (e.g. "resume", "selfdev", "swarm-agent").
-    /// Exported as `KCODE_SPAWN_KIND` to spawn hooks and spawned terminals.
+    /// Exported as `JCODE_SPAWN_KIND` to spawn hooks and spawned terminals.
     pub kind: Option<String>,
     /// The jcode session this terminal will run, when known.
-    /// Exported as `KCODE_SPAWN_SESSION_ID`.
+    /// Exported as `JCODE_SPAWN_SESSION_ID`.
     pub session_id: Option<String>,
-    /// Extra metadata env entries (e.g. `KCODE_SPAWN_SWARM_ID`) exported to
+    /// Extra metadata env entries (e.g. `JCODE_SPAWN_SWARM_ID`) exported to
     /// spawn hooks and spawned terminals. Applied after the first-class
-    /// `KCODE_SPAWN_*` keys, so entries here win on key collisions.
+    /// `JCODE_SPAWN_*` keys, so entries here win on key collisions.
     pub extra_env: Vec<(String, String)>,
     /// Terminal-identifying env vars captured from the *client* that requested
     /// this spawn (see [`snapshot_client_terminal_env`]). When set, these
     /// override the (possibly stale) server-inherited values for the same keys
-    /// and are also exported under a `KCODE_CLIENT_*` prefix so spawn/focus
+    /// and are also exported under a `JCODE_CLIENT_*` prefix so spawn/focus
     /// hooks can target the terminal the user is actually attached to (#405).
     pub client_terminal_env: Vec<(String, String)>,
     /// Whether `client_terminal_env` is an attached snapshot rather than "no
@@ -67,7 +67,7 @@ impl TerminalCommand {
         self
     }
 
-    /// Override the program reported as `KCODE_SPAWN_PROGRAM` without changing
+    /// Override the program reported as `JCODE_SPAWN_PROGRAM` without changing
     /// the argv actually executed (#424).
     pub fn metadata_program(mut self, program: impl Into<PathBuf>) -> Self {
         self.metadata_program = Some(program.into());
@@ -319,7 +319,7 @@ fn resume_terminal_candidates_with_client_env(
 
     // A tmux client already owns the user's terminal layout. Prefer a pane in
     // that exact client over opening another emulator window. Explicit
-    // KCODE_TERMINAL and configured spawn hooks still take precedence.
+    // JCODE_TERMINAL and configured spawn hooks still take precedence.
     let in_herdr = !matches!(herdr_runtime_kind(client_terminal_env), RuntimeKind::None);
     let in_inner_multiplexer = in_herdr
         || terminal_env_value(client_terminal_env, "ZELLIJ").is_some()
@@ -365,14 +365,14 @@ fn resume_terminal_candidates_with_client_env(
 
 #[cfg(unix)]
 pub fn resume_terminal_candidates() -> Vec<String> {
-    let configured_terminal = std::env::var("KCODE_TERMINAL").ok();
+    let configured_terminal = std::env::var("JCODE_TERMINAL").ok();
     resume_terminal_candidates_with_client_env(&[], configured_terminal.as_deref())
 }
 
 #[cfg(not(unix))]
 pub fn resume_terminal_candidates() -> Vec<String> {
     let mut candidates = Vec::new();
-    if let Ok(term) = std::env::var("KCODE_TERMINAL") {
+    if let Ok(term) = std::env::var("JCODE_TERMINAL") {
         push_unique_terminal(&mut candidates, term);
     }
     if let Some(term) = detected_resume_terminal() {
@@ -393,7 +393,7 @@ pub fn spawn_command_in_new_terminal_with(
 
     #[cfg(unix)]
     let candidates = {
-        let configured_terminal = std::env::var("KCODE_TERMINAL").ok();
+        let configured_terminal = std::env::var("JCODE_TERMINAL").ok();
         resume_terminal_candidates_with_client_env(
             &command.client_terminal_env,
             configured_terminal.as_deref(),
@@ -509,9 +509,9 @@ pub fn expand_home(program: &str) -> PathBuf {
 /// arguments are appended as additional argv entries (the `$TERMINAL -e`
 /// convention), so `hook --flag` becomes `hook --flag <jcode> <args...>`.
 /// The hook runs in the session working directory with the full
-/// `KCODE_SPAWN_*` metadata env set (see [`spawn_metadata_env`]); hooks that
+/// `JCODE_SPAWN_*` metadata env set (see [`spawn_metadata_env`]); hooks that
 /// need a single shell-command string (tmux, kitty `@ launch`) can use
-/// `$KCODE_SPAWN_COMMAND` instead of the appended argv.
+/// `$JCODE_SPAWN_COMMAND` instead of the appended argv.
 pub fn build_hook_spawn_command(
     hook: &str,
     command: &TerminalCommand,
@@ -531,7 +531,7 @@ pub fn build_hook_spawn_command(
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     if command.fresh_spawn {
-        cmd.env("KCODE_FRESH_SPAWN", "1");
+        cmd.env("JCODE_FRESH_SPAWN", "1");
     }
     apply_spawn_metadata(&mut cmd, command, cwd);
     Ok(cmd)
@@ -545,7 +545,7 @@ fn build_spawn_command(term: &str, command: &TerminalCommand, cwd: &Path) -> Opt
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     if command.fresh_spawn {
-        cmd.env("KCODE_FRESH_SPAWN", "1");
+        cmd.env("JCODE_FRESH_SPAWN", "1");
     }
 
     match term {
@@ -690,7 +690,7 @@ fn build_spawn_command(term: &str, command: &TerminalCommand, cwd: &Path) -> Opt
     // Export spawn metadata to the terminal process so programs running
     // inside (shells, multiplexers) can also see why the window was opened.
     // Note: terminals launched indirectly (macOS `open`/`osascript` paths) do
-    // not inherit this env, matching the existing KCODE_FRESH_SPAWN caveat.
+    // not inherit this env, matching the existing JCODE_FRESH_SPAWN caveat.
     apply_spawn_metadata(&mut cmd, command, cwd);
 
     Some(cmd)
@@ -736,7 +736,7 @@ fn macos_terminal_inner_script(command: &TerminalCommand, cwd: &Path) -> String 
         "cd {} && exec {}{}",
         sh_escape(&cwd.to_string_lossy()),
         if command.fresh_spawn {
-            "env KCODE_FRESH_SPAWN=1 "
+            "env JCODE_FRESH_SPAWN=1 "
         } else {
             ""
         },
@@ -833,19 +833,19 @@ mod tests {
             .collect::<std::collections::HashMap<_, _>>();
         assert_eq!(env["HERDR_PANE_ID"].as_deref(), Some("client-pane"));
         assert_eq!(
-            env["KCODE_CLIENT_HERDR_PANE_ID"].as_deref(),
+            env["JCODE_CLIENT_HERDR_PANE_ID"].as_deref(),
             Some("client-pane")
         );
         assert_eq!(env["TMUX_PANE"], None);
         assert!(!env.contains_key("UNTRUSTED_CLIENT_VAR"));
-        assert!(!env.contains_key("KCODE_CLIENT_UNTRUSTED_CLIENT_VAR"));
+        assert!(!env.contains_key("JCODE_CLIENT_UNTRUSTED_CLIENT_VAR"));
     }
 
     #[test]
     fn spawn_metadata_env_reexports_client_terminal_env_with_native_and_client_keys() {
         // A spawn carrying the requesting client's terminal env (#405) should
         // export each var both natively (overriding the spawned process's
-        // inherited/stale value) and under a `KCODE_CLIENT_*` alias so hooks can
+        // inherited/stale value) and under a `JCODE_CLIENT_*` alias so hooks can
         // distinguish the client's terminal from the server's.
         let command = TerminalCommand::new("/usr/local/bin/jcode", vec!["--resume".to_string()])
             .kind("swarm-agent")
@@ -865,13 +865,13 @@ mod tests {
 
         assert_eq!(lookup("ZELLIJ_SESSION_NAME").as_deref(), Some("sessionB"));
         assert_eq!(
-            lookup("KCODE_CLIENT_ZELLIJ_SESSION_NAME").as_deref(),
+            lookup("JCODE_CLIENT_ZELLIJ_SESSION_NAME").as_deref(),
             Some("sessionB")
         );
         assert_eq!(lookup("DISPLAY").as_deref(), Some(":1"));
-        assert_eq!(lookup("KCODE_CLIENT_DISPLAY").as_deref(), Some(":1"));
+        assert_eq!(lookup("JCODE_CLIENT_DISPLAY").as_deref(), Some(":1"));
         // The first-class spawn metadata still flows through.
-        assert_eq!(lookup("KCODE_SPAWN_KIND").as_deref(), Some("swarm-agent"));
+        assert_eq!(lookup("JCODE_SPAWN_KIND").as_deref(), Some("swarm-agent"));
     }
 
     #[test]
@@ -881,8 +881,8 @@ mod tests {
             .session_id("ses_plain");
         let env = spawn_metadata_env(&command, Path::new("/tmp/work"));
         assert!(
-            !env.iter().any(|(k, _)| k.starts_with("KCODE_CLIENT_")),
-            "no client terminal env should produce no KCODE_CLIENT_* keys"
+            !env.iter().any(|(k, _)| k.starts_with("JCODE_CLIENT_")),
+            "no client terminal env should produce no JCODE_CLIENT_* keys"
         );
     }
 
@@ -1335,7 +1335,7 @@ mod tests {
         let script = macos_terminal_inner_script(&command, Path::new("/tmp"));
         assert_eq!(
             script,
-            "cd '/tmp' && exec env KCODE_FRESH_SPAWN=1 '/usr/local/bin/jcode'"
+            "cd '/tmp' && exec env JCODE_FRESH_SPAWN=1 '/usr/local/bin/jcode'"
         );
     }
 
@@ -1433,7 +1433,7 @@ mod tests {
     #[test]
     fn no_terminal_available_returns_ok_false() {
         // The candidate list this drains is built from ambient env
-        // (`KCODE_TERMINAL` and the terminal-detection variables), so this
+        // (`JCODE_TERMINAL` and the terminal-detection variables), so this
         // observer must hold the same crate-wide lock the mutating tests take.
         let _guard = crate::test_env_lock::acquire();
         let command = TerminalCommand::new(
@@ -1489,7 +1489,7 @@ mod tests {
         .title("🦊 jcode ses_abc")
         .kind("swarm-agent")
         .session_id("ses_abc")
-        .spawn_env("KCODE_SPAWN_SWARM_ID", "swarm-1")
+        .spawn_env("JCODE_SPAWN_SWARM_ID", "swarm-1")
         .fresh_spawn();
 
         let cmd = build_hook_spawn_command("tmux-hook --flag", &command, Path::new("/work/dir"))
@@ -1511,35 +1511,35 @@ mod tests {
         );
 
         assert_eq!(
-            env_value(&cmd, "KCODE_SPAWN_KIND").as_deref(),
+            env_value(&cmd, "JCODE_SPAWN_KIND").as_deref(),
             Some("swarm-agent")
         );
         assert_eq!(
-            env_value(&cmd, "KCODE_SPAWN_SESSION_ID").as_deref(),
+            env_value(&cmd, "JCODE_SPAWN_SESSION_ID").as_deref(),
             Some("ses_abc")
         );
         assert_eq!(
-            env_value(&cmd, "KCODE_SPAWN_TITLE").as_deref(),
+            env_value(&cmd, "JCODE_SPAWN_TITLE").as_deref(),
             Some("🦊 jcode ses_abc")
         );
         assert_eq!(
-            env_value(&cmd, "KCODE_SPAWN_CWD").as_deref(),
+            env_value(&cmd, "JCODE_SPAWN_CWD").as_deref(),
             Some("/work/dir")
         );
         assert_eq!(
-            env_value(&cmd, "KCODE_SPAWN_PROGRAM").as_deref(),
+            env_value(&cmd, "JCODE_SPAWN_PROGRAM").as_deref(),
             Some("/usr/local/bin/jcode")
         );
         #[cfg(unix)]
         assert_eq!(
-            env_value(&cmd, "KCODE_SPAWN_COMMAND").as_deref(),
+            env_value(&cmd, "JCODE_SPAWN_COMMAND").as_deref(),
             Some("'/usr/local/bin/jcode' '--resume' 'ses_abc'")
         );
         assert_eq!(
-            env_value(&cmd, "KCODE_SPAWN_SWARM_ID").as_deref(),
+            env_value(&cmd, "JCODE_SPAWN_SWARM_ID").as_deref(),
             Some("swarm-1")
         );
-        assert_eq!(env_value(&cmd, "KCODE_FRESH_SPAWN").as_deref(), Some("1"));
+        assert_eq!(env_value(&cmd, "JCODE_FRESH_SPAWN").as_deref(), Some("1"));
     }
 
     #[test]
@@ -1547,7 +1547,7 @@ mod tests {
         let command = TerminalCommand::new(
             std::path::PathBuf::from("env"),
             vec![
-                "KCODE_HOME=/tmp/custom-kcode-home".to_string(),
+                "JCODE_HOME=/tmp/custom-kcode-home".to_string(),
                 "/usr/local/bin/kcode".to_string(),
                 "--resume".to_string(),
                 "ses_abc".to_string(),
@@ -1559,7 +1559,7 @@ mod tests {
             .expect("hook command should build");
 
         assert_eq!(
-            env_value(&cmd, "KCODE_SPAWN_PROGRAM").as_deref(),
+            env_value(&cmd, "JCODE_SPAWN_PROGRAM").as_deref(),
             Some("/usr/local/bin/kcode"),
             "spawn metadata must name the jcode executable, not the env wrapper"
         );
@@ -1569,7 +1569,7 @@ mod tests {
             .collect();
         assert!(
             args.iter()
-                .any(|a| a == "KCODE_HOME=/tmp/custom-kcode-home"),
+                .any(|a| a == "JCODE_HOME=/tmp/custom-kcode-home"),
             "the executed argv must still carry the env forwarding prefix"
         );
     }
@@ -1587,11 +1587,11 @@ mod tests {
         let cmd = build_spawn_command("kitty", &command, Path::new("/work/dir"))
             .expect("kitty spawn command should build");
         assert_eq!(
-            env_value(&cmd, "KCODE_SPAWN_KIND").as_deref(),
+            env_value(&cmd, "JCODE_SPAWN_KIND").as_deref(),
             Some("resume")
         );
         assert_eq!(
-            env_value(&cmd, "KCODE_SPAWN_SESSION_ID").as_deref(),
+            env_value(&cmd, "JCODE_SPAWN_SESSION_ID").as_deref(),
             Some("ses_abc")
         );
     }

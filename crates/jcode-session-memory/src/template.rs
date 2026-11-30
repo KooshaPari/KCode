@@ -30,7 +30,7 @@ pub struct TemplateLoader {
 
 impl Default for TemplateLoader {
     fn default() -> Self {
-        let root = std::env::var_os("KCODE_HOME")
+        let root = std::env::var_os("JCODE_HOME")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| {
                 let home = std::env::var_os("HOME")

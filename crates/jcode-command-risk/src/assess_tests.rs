@@ -622,7 +622,7 @@ fn reassignment_does_not_override_trusted_protection() {
     }
     for command in [
         "HOME=/etc; rm -rf $HOME/cache",
-        "KCODE_SCRATCH_DIR=/etc; rm -rf $KCODE_SCRATCH_DIR/passwd",
+        "JCODE_SCRATCH_DIR=/etc; rm -rf $JCODE_SCRATCH_DIR/passwd",
     ] {
         assert!(level(command) >= RiskLevel::Confirm, "{command}");
     }

@@ -440,7 +440,7 @@ rg -N 'env::var\\([^)]+\\)' crates src \\
   | rg -o '"[A-Z][A-Z0-9_]*"' | sort -u > docs/ENVIRONMENT.md.tmp
 
 # Inspect a single var's call sites:
-rg -N 'KCODE_WAKE_MODE' crates src
+rg -N 'JCODE_WAKE_MODE' crates src
 
 # Diff this file against a fresh grep:
 diff <(rg -N 'env::var\\(' crates src | rg -o '"[A-Z][A-Z0-9_]*"' | sort -u) \\

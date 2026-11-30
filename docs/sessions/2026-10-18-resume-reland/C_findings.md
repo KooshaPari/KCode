@@ -142,7 +142,7 @@ Seven tests assert the string `kcode` in command names, terminal-emitted notific
 | 6  | `test_fork_command_with_prompt_forks_session` | commands_accounts_01/part_01.rs:1212 | stale-expectation | high | same |
 | 7  | `test_fork_command_without_prompt_forks_idle_session` | commands_accounts_01/part_01.rs:1248 | stale-expectation | high | same |
 | 8  | `test_handle_remote_disconnect_flushes_streaming_text_and_sets_reconnect_state` | remote_events_reload_02/part_01.rs:966 | stale-expectation | high | asserts `◈ Connection lost - retrying`; that string exists in no source file |
-| 9  | `test_info_widget_local_direct_api_runtime_shows_cost_based_usage` | remote_events_reload_04.rs:1632 | stale-expectation | medium | asserts `cost.total_cost == 0.0` for KCODE_RUNTIME_PROVIDER=jcode; impl returns 0.075 (cost not suppressed) |
+| 9  | `test_info_widget_local_direct_api_runtime_shows_cost_based_usage` | remote_events_reload_04.rs:1632 | stale-expectation | medium | asserts `cost.total_cost == 0.0` for JCODE_RUNTIME_PROVIDER=jcode; impl returns 0.075 (cost not suppressed) |
 | 10 | `test_save_and_restore_reload_state_preserves_queued_messages` | remote_startup_input_03/part_01.rs:1039 | real-bug | medium | `restore_input_for_reload` returns `None` after `save_input_for_reload` — save path not writing |
 | 11 | `test_tui_openai_compatible_empty_catalog_does_not_switch_to_profile_default` | state_model_poke_03.rs:1175 | real-bug | medium | empty catalog appears to activate a default provider model |
 | 12 | `kitty_notification_is_one_completed_clickable_message` | turn_notify.rs:543 | stale-expectation | high | terminal escape emits `kcode-turn-…`; test expects `jcode-turn-…` |
@@ -184,7 +184,7 @@ Seven tests assert the string `kcode` in command names, terminal-emitted notific
      // proposed:
      cache_ttl.map(|info| !info.is_cold && !info.is_estimate).unwrap_or(false)
      ```
-   - `test_save_and_restore_reload_state_preserves_queued_messages` (row 10) — `save_input_for_reload` not persisting in this test path; needs deeper investigation (this test does not set `KCODE_HOME` to a temp dir like its siblings).
+   - `test_save_and_restore_reload_state_preserves_queued_messages` (row 10) — `save_input_for_reload` not persisting in this test path; needs deeper investigation (this test does not set `JCODE_HOME` to a temp dir like its siblings).
    - `test_tui_openai_compatible_empty_catalog_does_not_switch_to_profile_default` (row 11) — empty catalog activating a default model would be a user-visible behavior bug if reproducible in a real run.
 
 ---
@@ -221,7 +221,7 @@ cargo test -p jcode-tui --test '*' overscroll_model_is_pink
 
 ## What's NOT a real bug — explicitly cleared
 
-- **Helpers `KCODE_HOME` round-trip**: 6 of the 7 rename-affected tests use `let prev_home = std::env::var_os("KCODE_HOME"); ... set KCODE_HOME = temp; ... restore` correctly. The save/restore logic itself works (other tests in the same file that follow this pattern pass). Row 10 is a real bug, not a missing-restore-pattern bug.
+- **Helpers `JCODE_HOME` round-trip**: 6 of the 7 rename-affected tests use `let prev_home = std::env::var_os("JCODE_HOME"); ... set JCODE_HOME = temp; ... restore` correctly. The save/restore logic itself works (other tests in the same file that follow this pattern pass). Row 10 is a real bug, not a missing-restore-pattern bug.
 - **Test parallelism / cargo nextest**: the run used the standard `cargo test` (not `cargo nextest`); all 29 failures reproduced on a single-process run, so this is not a parallelism artifact.
 - **Build cache staleness**: the wrapper `cargo test` was run twice (background-fail + wrapper-success); both runs produced the same 29 failures. Not a stale-build artifact.
 

@@ -323,10 +323,10 @@ fn resume_invocation_args_omits_blank_socket() {
     );
 }
 
-/// Pin KCODE_HOME to a tempdir containing a `builds/current/jcode` binary so
+/// Pin JCODE_HOME to a tempdir containing a `builds/current/jcode` binary so
 /// `launch_client_executable()` resolves deterministically, independent of
 /// whether the developer machine has a published local build channel and of
-/// other tests mutating KCODE_HOME in parallel. Returns the guards that keep
+/// other tests mutating JCODE_HOME in parallel. Returns the guards that keep
 /// the environment pinned for the duration of the test.
 fn pinned_resume_test_home() -> (
     std::sync::MutexGuard<'static, ()>,
@@ -338,7 +338,7 @@ fn pinned_resume_test_home() -> (
     let current = temp.path().join("builds").join("current");
     std::fs::create_dir_all(&current).expect("create builds/current");
     std::fs::write(current.join("kcode"), b"#!/bin/sh\n").expect("write fake jcode binary");
-    let home = EnvVarGuard::set_path("KCODE_HOME", temp.path());
+    let home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
     (env_lock, temp, home)
 }
 
@@ -414,7 +414,7 @@ fn format_countdown_until_handles_subminute_and_minutes() {
 fn gather_ambient_info_filters_to_session_reminders_when_ambient_disabled() {
     let _env_lock = crate::storage::lock_test_env();
     let temp = tempfile::tempdir().expect("tempdir");
-    let _home = EnvVarGuard::set_path("KCODE_HOME", temp.path());
+    let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
 
     let mut manager = AmbientManager::new().expect("ambient manager");
     let first_due = Utc::now() + ChronoDuration::minutes(5);
@@ -474,9 +474,9 @@ fn gather_ambient_info_filters_to_session_reminders_when_ambient_disabled() {
         .expect("schedule second reminder");
 
     // This test exercises queue filtering, not the stale-while-revalidate cache.
-    // Read synchronously while the temporary KCODE_HOME and its files are pinned:
+    // Read synchronously while the temporary JCODE_HOME and its files are pinned:
     // an unrelated in-flight cache refresh can otherwise overwrite the cleared
-    // process-global cache with data loaded under another test's KCODE_HOME.
+    // process-global cache with data loaded under another test's JCODE_HOME.
     let info = gather_ambient_info_inner(false).expect("ambient info");
     assert!(info.show_widget);
     assert_eq!(info.queue_count, 3);
@@ -501,7 +501,7 @@ fn invalidate_todos_cache_backdates_entry_so_next_gather_refetches() {
 
     let _env_lock = crate::storage::lock_test_env();
     let temp = tempfile::tempdir().expect("tempdir");
-    let _home = EnvVarGuard::set_path("KCODE_HOME", temp.path());
+    let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
     clear_todos_cache_for_tests();
 
     let session_id = "freshness-test-session";

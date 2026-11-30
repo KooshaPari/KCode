@@ -24,7 +24,7 @@ pub(crate) enum TranscriptModeArg {
 #[command(version = jcode_build_meta::version())]
 #[command(about = "kcode: A coding agent using Claude Max or ChatGPT Pro subscriptions")]
 pub(crate) struct Args {
-    /// Store root for this process (sets KCODE_HOME before startup)
+    /// Store root for this process (sets JCODE_HOME before startup)
     #[arg(long, global = true, alias = "data-dir", value_name = "PATH")]
     pub(crate) home: Option<String>,
 
@@ -807,7 +807,7 @@ pub(crate) enum CloudCommand {
 #[derive(Parser, Debug, Clone, Default)]
 pub(crate) struct CloudMoveTarget {
     /// SSH host alias for the cloud machine. Defaults to [cloud] host in config
-    /// or $KCODE_CLOUD_HOST.
+    /// or $JCODE_CLOUD_HOST.
     #[arg(long)]
     pub(crate) host: Option<String>,
     /// Remote jcode binary (name or path). Defaults to `jcode`.
@@ -815,7 +815,7 @@ pub(crate) struct CloudMoveTarget {
     pub(crate) remote_binary: Option<String>,
     /// Local command used in place of `ssh <host>` (for tests and custom
     /// transports). Receives the remote shell command as its final argument.
-    /// Also read from $KCODE_CLOUD_TRANSPORT.
+    /// Also read from $JCODE_CLOUD_TRANSPORT.
     #[arg(long, hide = true)]
     pub(crate) transport: Option<String>,
 }
@@ -1010,7 +1010,7 @@ pub(crate) struct JadeCloudOptions {
     #[arg(long)]
     pub(crate) region: Option<String>,
 
-    /// Path to the private Jade session helper. Defaults to $KCODE_JADE_SESSIONS_HELPER or ~/jade/scripts/jade_sessions.py.
+    /// Path to the private Jade session helper. Defaults to $JCODE_JADE_SESSIONS_HELPER or ~/jade/scripts/jade_sessions.py.
     #[arg(long)]
     pub(crate) helper: Option<String>,
 }

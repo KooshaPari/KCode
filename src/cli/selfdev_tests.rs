@@ -37,9 +37,9 @@ impl Drop for EnvVarGuard {
 }
 
 fn set_socket_test_env(socket_path: &Path, runtime_dir: &Path) -> EnvVarGuard {
-    let guard = EnvVarGuard::capture(&["KCODE_SOCKET", "KCODE_RUNTIME_DIR"]);
+    let guard = EnvVarGuard::capture(&["JCODE_SOCKET", "JCODE_RUNTIME_DIR"]);
     crate::server::set_socket_path(socket_path.to_str().expect("utf8 socket path"));
-    crate::env::set_var("KCODE_RUNTIME_DIR", runtime_dir);
+    crate::env::set_var("JCODE_RUNTIME_DIR", runtime_dir);
     guard
 }
 
@@ -55,10 +55,10 @@ impl TestEnvGuard {
         let temp_home = tempfile::Builder::new()
             .prefix("kcode-selfdev-test-home-")
             .tempdir()?;
-        let env = EnvVarGuard::capture(&["KCODE_HOME", "KCODE_TEST_SESSION"]);
+        let env = EnvVarGuard::capture(&["JCODE_HOME", "JCODE_TEST_SESSION"]);
 
-        crate::env::set_var("KCODE_HOME", temp_home.path());
-        crate::env::set_var("KCODE_TEST_SESSION", "1");
+        crate::env::set_var("JCODE_HOME", temp_home.path());
+        crate::env::set_var("JCODE_TEST_SESSION", "1");
 
         Ok(Self {
             _lock: lock,
@@ -243,11 +243,11 @@ fn isolated_launcher_env() -> (
 ) {
     let lock = lock_env();
     let temp = tempfile::tempdir().expect("tempdir");
-    let env = EnvVarGuard::capture(&["KCODE_INSTALL_DIR", "KCODE_HOME", "HOME", "USERPROFILE"]);
+    let env = EnvVarGuard::capture(&["JCODE_INSTALL_DIR", "JCODE_HOME", "HOME", "USERPROFILE"]);
     crate::env::set_var("HOME", temp.path());
     crate::env::set_var("USERPROFILE", temp.path());
-    crate::env::remove_var("KCODE_INSTALL_DIR");
-    crate::env::remove_var("KCODE_HOME");
+    crate::env::remove_var("JCODE_INSTALL_DIR");
+    crate::env::remove_var("JCODE_HOME");
     (lock, env, temp)
 }
 
@@ -261,10 +261,10 @@ fn test_launcher_dir_uses_trimmed_install_dir_before_jcode_home() {
     let install_dir = temp.path().join("install bin");
     let jcode_home = temp.path().join("kcode-home");
     set_var(
-        "KCODE_INSTALL_DIR",
+        "JCODE_INSTALL_DIR",
         format!("  {}  ", install_dir.display()),
     );
-    set_var("KCODE_HOME", &jcode_home);
+    set_var("JCODE_HOME", &jcode_home);
 
     assert_eq!(build::launcher_dir().expect("launcher dir"), install_dir);
 }
@@ -272,8 +272,8 @@ fn test_launcher_dir_uses_trimmed_install_dir_before_jcode_home() {
 #[test]
 fn test_launcher_dir_ignores_blank_overrides_and_uses_home_default() {
     let (_lock, _env, temp) = isolated_launcher_env();
-    set_var("KCODE_INSTALL_DIR", "   ");
-    set_var("KCODE_HOME", "\t");
+    set_var("JCODE_INSTALL_DIR", "   ");
+    set_var("JCODE_HOME", "\t");
 
     let expected = default_launcher_dir(temp.path());
     assert_eq!(build::launcher_dir().expect("launcher dir"), expected);

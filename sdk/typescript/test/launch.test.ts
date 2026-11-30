@@ -227,7 +227,7 @@ test(
     const captured = path.join(sandbox, "swarm-model.txt");
     fs.writeFileSync(
       binary,
-      "#!/bin/sh\nprintf '%s' \"$KCODE_SWARM_MODEL\" > \"$CAPTURE_PATH\"\nexit 1\n",
+      "#!/bin/sh\nprintf '%s' \"$JCODE_SWARM_MODEL\" > \"$CAPTURE_PATH\"\nexit 1\n",
       { mode: 0o700 },
     );
 
@@ -237,7 +237,7 @@ test(
         jcodeHome: path.join(sandbox, "instance"),
         inheritLogins: false,
         startupTimeoutMs: 2000,
-        env: { CAPTURE_PATH: captured, KCODE_SWARM_MODEL: "unwanted-model" },
+        env: { CAPTURE_PATH: captured, JCODE_SWARM_MODEL: "unwanted-model" },
         swarmModel: "inherit",
       }),
     );
@@ -255,13 +255,13 @@ test(
     const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "kcode-sdk-wake-mode-test-"));
     const binary = path.join(sandbox, "capture-env");
     const captured = path.join(sandbox, "wake-mode.txt");
-    fs.writeFileSync(binary, "#!/bin/sh\nprintf '%s' \"$KCODE_WAKE_MODE\" > \"$CAPTURE_PATH\"\nexit 1\n", { mode: 0o700 });
+    fs.writeFileSync(binary, "#!/bin/sh\nprintf '%s' \"$JCODE_WAKE_MODE\" > \"$CAPTURE_PATH\"\nexit 1\n", { mode: 0o700 });
     await assert.rejects(() => launchInstance({
       binary,
       jcodeHome: path.join(sandbox, "instance"),
       inheritLogins: false,
       startupTimeoutMs: 2000,
-      env: { CAPTURE_PATH: captured, KCODE_WAKE_MODE: "internal" },
+      env: { CAPTURE_PATH: captured, JCODE_WAKE_MODE: "internal" },
       wakeMode: "external",
     }));
     assert.equal(fs.readFileSync(captured, "utf8"), "external");

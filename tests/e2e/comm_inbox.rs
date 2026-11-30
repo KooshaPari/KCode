@@ -15,7 +15,7 @@
 //!    This is the current behaviour for two separately launched panes, and it
 //!    is why cross-pane messaging does not work out of the box.
 //! 2. **Shared swarm delivers.** Two sessions that subscribe after
-//!    `KCODE_SWARM_ID` is set do share a swarm, so the DM lands as a typed
+//!    `JCODE_SWARM_ID` is set do share a swarm, so the DM lands as a typed
 //!    `Notification { notification_type: Message { scope: "dm" } }` on the
 //!    recipient and the sender receives the request-level ack `Done { id }`.
 //! 3. **`delivery: "notify"` starts no turn.** The recipient emits no
@@ -250,7 +250,7 @@ async fn comm_inbox_rejects_wrong_swarm_then_delivers_with_ack() -> Result<()> {
         );
 
         // ---- 2. shared swarm: the same DM now delivers, with a sender ack
-        let _swarm = EnvVarGuard::set("KCODE_SWARM_ID", "e2e-comm-inbox");
+        let _swarm = EnvVarGuard::set("JCODE_SWARM_ID", "e2e-comm-inbox");
         let mut shared_a = RawClient::subscribe(&socket, 3).await?;
         let mut shared_b = RawClient::subscribe(&socket, 4).await?;
         let (from_id, to_id) = (shared_a.id().to_string(), shared_b.id().to_string());

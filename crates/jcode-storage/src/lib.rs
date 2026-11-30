@@ -99,7 +99,7 @@ pub use session_lease::{
     session_leases_dir, write_session_lease,
 };
 
-/// Serialize this crate's tests that mutate `KCODE_HOME`.
+/// Serialize this crate's tests that mutate `JCODE_HOME`.
 #[cfg(test)]
 pub(crate) fn test_jcode_home_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -112,9 +112,9 @@ pub(crate) fn test_jcode_home_lock() -> std::sync::MutexGuard<'static, ()> {
 /// - macOS: `$TMPDIR` (per-user, e.g. `/var/folders/xx/.../T/`)
 /// - Fallback: `std::env::temp_dir()`
 ///
-/// Can be overridden with `$KCODE_RUNTIME_DIR`.
+/// Can be overridden with `$JCODE_RUNTIME_DIR`.
 pub fn runtime_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("KCODE_RUNTIME_DIR") {
+    if let Ok(dir) = std::env::var("JCODE_RUNTIME_DIR") {
         let path = PathBuf::from(dir);
         if product_paths::require_kcode_path(&path).is_ok() {
             return path;
@@ -173,7 +173,7 @@ fn ensure_private_runtime_dir(path: &Path) {
 }
 
 pub fn jcode_dir() -> Result<PathBuf> {
-    if let Ok(path) = std::env::var("KCODE_HOME") {
+    if let Ok(path) = std::env::var("JCODE_HOME") {
         let path = PathBuf::from(path);
         product_paths::require_kcode_path(&path)?;
         return Ok(path);
@@ -185,13 +185,13 @@ pub fn jcode_dir() -> Result<PathBuf> {
     Ok(path)
 }
 
-/// Whether `KCODE_HOME` redirects this process away from the user's real
+/// Whether `JCODE_HOME` redirects this process away from the user's real
 /// `~/.kcode` directory.
 ///
 /// Sandboxed runs must not consult machine-global resources, such as the macOS
-/// Keychain, that cannot be redirected beneath `KCODE_HOME`.
+/// Keychain, that cannot be redirected beneath `JCODE_HOME`.
 pub fn running_with_sandboxed_home() -> bool {
-    let Some(configured) = std::env::var_os("KCODE_HOME").map(PathBuf::from) else {
+    let Some(configured) = std::env::var_os("JCODE_HOME").map(PathBuf::from) else {
         return false;
     };
     let Some(default) = dirs::home_dir().map(|home| home.join(".kcode")) else {
@@ -214,12 +214,12 @@ pub fn logs_dir() -> Result<PathBuf> {
 /// `/run/user/<uid>` on Linux) that is wiped on reboot, so it must only hold
 /// sockets and truly ephemeral state. State that has to outlive a reboot,
 /// such as swarm plans and member records, belongs here instead: it resolves
-/// to `~/.kcode/state` (respecting `KCODE_HOME`).
+/// to `~/.kcode/state` (respecting `JCODE_HOME`).
 ///
-/// When `KCODE_RUNTIME_DIR` is set (tests and sandboxed temp servers), it
+/// When `JCODE_RUNTIME_DIR` is set (tests and sandboxed temp servers), it
 /// takes precedence so isolated runs never touch the real jcode home.
 pub fn durable_state_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("KCODE_RUNTIME_DIR") {
+    if let Ok(dir) = std::env::var("JCODE_RUNTIME_DIR") {
         let path = PathBuf::from(dir);
         if product_paths::require_kcode_path(&path).is_ok() {
             return path.join("durable-state");
@@ -234,11 +234,11 @@ pub fn durable_state_dir() -> PathBuf {
 /// Resolve jcode's app-owned config directory.
 ///
 /// Default location is the platform config dir + `jcode` (for example
-/// `~/.config/jcode` on Linux). When `KCODE_HOME` is set, sandbox this under
-/// `$KCODE_HOME/config/jcode` so self-dev/tests do not leak into the user's
+/// `~/.config/jcode` on Linux). When `JCODE_HOME` is set, sandbox this under
+/// `$JCODE_HOME/config/jcode` so self-dev/tests do not leak into the user's
 /// real config directory.
 pub fn app_config_dir() -> Result<PathBuf> {
-    if std::env::var_os("KCODE_HOME").is_some() {
+    if std::env::var_os("JCODE_HOME").is_some() {
         return Ok(jcode_dir()?.join("config").join("kcode"));
     }
 
@@ -250,7 +250,7 @@ pub fn app_config_dir() -> Result<PathBuf> {
 }
 
 /// Resolve a path under the user's home directory, but sandbox it under
-/// `$KCODE_HOME/external/` when `KCODE_HOME` is set.
+/// `$JCODE_HOME/external/` when `JCODE_HOME` is set.
 ///
 /// This keeps external provider auth files isolated during tests and sandboxed
 /// runs without changing default on-disk locations for normal users.
@@ -263,7 +263,7 @@ pub fn user_home_path(relative: impl AsRef<Path>) -> Result<PathBuf> {
         );
     }
 
-    if std::env::var_os("KCODE_HOME").is_some() {
+    if std::env::var_os("JCODE_HOME").is_some() {
         return Ok(jcode_dir()?.join("external").join(relative));
     }
 
@@ -800,7 +800,7 @@ mod windows_hardening_tests {
     }
 }
 
-/// Serialize tests that mutate `KCODE_HOME` (or any other process-wide env
+/// Serialize tests that mutate `JCODE_HOME` (or any other process-wide env
 /// var the storage layer reads). Shared by `active_pids` and `remove` test
 /// modules so they cannot race when both touch the env.
 #[cfg(test)]

@@ -419,7 +419,7 @@ pub(super) fn poll_local_transfer_prepare(app: &mut App) -> bool {
                         .filter(|path| path.is_dir())
                         .or_else(|| std::env::current_dir().ok())
                         .unwrap_or_else(|| std::path::PathBuf::from("."));
-                    let socket = std::env::var("KCODE_SOCKET").ok();
+                    let socket = std::env::var("JCODE_SOCKET").ok();
                     match super::spawn_in_new_terminal(
                         &exe,
                         &prepared.session_id,
@@ -1006,7 +1006,7 @@ pub(super) fn handle_log_command(app: &mut App, trimmed: &str) -> bool {
     let note_for_log = if note.is_empty() { "(none)" } else { note };
 
     crate::logging::info(&format!(
-        "KCODE_LOG_MARK id={} session={} provider={} model={} cwd={} note={}",
+        "JCODE_LOG_MARK id={} session={} provider={} model={} cwd={} note={}",
         marker_id,
         app.session.id,
         app.provider_name(),
@@ -1016,7 +1016,7 @@ pub(super) fn handle_log_command(app: &mut App, trimmed: &str) -> bool {
     ));
 
     let mut message = format!(
-        "Log mark written: {}\n\nAgents can search ~/.kcode/logs/ for KCODE_LOG_MARK or this marker id.",
+        "Log mark written: {}\n\nAgents can search ~/.kcode/logs/ for JCODE_LOG_MARK or this marker id.",
         marker_id
     );
     if !note.is_empty() {

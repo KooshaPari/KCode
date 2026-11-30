@@ -20,21 +20,21 @@ test("no platform silently selects an upstream npm runtime", () => {
 });
 
 test("legacy home and executable overrides never win", () => {
-  const saved = { legacy: process.env.JCODE_HOME, current: process.env.KCODE_HOME,
-    oldBinary: process.env.JCODE_BINARY, binary: process.env.KCODE_BINARY };
+  const saved = { legacy: process.env.JCODE_HOME, current: process.env.JCODE_HOME,
+    oldBinary: process.env.JCODE_BINARY, binary: process.env.JCODE_BINARY };
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "kcode-sdk-boundary-"));
   try {
     process.env.JCODE_HOME = path.join(root, ".jcode");
-    process.env.KCODE_HOME = path.join(root, ".kcode");
+    process.env.JCODE_HOME = path.join(root, ".kcode");
     process.env.JCODE_BINARY = "jcode";
-    delete process.env.KCODE_BINARY;
+    delete process.env.JCODE_BINARY;
     assert.equal(userJcodeHome(), path.join(root, ".kcode"));
     assert.equal(resolveKcodeBinary(), "kcode");
     assert.throws(() => resolveKcodeBinary("jcode"), /cross_product_path/);
     assert.throws(() => resolveKcodeBinary("jcode.exe"), /cross_product_path/);
   } finally {
-    for (const [key, value] of Object.entries({ JCODE_HOME: saved.legacy, KCODE_HOME: saved.current,
-      JCODE_BINARY: saved.oldBinary, KCODE_BINARY: saved.binary })) {
+    for (const [key, value] of Object.entries({ JCODE_HOME: saved.legacy, JCODE_HOME: saved.current,
+      JCODE_BINARY: saved.oldBinary, JCODE_BINARY: saved.binary })) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
     fs.rmSync(root, { recursive: true });
@@ -57,13 +57,13 @@ test("credential inheritance cannot create a write-back link to jcode", () => {
 });
 
 test("legacy socket overrides cannot attach the SDK to jcode", () => {
-  const keys = ["KCODE_RUNTIME_DIR", "KCODE_API_SOCKET", "KCODE_SOCKET", "JCODE_API_SOCKET", "JCODE_SOCKET"];
+  const keys = ["JCODE_RUNTIME_DIR", "JCODE_API_SOCKET", "JCODE_SOCKET", "JCODE_API_SOCKET", "JCODE_SOCKET"];
   const saved = new Map(keys.map((key) => [key, process.env[key]]));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "kcode-sdk-boundary-"));
   try {
-    process.env.KCODE_RUNTIME_DIR = path.join(root, "run");
-    delete process.env.KCODE_API_SOCKET;
-    delete process.env.KCODE_SOCKET;
+    process.env.JCODE_RUNTIME_DIR = path.join(root, "run");
+    delete process.env.JCODE_API_SOCKET;
+    delete process.env.JCODE_SOCKET;
     process.env.JCODE_API_SOCKET = path.join(root, ".jcode", "jcode-api.sock");
     process.env.JCODE_SOCKET = path.join(root, ".jcode", "jcode.sock");
     assert.equal(apiSocketPath(), path.join(root, "run", "kcode-api.sock"));

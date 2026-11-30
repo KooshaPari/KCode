@@ -43,8 +43,8 @@ fn public_prompt_builders_deduplicate_home_and_aliases_but_preserve_distinct_fil
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", home.join(".config"))
             .env("XDG_CACHE_HOME", home.join(".cache"))
-            .env_remove("KCODE_HOME")
-            .env("KCODE_PROMPT_ACCEPTANCE_CASE", case)
+            .env_remove("JCODE_HOME")
+            .env("JCODE_PROMPT_ACCEPTANCE_CASE", case)
             .output()
             .unwrap();
         assert!(
@@ -60,7 +60,7 @@ fn public_prompt_builders_deduplicate_home_and_aliases_but_preserve_distinct_fil
 #[test]
 #[ignore = "invoked in an isolated HOME/cwd by the parent acceptance test"]
 fn prompt_guidance_child() {
-    let case = std::env::var("KCODE_PROMPT_ACCEPTANCE_CASE").unwrap();
+    let case = std::env::var("JCODE_PROMPT_ACCEPTANCE_CASE").unwrap();
     let copies = if case == "distinct" { 2 } else { 1 };
     let (full, full_info) = build_system_prompt_full(None, &[], false, None, None);
     let (split, split_info) = build_system_prompt_split(None, &[], false, None, None);

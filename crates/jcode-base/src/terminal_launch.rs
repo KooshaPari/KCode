@@ -8,7 +8,7 @@ use std::path::Path;
 
 /// The configured external spawn hook, if any.
 ///
-/// Resolution order: `KCODE_SPAWN_HOOK` env (handled by config env overrides;
+/// Resolution order: `JCODE_SPAWN_HOOK` env (handled by config env overrides;
 /// empty value disables) then `[terminal] spawn_hook` in config.toml.
 pub fn configured_spawn_hook() -> Option<String> {
     crate::config::config()
@@ -22,9 +22,9 @@ pub fn configured_spawn_hook() -> Option<String> {
 
 /// Spawn `command` in a new terminal window/pane.
 ///
-/// When a spawn hook is configured (`[terminal] spawn_hook` / `KCODE_SPAWN_HOOK`),
+/// When a spawn hook is configured (`[terminal] spawn_hook` / `JCODE_SPAWN_HOOK`),
 /// the hook takes over the spawn: jcode runs `<hook> <program> <args...>` with
-/// `KCODE_SPAWN_*` metadata env vars so external programs (tmux, kitty remote,
+/// `JCODE_SPAWN_*` metadata env vars so external programs (tmux, kitty remote,
 /// herd, window managers) control where and how the session appears. If the
 /// hook cannot be started, jcode falls back to its built-in terminal detection.
 pub fn spawn_command_in_new_terminal(command: &TerminalCommand, cwd: &Path) -> Result<bool> {
@@ -99,8 +99,8 @@ mod tests {
     impl Drop for KcodeHomeGuard {
         fn drop(&mut self) {
             match self.0.take() {
-                Some(value) => crate::env::set_var("KCODE_HOME", value),
-                None => crate::env::remove_var("KCODE_HOME"),
+                Some(value) => crate::env::set_var("JCODE_HOME", value),
+                None => crate::env::remove_var("JCODE_HOME"),
             }
         }
     }
@@ -122,8 +122,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let _lock = crate::storage::lock_test_env();
-        let _guard = KcodeHomeGuard(std::env::var_os("KCODE_HOME"));
-        crate::env::set_var("KCODE_HOME", "/tmp/server-store");
+        let _guard = KcodeHomeGuard(std::env::var_os("JCODE_HOME"));
+        crate::env::set_var("JCODE_HOME", "/tmp/server-store");
 
         let temp = tempfile::TempDir::new().expect("temp dir");
         let metadata_record = temp.path().join("metadata.txt");
@@ -132,13 +132,13 @@ mod tests {
         let hook_path = temp.path().join("hook.sh");
         let child_path = temp.path().join("child.sh");
 
-        // The hook unsets KCODE_HOME before executing the target argv. Any
-        // value seen by the child therefore came from the `env KCODE_HOME=...`
+        // The hook unsets JCODE_HOME before executing the target argv. Any
+        // value seen by the child therefore came from the `env JCODE_HOME=...`
         // argv prefix, not from the hook's inherited/client env (#424).
         std::fs::write(
             &hook_path,
             format!(
-                "#!/bin/sh\nprintf '%s' \"$KCODE_SPAWN_PROGRAM\" > {}\nunset KCODE_HOME\nexec \"$@\"\n",
+                "#!/bin/sh\nprintf '%s' \"$JCODE_SPAWN_PROGRAM\" > {}\nunset JCODE_HOME\nexec \"$@\"\n",
                 sh_escape(&metadata_record.to_string_lossy())
             ),
         )
@@ -146,7 +146,7 @@ mod tests {
         std::fs::write(
             &child_path,
             format!(
-                "#!/bin/sh\nprintf '%s' \"${{KCODE_HOME:-<unset>}}\" > {}\n",
+                "#!/bin/sh\nprintf '%s' \"${{JCODE_HOME:-<unset>}}\" > {}\n",
                 sh_escape(&child_record.to_string_lossy())
             ),
         )
@@ -160,12 +160,12 @@ mod tests {
         let command = TerminalCommand::new(
             "env",
             vec![
-                format!("KCODE_HOME={client_home}"),
+                format!("JCODE_HOME={client_home}"),
                 child_path.to_string_lossy().into_owned(),
             ],
         )
         .metadata_program("/usr/local/bin/kcode")
-        .client_terminal_env(vec![("KCODE_HOME".to_string(), client_home.to_string())])
+        .client_terminal_env(vec![("JCODE_HOME".to_string(), client_home.to_string())])
         .kind("swarm-agent")
         .session_id("ses_hooked");
         spawn_via_hook(&hook_path.to_string_lossy(), &command, temp.path())
@@ -183,12 +183,12 @@ mod tests {
         );
 
         // Negative control: the same client env is exported to the hook, but
-        // without the argv prefix the child must not inherit KCODE_HOME.
+        // without the argv prefix the child must not inherit JCODE_HOME.
         let negative_child_path = temp.path().join("negative-child.sh");
         std::fs::write(
             &negative_child_path,
             format!(
-                "#!/bin/sh\nprintf '%s' \"${{KCODE_HOME:-<unset>}}\" > {}\n",
+                "#!/bin/sh\nprintf '%s' \"${{JCODE_HOME:-<unset>}}\" > {}\n",
                 sh_escape(&negative_record.to_string_lossy())
             ),
         )
@@ -196,13 +196,13 @@ mod tests {
         std::fs::set_permissions(&negative_child_path, std::fs::Permissions::from_mode(0o755))
             .expect("chmod negative child");
         let negative_command = TerminalCommand::new(negative_child_path, Vec::new())
-            .client_terminal_env(vec![("KCODE_HOME".to_string(), client_home.to_string())]);
+            .client_terminal_env(vec![("JCODE_HOME".to_string(), client_home.to_string())]);
         spawn_via_hook(&hook_path.to_string_lossy(), &negative_command, temp.path())
             .expect("negative hook should spawn");
         assert_eq!(
             wait_for_file(&negative_record),
             "<unset>",
-            "negative control must not see KCODE_HOME without the argv prefix"
+            "negative control must not see JCODE_HOME without the argv prefix"
         );
     }
 
@@ -217,7 +217,7 @@ mod tests {
         std::fs::write(
             &hook_path,
             format!(
-                "#!/bin/sh\nprintf '%s|%s|%s|%s' \"$KCODE_SPAWN_KIND\" \"$KCODE_SPAWN_SESSION_ID\" \"$KCODE_SPAWN_SWARM_ID\" \"$*\" > {}\n",
+                "#!/bin/sh\nprintf '%s|%s|%s|%s' \"$JCODE_SPAWN_KIND\" \"$JCODE_SPAWN_SESSION_ID\" \"$JCODE_SPAWN_SWARM_ID\" \"$*\" > {}\n",
                 sh_escape(&record.to_string_lossy())
             ),
         )
@@ -231,7 +231,7 @@ mod tests {
         )
         .kind("swarm-agent")
         .session_id("ses_hooked")
-        .spawn_env("KCODE_SPAWN_SWARM_ID", "swarm-7");
+        .spawn_env("JCODE_SPAWN_SWARM_ID", "swarm-7");
 
         spawn_via_hook(&hook_path.to_string_lossy(), &command, temp.path())
             .expect("hook should spawn");

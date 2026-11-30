@@ -4,8 +4,8 @@
 //! helpers are also reachable from any future live-test module
 //! without re-defining them.
 //!
-//! All helpers are gated by `KCODE_AUTH_LIFECYCLE_LIVE` /
-//! `KCODE_OPENCODE_ZEN_LIVE_TOOL_TEST` / `KCODE_ISSUE_DRIVEN_LIVE_PROVIDER`
+//! All helpers are gated by `JCODE_AUTH_LIFECYCLE_LIVE` /
+//! `JCODE_OPENCODE_ZEN_LIVE_TOOL_TEST` / `JCODE_ISSUE_DRIVEN_LIVE_PROVIDER`
 //! environment variables; tests that are missing the env-gates
 //! short-circuit with a `eprintln!` and return, so a developer can
 //! run the suite without live credentials without paying the
@@ -36,14 +36,14 @@ pub(crate) fn env_truthy(key: &str) -> bool {
 }
 
 pub(crate) fn live_cerebras_api_key() -> Option<LiveTestApiKey> {
-    std::env::var("KCODE_AUTH_LIFECYCLE_CEREBRAS_API_KEY")
+    std::env::var("JCODE_AUTH_LIFECYCLE_CEREBRAS_API_KEY")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .map(|secret| LiveTestApiKey {
             auth: LiveVerificationAuth::from_secret(
-                "env:KCODE_AUTH_LIFECYCLE_CEREBRAS_API_KEY",
-                Some("KCODE_AUTH_LIFECYCLE_CEREBRAS_API_KEY"),
+                "env:JCODE_AUTH_LIFECYCLE_CEREBRAS_API_KEY",
+                Some("JCODE_AUTH_LIFECYCLE_CEREBRAS_API_KEY"),
                 &secret,
             ),
             secret,
@@ -51,15 +51,15 @@ pub(crate) fn live_cerebras_api_key() -> Option<LiveTestApiKey> {
 }
 
 pub(crate) fn live_opencode_zen_api_key() -> Option<LiveTestApiKey> {
-    if let Some(secret) = std::env::var("KCODE_AUTH_LIFECYCLE_OPENCODE_API_KEY")
+    if let Some(secret) = std::env::var("JCODE_AUTH_LIFECYCLE_OPENCODE_API_KEY")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
     {
         return Some(LiveTestApiKey {
             auth: LiveVerificationAuth::from_secret(
-                "env:KCODE_AUTH_LIFECYCLE_OPENCODE_API_KEY",
-                Some("KCODE_AUTH_LIFECYCLE_OPENCODE_API_KEY"),
+                "env:JCODE_AUTH_LIFECYCLE_OPENCODE_API_KEY",
+                Some("JCODE_AUTH_LIFECYCLE_OPENCODE_API_KEY"),
                 &secret,
             ),
             secret,

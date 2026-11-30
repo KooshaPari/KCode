@@ -7,7 +7,7 @@ fn invoke(args: &[&str]) -> Output {
         .current_dir(root.path())
         .env_clear()
         .env("HOME", root.path())
-        .env("KCODE_HOME", root.path().join("kcode"))
+        .env("JCODE_HOME", root.path().join("kcode"))
         .env("JCODE_NO_TELEMETRY", "1")
         .env("NO_COLOR", "1")
         .args(args)

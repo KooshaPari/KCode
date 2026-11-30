@@ -285,11 +285,11 @@ states*, not from one identical checkout. The macOS build's checkout descends
 from a different tag lineage (hence the `v0.85.1-k1.1.0-301-g…` describe string
 and the `0.93.0-k0.1.0` compile-time update semver. Per
 `crates/jcode-build-meta/build.rs` (lines 56-61, 306-314), `update_semver` is
-derived from the `KCODE_BUILD_SEMVER` environment variable override when that is
+derived from the `JCODE_BUILD_SEMVER` environment variable override when that is
 set; otherwise it falls back to `base_semver` (`MAJOR.MINOR.PATCH` with the
 channel suffix, i.e. the base version's patch with no commit offset). It is
 NOT derived from the commit count or the compile-time git tag. (The commit
-count drives `build_semver`/`KCODE_SEMVER` via `resolve_build_semver`, lines
+count drives `build_semver`/`JCODE_SEMVER` via `resolve_build_semver`, lines
 317-343, which adds `commits_since_base_tag` to the base patch; that is a
 different field.) The ARM64 artifact's HEAD commit has a later commit date
 (`git_date` 2026-10-25 vs 2026-10-22); `git_date` is derived from
@@ -308,9 +308,9 @@ fork-shaped, so the metadata requirement itself holds on every artifact; the
 divergence is a release-consistency defect, not a version collapse.
 
 **Reconciliation.** A single-tree rebuild of all three artifacts from one
-checkout at one commit, with the same `KCODE_BUILD_SEMVER` value for every
+checkout at one commit, with the same `JCODE_BUILD_SEMVER` value for every
 build, would make `update_semver`, `git_tag`, `git_date`, and the hash
-abbreviation identical. `KCODE_BUILD_SEMVER` is read from the environment
+abbreviation identical. `JCODE_BUILD_SEMVER` is read from the environment
 (`crates/jcode-build-meta/build.rs`, `explicit_build_semver_override`), so a
 build that omits it or uses a different value produces a different
 `update_semver` even from the same checkout. No artifact was rebuilt for this receipt; the
@@ -374,9 +374,9 @@ the daemon was launched with `serve` directly for this receipt.
 
 ### Release builds were never built in release mode (fixed here)
 
-`crates/jcode-build-meta/build.rs` reads **`KCODE_RELEASE_BUILD`**,
-`KCODE_BUILD_SEMVER`, `KCODE_BUILD_GIT_DIRTY`, `KCODE_BUILD_METADATA_FILE`,
-`KCODE_BUILD_CHANGELOG_RAW`, and `KCODE_CI_BUILD` is read by the telemetry
+`crates/jcode-build-meta/build.rs` reads **`JCODE_RELEASE_BUILD`**,
+`JCODE_BUILD_SEMVER`, `JCODE_BUILD_GIT_DIRTY`, `JCODE_BUILD_METADATA_FILE`,
+`JCODE_BUILD_CHANGELOG_RAW`, and `JCODE_CI_BUILD` is read by the telemetry
 crates. There is **no back-compat for the `JCODE_` spellings**.
 
 `release.yml` set `JCODE_RELEASE_BUILD`, `JCODE_CI_BUILD` and
@@ -392,7 +392,7 @@ error: Downloaded binary reports v0.93.398-k0.1.0-dev, but the installer request
 ```
 
 All twelve occurrences are now `KCODE_*`. Verified: build.rs reads only
-`KCODE_*`; `rg 'KCODE_CI_BUILD'` matches telemetry code; YAML parses.
+`KCODE_*`; `rg 'JCODE_CI_BUILD'` matches telemetry code; YAML parses.
 
 The ARM64 cross-build needed three fixes to cargo-xwin's ARM64 path, since
 `ring` forces plain clang for windows+aarch64 while the clang-cl backend

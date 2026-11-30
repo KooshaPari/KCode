@@ -287,9 +287,9 @@ mod tests {
     fn queued_receipt_survives_reload_and_retries_without_duplicate() {
         let _guard = crate::storage::lock_test_env();
         let temp = tempfile::TempDir::new().expect("temp dir");
-        let old_home = std::env::var_os("KCODE_HOME");
+        let old_home = std::env::var_os("JCODE_HOME");
         let old_allowlist = std::env::var_os("JCODE_NATIVE_WAKE_SESSION_ALLOWLIST");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
         crate::env::set_var(
             "JCODE_NATIVE_WAKE_SESSION_ALLOWLIST",
             "ses_target,ses_second",
@@ -319,9 +319,9 @@ mod tests {
         );
 
         if let Some(old_home) = old_home {
-            crate::env::set_var("KCODE_HOME", old_home);
+            crate::env::set_var("JCODE_HOME", old_home);
         } else {
-            crate::env::remove_var("KCODE_HOME");
+            crate::env::remove_var("JCODE_HOME");
         }
         if let Some(old_allowlist) = old_allowlist {
             crate::env::set_var("JCODE_NATIVE_WAKE_SESSION_ALLOWLIST", old_allowlist);
@@ -334,8 +334,8 @@ mod tests {
     fn interrupted_replace_recovers_backup_without_erasing_history() {
         let _guard = crate::storage::lock_test_env();
         let temp = tempfile::TempDir::new().expect("temp dir");
-        let old_home = std::env::var_os("KCODE_HOME");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        let old_home = std::env::var_os("JCODE_HOME");
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let first = submit("bridge:event:old", "ses_target", "first").expect("submit");
         let primary = path().expect("receipt path");
@@ -362,9 +362,9 @@ mod tests {
         assert!(submit("bridge:event:third", "ses_target", "third").is_err());
 
         if let Some(old_home) = old_home {
-            crate::env::set_var("KCODE_HOME", old_home);
+            crate::env::set_var("JCODE_HOME", old_home);
         } else {
-            crate::env::remove_var("KCODE_HOME");
+            crate::env::remove_var("JCODE_HOME");
         }
     }
 
@@ -372,8 +372,8 @@ mod tests {
     fn ledger_rejects_new_wakes_instead_of_evicting_queued_ones() {
         let _guard = crate::storage::lock_test_env();
         let temp = tempfile::TempDir::new().expect("temp dir");
-        let old_home = std::env::var_os("KCODE_HOME");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        let old_home = std::env::var_os("JCODE_HOME");
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         for index in 0..MAX_RECEIPTS {
             submit(&format!("bound:event:{index}"), "ses_target", "wake").expect("submit");
@@ -399,9 +399,9 @@ mod tests {
         submit("bound:event:new", "ses_target", "wake").expect("room after settle");
 
         if let Some(old_home) = old_home {
-            crate::env::set_var("KCODE_HOME", old_home);
+            crate::env::set_var("JCODE_HOME", old_home);
         } else {
-            crate::env::remove_var("KCODE_HOME");
+            crate::env::remove_var("JCODE_HOME");
         }
     }
 
@@ -409,8 +409,8 @@ mod tests {
     fn evicted_awakened_receipt_still_blocks_a_second_turn() {
         let _guard = crate::storage::lock_test_env();
         let temp = tempfile::TempDir::new().expect("temp dir");
-        let old_home = std::env::var_os("KCODE_HOME");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        let old_home = std::env::var_os("JCODE_HOME");
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         for index in 0..MAX_RECEIPTS {
             submit(&format!("prune:event:{index}"), "ses_target", "wake").expect("submit");
@@ -439,9 +439,9 @@ mod tests {
         mark_awakened("prune:event:0", "ses_target").expect("re-settling is a no-op");
 
         if let Some(old_home) = old_home {
-            crate::env::set_var("KCODE_HOME", old_home);
+            crate::env::set_var("JCODE_HOME", old_home);
         } else {
-            crate::env::remove_var("KCODE_HOME");
+            crate::env::remove_var("JCODE_HOME");
         }
     }
 }

@@ -18,9 +18,9 @@
 #
 #   2. `.github/workflows/release.yml` exported JCODE_RELEASE_BUILD,
 #      JCODE_CI_BUILD and JCODE_BUILD_SEMVER.
-#      crates/jcode-build-meta/build.rs reads only KCODE_RELEASE_BUILD,
-#      KCODE_BUILD_SEMVER, KCODE_BUILD_GIT_DIRTY, KCODE_BUILD_METADATA_FILE and
-#      KCODE_BUILD_CHANGELOG_RAW; the telemetry crates read KCODE_CI_BUILD.
+#      crates/jcode-build-meta/build.rs reads only JCODE_RELEASE_BUILD,
+#      JCODE_BUILD_SEMVER, JCODE_BUILD_GIT_DIRTY, JCODE_BUILD_METADATA_FILE and
+#      JCODE_BUILD_CHANGELOG_RAW; the telemetry crates read JCODE_CI_BUILD.
 #      Nothing read the JCODE_ spellings and there was no back-compat shim, so
 #      every release was a dev-mode build carrying a `-dev` suffix, and
 #      install.ps1 rejected its own release assets on the version mismatch.
@@ -116,7 +116,7 @@ cd "$repo_root"
 # known-debt register below, so keep them in sync if a rule changes.
 #
 # The trailing (^|[^A-Za-z0-9_])(...)([^A-Za-z0-9_]|$) guard on the env names is
-# what stops the rules matching KCODE_RELEASE_BUILD, KCODE_CI_BUILD and friends.
+# what stops the rules matching JCODE_RELEASE_BUILD, JCODE_CI_BUILD and friends.
 # The ([[:space:]]|$) guard on the cargo selectors is what stops `-p jcode`
 # matching the legitimate `-p jcode-app-core` / `-p jcode-sdk` workspace crates.
 # ---------------------------------------------------------------------------

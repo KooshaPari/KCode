@@ -1,9 +1,9 @@
 //! Live env-gated Cerebras auth-lifecycle test. Skips silently when
-//! the `KCODE_AUTH_LIFECYCLE_LIVE` env var is unset, otherwise
+//! the `JCODE_AUTH_LIFECYCLE_LIVE` env var is unset, otherwise
 //! fetches the live Cerebras model catalog, drives the auth
 //! lifecycle, and records a `LiveVerificationEvent` to the
-//! evidence ledger. Optional `KCODE_AUTH_LIFECYCLE_SMOKE` and
-//! `KCODE_AUTH_LIFECYCLE_STREAM_SMOKE` env vars also exercise a
+//! evidence ledger. Optional `JCODE_AUTH_LIFECYCLE_SMOKE` and
+//! `JCODE_AUTH_LIFECYCLE_STREAM_SMOKE` env vars also exercise a
 //! non-streaming and a streaming chat-completion probe against
 //! Cerebras.
 //!
@@ -23,17 +23,17 @@ use super::{
 
 #[tokio::test(flavor = "current_thread")]
 async fn cerebras_live_opt_in_catalog_lifecycle_uses_isolated_sandbox() {
-    if !env_truthy("KCODE_AUTH_LIFECYCLE_LIVE") {
+    if !env_truthy("JCODE_AUTH_LIFECYCLE_LIVE") {
         eprintln!(
-            "skipping live Cerebras auth lifecycle test; set KCODE_AUTH_LIFECYCLE_LIVE=1 and KCODE_AUTH_LIFECYCLE_CEREBRAS_API_KEY"
+            "skipping live Cerebras auth lifecycle test; set JCODE_AUTH_LIFECYCLE_LIVE=1 and JCODE_AUTH_LIFECYCLE_CEREBRAS_API_KEY"
         );
         return;
     }
     let api_key = live_cerebras_api_key()
-        .expect("KCODE_AUTH_LIFECYCLE_LIVE=1 requires KCODE_AUTH_LIFECYCLE_CEREBRAS_API_KEY");
+        .expect("JCODE_AUTH_LIFECYCLE_LIVE=1 requires JCODE_AUTH_LIFECYCLE_CEREBRAS_API_KEY");
 
-    let spend_smoke = env_truthy("KCODE_AUTH_LIFECYCLE_SMOKE");
-    let stream_smoke = env_truthy("KCODE_AUTH_LIFECYCLE_STREAM_SMOKE");
+    let spend_smoke = env_truthy("JCODE_AUTH_LIFECYCLE_SMOKE");
+    let stream_smoke = env_truthy("JCODE_AUTH_LIFECYCLE_STREAM_SMOKE");
     let mut stages = vec![
         LiveVerificationStage::passed(checkpoints::AUTH_CREDENTIAL_LOADED)
             .with_evidence(

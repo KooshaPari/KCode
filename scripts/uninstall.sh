@@ -39,18 +39,18 @@ done
 OS="$(uname -s)"
 case "$OS" in
   MINGW*|MSYS*|CYGWIN*)
-    KCODE_HOME="${LOCALAPPDATA:?LOCALAPPDATA not set}/kcode"
-    LAUNCHER_DIR="${KCODE_INSTALL_DIR:-$LOCALAPPDATA/kcode/bin}"
+    JCODE_HOME="${LOCALAPPDATA:?LOCALAPPDATA not set}/kcode"
+    LAUNCHER_DIR="${JCODE_INSTALL_DIR:-$LOCALAPPDATA/kcode/bin}"
     LAUNCHER="$LAUNCHER_DIR/kcode.exe"
-    BUILDS_DIR="$KCODE_HOME/builds"
-    USER_DATA_DIR="$KCODE_HOME"
+    BUILDS_DIR="$JCODE_HOME/builds"
+    USER_DATA_DIR="$JCODE_HOME"
     ;;
   *)
-    KCODE_HOME="$HOME/.kcode"
-    LAUNCHER_DIR="${KCODE_INSTALL_DIR:-$HOME/.local/bin}"
+    JCODE_HOME="$HOME/.kcode"
+    LAUNCHER_DIR="${JCODE_INSTALL_DIR:-$HOME/.local/bin}"
     LAUNCHER="$LAUNCHER_DIR/kcode"
-    BUILDS_DIR="$KCODE_HOME/builds"
-    USER_DATA_DIR="$KCODE_HOME"
+    BUILDS_DIR="$JCODE_HOME/builds"
+    USER_DATA_DIR="$JCODE_HOME"
     ;;
 esac
 
@@ -170,8 +170,8 @@ case "$OS" in
       unset IFS
       set +f
       if [ "$new_user_path" != "$current_user_path" ]; then
-        if KCODE_NEW_USER_PATH="$new_user_path" powershell.exe -NoProfile -NonInteractive -Command \
-          '[Environment]::SetEnvironmentVariable("Path", $env:KCODE_NEW_USER_PATH, "User")' >/dev/null 2>&1; then
+        if JCODE_NEW_USER_PATH="$new_user_path" powershell.exe -NoProfile -NonInteractive -Command \
+          '[Environment]::SetEnvironmentVariable("Path", $env:JCODE_NEW_USER_PATH, "User")' >/dev/null 2>&1; then
           info "Removed $win_launcher_dir from your user PATH."
         fi
       fi

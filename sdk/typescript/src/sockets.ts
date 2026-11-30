@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { assertKcodePath } from "./product.js";
 
 export function runtimeDir(): string {
-  const explicit = process.env.KCODE_RUNTIME_DIR;
+  const explicit = process.env.JCODE_RUNTIME_DIR;
   if (explicit) return assertKcodePath(explicit);
   const xdg = process.env.XDG_RUNTIME_DIR;
   if (xdg) return assertKcodePath(xdg);
@@ -59,12 +59,12 @@ export function transportEndpoint(socketPath: string): string {
   return `\\\\.\\pipe\\${stem}-${hash}`;
 }
 
-/** Path of the versioned harness API socket. `KCODE_API_SOCKET` overrides. */
+/** Path of the versioned harness API socket. `JCODE_API_SOCKET` overrides. */
 export function apiSocketPath(): string {
-  return assertKcodePath(process.env.KCODE_API_SOCKET ?? path.join(runtimeDir(), "kcode-api.sock"));
+  return assertKcodePath(process.env.JCODE_API_SOCKET ?? path.join(runtimeDir(), "kcode-api.sock"));
 }
 
-/** Path of the internal daemon socket. `KCODE_SOCKET` overrides. */
+/** Path of the internal daemon socket. `JCODE_SOCKET` overrides. */
 export function legacySocketPath(): string {
-  return assertKcodePath(process.env.KCODE_SOCKET ?? path.join(runtimeDir(), "kcode.sock"));
+  return assertKcodePath(process.env.JCODE_SOCKET ?? path.join(runtimeDir(), "kcode.sock"));
 }

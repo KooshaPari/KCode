@@ -32,7 +32,7 @@ const liveScripts = fs
 
 /** `process.argv[2] ?? "kcode"`, and the `path.resolve(...)` form around it. */
 const DEFAULT_BINARY = /process\.argv\[2\]\s*\?\?\s*"([^"]+)"/u;
-const TEST_BINARY_ENV = /\bKCODE_SDK_TEST_BINARY\b/u;
+const TEST_BINARY_ENV = /\bJCODE_SDK_TEST_BINARY\b/u;
 
 function read(name: string): string {
   return fs.readFileSync(path.join(here, name), "utf8");

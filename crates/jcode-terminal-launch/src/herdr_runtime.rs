@@ -59,7 +59,7 @@ pub(crate) fn hc_run_command(command: &TerminalCommand, cwd: &Path) -> Option<Co
         .arg("-c")
         .arg(&program_line);
     if command.fresh_spawn {
-        cmd.env("KCODE_FRESH_SPAWN", "1");
+        cmd.env("JCODE_FRESH_SPAWN", "1");
     }
     Some(cmd)
 }
@@ -99,7 +99,7 @@ pub(crate) fn legacy_herdr_spawn(
         .arg(cwd)
         .arg(shell);
     if command.fresh_spawn {
-        cmd.env("KCODE_FRESH_SPAWN", "1");
+        cmd.env("JCODE_FRESH_SPAWN", "1");
     }
     cmd
 }

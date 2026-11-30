@@ -96,9 +96,9 @@ def focused_niri_window_id():
 def main():
     if not shutil_which("kitty") or not shutil_which("wtype"):
         raise SystemExit("SKIP: kitty and wtype are required")
-    binary = os.environ.get("KCODE_E2E_BIN", str(REPO / "target" / "selfdev" / "jcode"))
+    binary = os.environ.get("JCODE_E2E_BIN", str(REPO / "target" / "selfdev" / "jcode"))
     kitty_sock = os.environ.get("KITTY_E2E_SOCKET", find_kitty_socket())
-    title = f"KCODE_EXPAND_E2E_{int(time.time())}"
+    title = f"JCODE_EXPAND_E2E_{int(time.time())}"
 
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.connect(SOCKET_PATH)

@@ -34,7 +34,7 @@ pub(crate) fn http_client() -> Option<&'static reqwest::blocking::Client> {
     TELEMETRY_HTTP_CLIENT
         .get_or_init(|| {
             let built = reqwest::blocking::Client::builder()
-                .user_agent(jcode_provider_core::KCODE_USER_AGENT)
+                .user_agent(jcode_provider_core::JCODE_USER_AGENT)
                 .build();
             match built {
                 Ok(client) => Some(client),

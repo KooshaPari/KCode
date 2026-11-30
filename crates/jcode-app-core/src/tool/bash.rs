@@ -29,9 +29,9 @@ const MAX_OUTPUT_LEN: usize = 30000;
 const DEFAULT_TIMEOUT_MS: u64 = 120000;
 const STDIN_POLL_INTERVAL_MS: u64 = 500;
 const STDIN_INITIAL_DELAY_MS: u64 = 300;
-const PROGRESS_MARKER_PREFIX: &str = "KCODE_PROGRESS ";
-const CHECKPOINT_MARKER_PREFIX: &str = "KCODE_CHECKPOINT ";
-const BACKGROUND_PROGRESS_GUIDANCE: &str = "For long-running background commands, prefer scripts or commands that periodically print progress updates. Best format: print lines starting with `KCODE_PROGRESS ` followed by JSON like {\"percent\":42,\"message\":\"Running\"} or {\"current\":120,\"total\":1000,\"unit\":\"batches\",\"message\":\"Epoch 2/5\",\"eta_seconds\":30}. Supported JSON fields are `percent`, `message`, `current`, `total`, `unit`, `eta_seconds`, and optional `kind`=`indeterminate` or `kind`=`checkpoint`. For milestone-style wakeups, print `KCODE_CHECKPOINT {\"message\":\"Unit tests passed\"}`. Generic fallback output that can be parsed includes `42%`, `3/10 tests`, `3 of 10 steps`, `1.5/3.0 GiB`, or phase lines like `Compiling ...`, `Downloading ...`, `Running ...`, and `Building ...`. If you are writing the script yourself, add these progress/checkpoint lines explicitly. Put large temporary files, worktrees, and virtual environments under `$KCODE_SCRATCH_DIR`, not `/tmp`, because `/tmp` may be RAM-backed.";
+const PROGRESS_MARKER_PREFIX: &str = "JCODE_PROGRESS ";
+const CHECKPOINT_MARKER_PREFIX: &str = "JCODE_CHECKPOINT ";
+const BACKGROUND_PROGRESS_GUIDANCE: &str = "For long-running background commands, prefer scripts or commands that periodically print progress updates. Best format: print lines starting with `JCODE_PROGRESS ` followed by JSON like {\"percent\":42,\"message\":\"Running\"} or {\"current\":120,\"total\":1000,\"unit\":\"batches\",\"message\":\"Epoch 2/5\",\"eta_seconds\":30}. Supported JSON fields are `percent`, `message`, `current`, `total`, `unit`, `eta_seconds`, and optional `kind`=`indeterminate` or `kind`=`checkpoint`. For milestone-style wakeups, print `JCODE_CHECKPOINT {\"message\":\"Unit tests passed\"}`. Generic fallback output that can be parsed includes `42%`, `3/10 tests`, `3 of 10 steps`, `1.5/3.0 GiB`, or phase lines like `Compiling ...`, `Downloading ...`, `Running ...`, and `Building ...`. If you are writing the script yourself, add these progress/checkpoint lines explicitly. Put large temporary files, worktrees, and virtual environments under `$JCODE_SCRATCH_DIR`, not `/tmp`, because `/tmp` may be RAM-backed.";
 const BASH_TOOL_DESCRIPTION: &str = "Run a bash command.";
 const WINDOWS_SHELL_TOOL_DESCRIPTION: &str =
     "Run a Windows cmd.exe command (compatibility name `bash`). Use cmd.exe syntax, not Bash.";
@@ -54,12 +54,12 @@ fn wrap_repo_cargo_commands(command: &str, working_dir: Option<&Path>) -> Option
     }
 
     Some(format!(
-        r#"export KCODE_DEV_CARGO_SCRIPT={wrapper}
+        r#"export JCODE_DEV_CARGO_SCRIPT={wrapper}
 cargo() {{
-  if [[ "${{KCODE_IN_DEV_CARGO:-0}}" == "1" ]]; then
+  if [[ "${{JCODE_IN_DEV_CARGO:-0}}" == "1" ]]; then
     command cargo "$@"
   else
-    KCODE_IN_DEV_CARGO=1 "$KCODE_DEV_CARGO_SCRIPT" "$@"
+    JCODE_IN_DEV_CARGO=1 "$JCODE_DEV_CARGO_SCRIPT" "$@"
   fi
 }}
 export -f cargo
@@ -460,7 +460,7 @@ pub(super) enum ProgressLineUpdate {
 }
 
 /// Parse one output line for any supported progress signal: explicit
-/// `KCODE_CHECKPOINT`/`KCODE_PROGRESS` markers first, then heuristic patterns
+/// `JCODE_CHECKPOINT`/`JCODE_PROGRESS` markers first, then heuristic patterns
 /// (ratios, percentages, byte ratios, phase prefixes).
 pub(super) fn parse_progress_line(line: &str) -> Result<Option<ProgressLineUpdate>> {
     if let Some(progress) = parse_checkpoint_marker(line) {
@@ -604,7 +604,7 @@ fn spawn_detached_progress_follower(task_id: String, output_file: std::path::Pat
 
 #[cfg(not(windows))]
 fn tool_scratch_dir() -> Option<std::path::PathBuf> {
-    let dir = std::env::var_os("KCODE_SCRATCH_DIR")
+    let dir = std::env::var_os("JCODE_SCRATCH_DIR")
         .filter(|value| !value.is_empty())
         .map(std::path::PathBuf::from)
         .or_else(|| {
@@ -619,7 +619,7 @@ fn tool_scratch_dir() -> Option<std::path::PathBuf> {
 #[cfg(not(windows))]
 fn configure_tool_scratch(command: &mut TokioCommand) {
     if let Some(dir) = tool_scratch_dir() {
-        command.env("TMPDIR", &dir).env("KCODE_SCRATCH_DIR", dir);
+        command.env("TMPDIR", &dir).env("JCODE_SCRATCH_DIR", dir);
     }
 }
 
@@ -687,11 +687,11 @@ fn build_detached_shell_wrapper(command: &str) -> StdCommand {
     let mut cmd = StdCommand::new("bash");
     cmd.arg("-lc")
         .arg(
-            r#"eval "$KCODE_RELOAD_DETACH_COMMAND"; status=$?; printf '\n--- Command finished with exit code: %s ---\n' "$status"; exit "$status""#,
+            r#"eval "$JCODE_RELOAD_DETACH_COMMAND"; status=$?; printf '\n--- Command finished with exit code: %s ---\n' "$status"; exit "$status""#,
         )
-        .env("KCODE_RELOAD_DETACH_COMMAND", command);
+        .env("JCODE_RELOAD_DETACH_COMMAND", command);
     if let Some(dir) = tool_scratch_dir() {
-        cmd.env("TMPDIR", &dir).env("KCODE_SCRATCH_DIR", dir);
+        cmd.env("TMPDIR", &dir).env("JCODE_SCRATCH_DIR", dir);
     }
     cmd
 }
@@ -781,11 +781,11 @@ mod utf8_truncation_tests {
     #[cfg(unix)]
     #[test]
     fn build_shell_command_uses_disk_backed_scratch_directory() {
-        // Keep KCODE_HOME stable until the final directory assertion. Running
+        // Keep JCODE_HOME stable until the final directory assertion. Running
         // synchronously avoids holding the environment MutexGuard across await.
         let _env_lock = crate::storage::lock_test_env();
         let expected = super::tool_scratch_dir().expect("jcode scratch directory");
-        let output = build_shell_command("printf '%s\\n%s\\n' \"$TMPDIR\" \"$KCODE_SCRATCH_DIR\"")
+        let output = build_shell_command("printf '%s\\n%s\\n' \"$TMPDIR\" \"$JCODE_SCRATCH_DIR\"")
             .as_std_mut()
             .output()
             .expect("run bash command");
@@ -1013,7 +1013,7 @@ impl BashTool {
 
         let mut command = build_shell_command(&params.command);
         command
-            .env("KCODE_SESSION_ID", &ctx.session_id)
+            .env("JCODE_SESSION_ID", &ctx.session_id)
             .kill_on_drop(true)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -1233,7 +1233,7 @@ impl BashTool {
         let display_name = summarize_background_command(params.intent.as_deref(), &params.command);
 
         let mut cmd = build_detached_shell_wrapper(&params.command);
-        cmd.env("KCODE_SESSION_ID", &ctx.session_id);
+        cmd.env("JCODE_SESSION_ID", &ctx.session_id);
         let stdout = OpenOptions::new()
             .create(true)
             .append(true)
@@ -1397,7 +1397,7 @@ impl BashTool {
                 wake,
 				move |output_path| async move {
 					let mut cmd = build_shell_command(&command);
-					cmd.env("KCODE_SESSION_ID", &session_id_env);
+					cmd.env("JCODE_SESSION_ID", &session_id_env);
 					#[cfg(unix)]
 					unsafe {
 						cmd.pre_exec(|| {

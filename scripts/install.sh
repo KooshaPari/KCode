@@ -5,7 +5,7 @@ echo 'KCode release downloads are disabled. Build KooshaPari/KCode and run scrip
 exit 1
 
 REPO="KooshaPari/KCode"
-RELEASE_METADATA_BASE="${KCODE_RELEASE_METADATA_BASE:-https://github.com/KooshaPari/KCode/releases}"
+RELEASE_METADATA_BASE="${JCODE_RELEASE_METADATA_BASE:-https://github.com/KooshaPari/KCode/releases}"
 IS_WINDOWS=false
 IS_TERMUX=false
 INSTALL_STAGE="startup"
@@ -36,7 +36,7 @@ sha256_file() {
 }
 
 valid_conversion_id() {
-  printf '%s' "${KCODE_INSTALL_CONVERSION_ID:-}" |
+  printf '%s' "${JCODE_INSTALL_CONVERSION_ID:-}" |
     grep -Eiq '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
 }
 
@@ -48,16 +48,16 @@ report_install_funnel() {
   stage="$1"
   outcome="$2"
   failure_stage="${3:-}"
-  [ "${KCODE_NO_TELEMETRY:-}" != "1" ] || return 0
+  [ "${JCODE_NO_TELEMETRY:-}" != "1" ] || return 0
   [ "${DO_NOT_TRACK:-}" != "1" ] || return 0
   valid_conversion_id || return 0
 
   payload=$(printf '{"id":"%s","event":"install_funnel","version":"%s","os":"%s","arch":"%s","conversion_id":"%s","stage":"%s","outcome":"%s","source":"installer","install_method":"shell","failure_stage":"%s"}' \
-    "$KCODE_INSTALL_CONVERSION_ID" \
+    "$JCODE_INSTALL_CONVERSION_ID" \
     "$(telemetry_value "$INSTALL_VERSION")" \
     "$(telemetry_value "$INSTALL_OS")" \
     "$(telemetry_value "$INSTALL_ARCH")" \
-    "$KCODE_INSTALL_CONVERSION_ID" \
+    "$JCODE_INSTALL_CONVERSION_ID" \
     "$(telemetry_value "$stage")" \
     "$(telemetry_value "$outcome")" \
     "$(telemetry_value "$failure_stage")")
@@ -66,12 +66,12 @@ report_install_funnel() {
 }
 
 persist_install_conversion_id() {
-  [ "${KCODE_NO_TELEMETRY:-}" != "1" ] || return 0
+  [ "${JCODE_NO_TELEMETRY:-}" != "1" ] || return 0
   [ "${DO_NOT_TRACK:-}" != "1" ] || return 0
   valid_conversion_id || return 0
-  kcode_home="${KCODE_HOME:-$HOME/.kcode}"
+  kcode_home="${JCODE_HOME:-$HOME/.kcode}"
   mkdir -p "$kcode_home" 2>/dev/null || return 0
-  (umask 077; printf '%s\n' "$KCODE_INSTALL_CONVERSION_ID" > "$kcode_home/install_conversion_id") \
+  (umask 077; printf '%s\n' "$JCODE_INSTALL_CONVERSION_ID" > "$kcode_home/install_conversion_id") \
     2>/dev/null || return 0
   chmod 600 "$kcode_home/install_conversion_id" 2>/dev/null || true
 }
@@ -146,9 +146,9 @@ esac
 report_install_funnel "installer_start" "success" ""
 
 if [ "$IS_WINDOWS" = true ]; then
-  INSTALL_DIR="${KCODE_INSTALL_DIR:-$LOCALAPPDATA/kcode/bin}"
+  INSTALL_DIR="${JCODE_INSTALL_DIR:-$LOCALAPPDATA/kcode/bin}"
 else
-  INSTALL_DIR="${KCODE_INSTALL_DIR:-$HOME/.local/bin}"
+  INSTALL_DIR="${JCODE_INSTALL_DIR:-$HOME/.local/bin}"
 fi
 
 # Prefer GitHub's stable redirect when it is reachable so publication changes
@@ -156,7 +156,7 @@ fi
 # tag as an independent fallback for GitHub outages, blocks, and shared-network
 # throttling. Neither path uses the rate-limited unauthenticated GitHub API.
 INSTALL_STAGE="release_lookup"
-VERSION="${KCODE_VERSION:-}"
+VERSION="${JCODE_VERSION:-}"
 if [ -z "$VERSION" ]; then
   METADATA_VERSION=$(curl -fsSL --retry 2 --connect-timeout 10 \
     "$RELEASE_METADATA_BASE/latest/version" 2>/dev/null | tr -d '\r\n' || true)
@@ -340,7 +340,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
   # the `com.apple.provenance` xattr with an "Invalid Signature" SIGKILL on every
   # exec attempt (issue: see related fork work in PRs/issues below). Strip both
   # quarantine and provenance xattrs and re-adhoc-sign the actual launcher path
-  # (which may differ from `$dest_version_dir/$bin_name` when `KCODE_INSTALL_DIR`
+  # (which may differ from `$dest_version_dir/$bin_name` when `JCODE_INSTALL_DIR`
   # or a `~/bin` shortcut was used). Re-signing the symlink target resolves to
   # the real file. We never fail the install if signing is unavailable; the
   # binary still runs locally, just without a fresh signature.
@@ -396,7 +396,7 @@ esac
 # installed (so a newer/dev daemon is never downgraded). This is best-effort:
 # it must never fail the install, and it is skipped when no server is running.
 INSTALL_STAGE="server_reload"
-if [ "${KCODE_SKIP_SERVER_RELOAD:-}" != "1" ]; then
+if [ "${JCODE_SKIP_SERVER_RELOAD:-}" != "1" ]; then
   reload_bin="$launcher_path"
   [ -x "$reload_bin" ] || reload_bin="$stable_dir/$bin_name"
   if [ -x "$reload_bin" ]; then
@@ -434,19 +434,19 @@ if [ "$IS_WINDOWS" = true ]; then
     set +f
     if [ "$new_user_path" = "$current_user_path" ]; then
       win_path_persisted=true
-    elif KCODE_NEW_USER_PATH="$new_user_path" powershell.exe -NoProfile -NonInteractive -Command \
-      '[Environment]::SetEnvironmentVariable("Path", $env:KCODE_NEW_USER_PATH, "User")' >/dev/null 2>&1; then
+    elif JCODE_NEW_USER_PATH="$new_user_path" powershell.exe -NoProfile -NonInteractive -Command \
+      '[Environment]::SetEnvironmentVariable("Path", $env:JCODE_NEW_USER_PATH, "User")' >/dev/null 2>&1; then
       win_path_persisted=true
       # Broadcast WM_SETTINGCHANGE (0x001A) with the "Environment" lParam to
       # HWND_BROADCAST so running shells learn about the new PATH. Best-effort.
       # The script lives in a quoted heredoc so no bash expansion touches it;
       # setup_friction_eval.sh parse-checks this exact block with real pwsh.
-      win_broadcast_ps=$(cat <<'KCODE_PS_BROADCAST_EOF'
+      win_broadcast_ps=$(cat <<'JCODE_PS_BROADCAST_EOF'
 $sig = '[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'
 $type = Add-Type -MemberDefinition $sig -Name 'KcodeEnvBroadcast' -Namespace Win32 -PassThru
 [UIntPtr]$result = [UIntPtr]::Zero
 $type::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result) | Out-Null
-KCODE_PS_BROADCAST_EOF
+JCODE_PS_BROADCAST_EOF
 )
       powershell.exe -NoProfile -NonInteractive -Command "$win_broadcast_ps" >/dev/null 2>&1 || true
     fi

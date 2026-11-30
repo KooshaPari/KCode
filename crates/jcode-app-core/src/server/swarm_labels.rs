@@ -1,6 +1,6 @@
 //! Human-readable swarm labels and cross-swarm target resolution.
 //!
-//! Swarm ids are opaque (`session:<uuid>`, a git dir, or `KCODE_SWARM_ID`), so
+//! Swarm ids are opaque (`session:<uuid>`, a git dir, or `JCODE_SWARM_ID`), so
 //! agents in one swarm cannot reasonably address another swarm by id. Labels
 //! give each swarm a short, unique, human-readable name ("frontend",
 //! "release-train") that cross-swarm DMs and `list_swarms` use.

@@ -651,12 +651,12 @@ pub fn release_retained_heap_if_excessive(
     released
 }
 
-/// Retention trim threshold in bytes, from `KCODE_HEAP_RETENTION_TRIM_MB`
+/// Retention trim threshold in bytes, from `JCODE_HEAP_RETENTION_TRIM_MB`
 /// (in MiB), falling back to [`DEFAULT_RETENTION_TRIM_THRESHOLD_BYTES`].
 /// `0` disables retention-triggered trimming (returns `u64::MAX`).
 pub fn retention_trim_threshold_bytes() -> u64 {
     parse_retention_trim_threshold(
-        std::env::var("KCODE_HEAP_RETENTION_TRIM_MB")
+        std::env::var("JCODE_HEAP_RETENTION_TRIM_MB")
             .ok()
             .as_deref(),
     )

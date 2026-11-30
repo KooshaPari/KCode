@@ -170,11 +170,11 @@ impl SshConnectOptions {
     /// host-key pinning and hardening as the API connection.
     ///
     /// The script travels on stdin (`sh -s`), never in argv, so it may carry
-    /// secrets. `$KCODE_BIN` names the configured remote binary. The process is
+    /// secrets. `$JCODE_BIN` names the configured remote binary. The process is
     /// killed when `timeout` elapses. Output is returned even on a non-zero exit.
     pub fn run_script(&self, script: &[u8], timeout: Duration) -> Result<std::process::Output> {
         let remote = format!(
-            "PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"; export PATH; KCODE_BIN={}; export KCODE_BIN; exec sh -s",
+            "PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"; export PATH; JCODE_BIN={}; export JCODE_BIN; exec sh -s",
             shell_quote(&self.remote_binary)
         );
         let mut command = self.command_for(None, &remote)?;

@@ -132,10 +132,10 @@ fn in_tmux() -> bool {
 
 /// iTerm2's inline-image protocol corrupts jcode's TUI output in real iTerm2,
 /// so image display is disabled there unless the user opts back in with
-/// `KCODE_ITERM2_IMAGES=1`.
+/// `JCODE_ITERM2_IMAGES=1`.
 fn iterm2_images_enabled() -> bool {
     matches!(
-        std::env::var("KCODE_ITERM2_IMAGES")
+        std::env::var("JCODE_ITERM2_IMAGES")
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase()
@@ -558,7 +558,7 @@ mod tests {
     #[test]
     fn jcode_desktop_environment_uses_kitty_graphics() {
         // Isolate environment-dependent detection from the parallel test suite.
-        const CHILD: &str = "KCODE_TEST_DESKTOP_IMAGE_CHILD";
+        const CHILD: &str = "JCODE_TEST_DESKTOP_IMAGE_CHILD";
         if std::env::var_os(CHILD).is_some() {
             assert_eq!(ImageProtocol::detect(), ImageProtocol::Kitty);
             return;

@@ -116,7 +116,7 @@ fn test_midstream_sigkill_preserves_completed_tool_calls_without_duplicates() ->
         .arg("crash_recovery_child_appends_midstream")
         .arg("--test-threads=1")
         .arg("--nocapture")
-        .env("KCODE_HOME", temp_home.path())
+        .env("JCODE_HOME", temp_home.path())
         .env("KCODE_RECOVERY_CHILD_SESSION", session_id)
         .env("KCODE_RECOVERY_CHILD_READY", &ready_path)
         .spawn()
@@ -143,7 +143,7 @@ fn test_midstream_sigkill_preserves_completed_tool_calls_without_duplicates() ->
     assert!(!status.success(), "child must be killed, not exit cleanly");
 
     let _lock = lock_env();
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path());
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path());
 
     let resumed = Session::load(session_id)?;
     let violations = recovery_invariant_violations(&resumed.messages);

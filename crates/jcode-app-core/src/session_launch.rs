@@ -30,7 +30,7 @@ fn resume_provider_arg(provider_key: Option<&str>) -> Option<&'static str> {
 }
 
 /// Metadata describing why a session window is being spawned, exported to
-/// spawn hooks and spawned terminals as `KCODE_SPAWN_*` env vars so external
+/// spawn hooks and spawned terminals as `JCODE_SPAWN_*` env vars so external
 /// programs (tmux, kitty remote, herd, window managers) can reroute or place
 /// the window. See `[terminal] spawn_hook` in config.
 #[derive(Debug, Clone, Default)]
@@ -38,7 +38,7 @@ pub struct SessionSpawnContext {
     /// Spawn kind override (e.g. "swarm-agent", "restart"). Defaults to
     /// "resume" or "selfdev" based on the launch helper used.
     pub kind: Option<String>,
-    /// Extra `KCODE_SPAWN_*` env entries (e.g. swarm/coordinator ids).
+    /// Extra `JCODE_SPAWN_*` env entries (e.g. swarm/coordinator ids).
     pub extra_env: Vec<(String, String)>,
     /// Terminal-identifying env vars captured from the client that requested
     /// the spawn (tmux/zellij/kitty/DISPLAY/...). Re-exported to spawn/focus
@@ -98,7 +98,7 @@ impl SessionSpawnContext {
 
 #[cfg(any(unix, test))]
 fn kcode_home_env_value() -> Option<String> {
-    match std::env::var("KCODE_HOME") {
+    match std::env::var("JCODE_HOME") {
         Ok(value) if !value.is_empty() => Some(value),
         _ => None,
     }
@@ -106,7 +106,7 @@ fn kcode_home_env_value() -> Option<String> {
 
 /// Store root explicitly supplied by the requesting client (#424).
 ///
-/// A shared server owns its own `KCODE_HOME`, but a visible spawn belongs to
+/// A shared server owns its own `JCODE_HOME`, but a visible spawn belongs to
 /// the client that asked for it. `comm_session` forwards the client snapshot
 /// through `SessionSpawnContext`; CLI-driven and device-driven spawns have no
 /// client snapshot and legitimately use the process value instead.
@@ -116,7 +116,7 @@ fn client_kcode_home_for_spawn(context: &SessionSpawnContext) -> Option<String> 
         .client_terminal_env
         .as_deref()?
         .iter()
-        .find(|(key, _)| key == "KCODE_HOME")
+        .find(|(key, _)| key == "JCODE_HOME")
         .map(|(_, value)| value.clone())
         .filter(|value| !value.is_empty())
 }
@@ -137,7 +137,7 @@ fn resume_command_with_context(
         // uses the server process's store root.
         forward_kcode_home_for_spawn(exe.to_path_buf(), args)
     } else {
-        // A client snapshot is authoritative. If it has no KCODE_HOME the
+        // A client snapshot is authoritative. If it has no JCODE_HOME the
         // client used its default store, so do not substitute the server's.
         let home = client_kcode_home_for_spawn(context);
         forward_kcode_home_for_spawn_with(exe.to_path_buf(), args, home.as_deref())
@@ -154,8 +154,8 @@ fn resume_command_with_context(
     context.apply(command, default_kind, session_id)
 }
 
-/// Prefix a spawned child command with `env KCODE_HOME=<value>` when the
-/// current process has `KCODE_HOME` set.
+/// Prefix a spawned child command with `env JCODE_HOME=<value>` when the
+/// current process has `JCODE_HOME` set.
 ///
 /// Terminal-spawn hooks execute children with the hook runner's environment,
 /// so a restored child would otherwise resolve the default store root instead
@@ -188,7 +188,7 @@ pub(crate) fn forward_kcode_home_for_spawn_with(
     }
 
     let mut forwarded_args = Vec::with_capacity(args.len() + 2);
-    forwarded_args.push(format!("KCODE_HOME={kcode_home}"));
+    forwarded_args.push(format!("JCODE_HOME={kcode_home}"));
     forwarded_args.push(program.to_string_lossy().into_owned());
     forwarded_args.extend(args);
     (std::path::PathBuf::from("env"), forwarded_args)
@@ -219,7 +219,7 @@ pub fn resumed_window_title(session_id: &str) -> String {
 ///
 /// Returns `true` when a hook was configured and its process started (the
 /// built-in wmctrl/xdotool fallback should then be skipped). The hook receives
-/// `KCODE_FOCUS_SESSION_ID` and `KCODE_FOCUS_TITLE` env vars.
+/// `JCODE_FOCUS_SESSION_ID` and `JCODE_FOCUS_TITLE` env vars.
 pub fn focus_session_via_hook(session_id: &str, title: &str) -> bool {
     focus_session_via_hook_with_env(session_id, title, &[])
 }
@@ -227,7 +227,7 @@ pub fn focus_session_via_hook(session_id: &str, title: &str) -> bool {
 /// Like [`focus_session_via_hook`] but also re-exports the requesting client's
 /// terminal env (#405) so focus hooks (e.g. `zellij action go-to-tab-name`)
 /// target the client's terminal session instead of the server's stale env. Each
-/// var is exported natively and under a `KCODE_CLIENT_<NAME>` alias.
+/// var is exported natively and under a `JCODE_CLIENT_<NAME>` alias.
 pub fn focus_session_via_hook_with_env(
     session_id: &str,
     title: &str,
@@ -259,14 +259,14 @@ pub fn focus_session_via_hook_with_env(
 
     let mut cmd = std::process::Command::new(crate::terminal_launch::expand_home(program));
     cmd.args(args)
-        .env("KCODE_FOCUS_SESSION_ID", session_id)
-        .env("KCODE_FOCUS_TITLE", title)
+        .env("JCODE_FOCUS_SESSION_ID", session_id)
+        .env("JCODE_FOCUS_TITLE", title)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     for (key, value) in client_terminal_env {
         cmd.env(key, value);
-        cmd.env(format!("KCODE_CLIENT_{key}"), value);
+        cmd.env(format!("JCODE_CLIENT_{key}"), value);
     }
     match crate::platform::spawn_detached(&mut cmd) {
         Ok(child) => {
@@ -311,11 +311,11 @@ fn focus_title_best_effort(title: &str) {
     cmd.arg("-c")
         .arg(
             "sleep 0.4; \
-             if command -v wmctrl >/dev/null 2>&1; then wmctrl -a \"$KCODE_WINDOW_TITLE\" >/dev/null 2>&1 && exit 0; fi; \
-             if command -v xdotool >/dev/null 2>&1; then xdotool search --name \"$KCODE_WINDOW_TITLE\" windowactivate >/dev/null 2>&1 && exit 0; fi; \
+             if command -v wmctrl >/dev/null 2>&1; then wmctrl -a \"$JCODE_WINDOW_TITLE\" >/dev/null 2>&1 && exit 0; fi; \
+             if command -v xdotool >/dev/null 2>&1; then xdotool search --name \"$JCODE_WINDOW_TITLE\" windowactivate >/dev/null 2>&1 && exit 0; fi; \
              exit 0",
         )
-        .env("KCODE_WINDOW_TITLE", title)
+        .env("JCODE_WINDOW_TITLE", title)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -487,7 +487,7 @@ fn find_wezterm_gui_binary() -> Option<String> {
 
 #[cfg(not(unix))]
 fn resume_terminal_candidates_windows() -> Vec<String> {
-    std::env::var("KCODE_RESUME_TERMINAL")
+    std::env::var("JCODE_RESUME_TERMINAL")
         .ok()
         .map(|value| {
             value
@@ -778,8 +778,8 @@ mod tests {
     impl Drop for KcodeHomeGuard {
         fn drop(&mut self) {
             match self.0.take() {
-                Some(value) => crate::env::set_var("KCODE_HOME", value),
-                None => crate::env::remove_var("KCODE_HOME"),
+                Some(value) => crate::env::set_var("JCODE_HOME", value),
+                None => crate::env::remove_var("JCODE_HOME"),
             }
         }
     }
@@ -788,7 +788,7 @@ mod tests {
     fn client_kcode_home_is_selected_explicitly_without_mutating_process_env() {
         let context = SessionSpawnContext::kind("swarm-agent").with_client_terminal_env(vec![
             ("TMUX_PANE".to_string(), "%1".to_string()),
-            ("KCODE_HOME".to_string(), "/tmp/client-store".to_string()),
+            ("JCODE_HOME".to_string(), "/tmp/client-store".to_string()),
         ]);
         assert_eq!(
             client_kcode_home_for_spawn(&context).as_deref(),
@@ -796,14 +796,14 @@ mod tests {
         );
 
         let empty = SessionSpawnContext::kind("restart")
-            .with_client_terminal_env(vec![("KCODE_HOME".to_string(), String::new())]);
+            .with_client_terminal_env(vec![("JCODE_HOME".to_string(), String::new())]);
         assert_eq!(client_kcode_home_for_spawn(&empty), None);
     }
 
     #[test]
     fn client_kcode_home_is_forwarded_and_metadata_keeps_original_executable() {
         let context = SessionSpawnContext::kind("swarm-agent").with_client_terminal_env(vec![(
-            "KCODE_HOME".to_string(),
+            "JCODE_HOME".to_string(),
             "/tmp/client-store".to_string(),
         )]);
         let command = resume_command_with_context(
@@ -821,7 +821,7 @@ mod tests {
                 Some(std::path::Path::new(EXE))
             );
             assert_eq!(command.program, PathBuf::from("env"));
-            assert_eq!(command.args[0], "KCODE_HOME=/tmp/client-store");
+            assert_eq!(command.args[0], "JCODE_HOME=/tmp/client-store");
             assert_eq!(command.args[1], EXE);
         } else {
             assert!(command.metadata_program.is_none());
@@ -838,8 +838,8 @@ mod tests {
     #[test]
     fn empty_attached_snapshot_is_authoritative_and_suppresses_server_prefix() {
         let _lock = crate::storage::lock_test_env();
-        let _guard = KcodeHomeGuard(std::env::var_os("KCODE_HOME"));
-        crate::env::set_var("KCODE_HOME", "/tmp/server-store");
+        let _guard = KcodeHomeGuard(std::env::var_os("JCODE_HOME"));
+        crate::env::set_var("JCODE_HOME", "/tmp/server-store");
 
         let context = SessionSpawnContext::kind("swarm-agent").with_client_terminal_env(Vec::new());
         let command = resume_command_with_context(
@@ -865,8 +865,8 @@ mod tests {
     #[test]
     fn process_kcode_home_is_preserved_when_client_does_not_supply_one() {
         let _lock = crate::storage::lock_test_env();
-        let _guard = KcodeHomeGuard(std::env::var_os("KCODE_HOME"));
-        crate::env::set_var("KCODE_HOME", "/tmp/server-store");
+        let _guard = KcodeHomeGuard(std::env::var_os("JCODE_HOME"));
+        crate::env::set_var("JCODE_HOME", "/tmp/server-store");
 
         let context = SessionSpawnContext::kind("restart");
         let command = resume_command_with_context(
@@ -880,7 +880,7 @@ mod tests {
 
         if cfg!(unix) {
             assert_eq!(command.program, PathBuf::from("env"));
-            assert_eq!(command.args[0], "KCODE_HOME=/tmp/server-store");
+            assert_eq!(command.args[0], "JCODE_HOME=/tmp/server-store");
         } else {
             assert_eq!(command.program, PathBuf::from(EXE));
             assert_eq!(command.args, resume_args());
@@ -890,8 +890,8 @@ mod tests {
     #[test]
     fn client_snapshot_without_home_does_not_inherit_server_home() {
         let _lock = crate::storage::lock_test_env();
-        let _guard = KcodeHomeGuard(std::env::var_os("KCODE_HOME"));
-        crate::env::set_var("KCODE_HOME", "/tmp/server-store");
+        let _guard = KcodeHomeGuard(std::env::var_os("JCODE_HOME"));
+        crate::env::set_var("JCODE_HOME", "/tmp/server-store");
 
         let context = SessionSpawnContext::kind("swarm-agent")
             .with_client_terminal_env(vec![("TMUX_PANE".to_string(), "%1".to_string())]);
@@ -922,7 +922,7 @@ mod tests {
         let (program, args) = spawn(EXE, Some("/tmp/custom-kcode-home"));
         if cfg!(unix) {
             assert_eq!(program, PathBuf::from("env"));
-            let mut expected = vec!["KCODE_HOME=/tmp/custom-kcode-home".to_string()];
+            let mut expected = vec!["JCODE_HOME=/tmp/custom-kcode-home".to_string()];
             expected.push(EXE.to_string());
             expected.extend(resume_args());
             assert_eq!(args, expected);

@@ -73,20 +73,20 @@ where
     F: FnOnce(&Path) -> T,
 {
     let _guard = crate::storage::lock_test_env();
-    let old = std::env::var("KCODE_HOME").ok();
+    let old = std::env::var("JCODE_HOME").ok();
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("time went backwards")
         .as_nanos();
     let dir = crate::test_temp::root().join(format!("kcode-test-{}", unique));
     fs::create_dir_all(&dir).expect("create temp dir");
-    crate::env::set_var("KCODE_HOME", &dir);
+    crate::env::set_var("JCODE_HOME", &dir);
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&dir)));
 
     match old {
-        Some(value) => crate::env::set_var("KCODE_HOME", value),
-        None => crate::env::remove_var("KCODE_HOME"),
+        Some(value) => crate::env::set_var("JCODE_HOME", value),
+        None => crate::env::remove_var("JCODE_HOME"),
     }
     let _ = fs::remove_dir_all(&dir);
 

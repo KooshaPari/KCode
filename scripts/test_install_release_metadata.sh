@@ -22,20 +22,20 @@ esac
 EOF
 cat > "$fake_bin/cargo" <<'EOF'
 #!/usr/bin/env bash
-test "${KCODE_BUILD_GIT_HASH:-}" = abc123def
-test "${KCODE_BUILD_GIT_DATE:-}" = '2026-08-09 20:00:00 +0000'
-test "${KCODE_BUILD_GIT_DIRTY:-}" = "${TEST_DIRTY:-0}"
+test "${JCODE_BUILD_GIT_HASH:-}" = abc123def
+test "${JCODE_BUILD_GIT_DATE:-}" = '2026-08-09 20:00:00 +0000'
+test "${JCODE_BUILD_GIT_DIRTY:-}" = "${TEST_DIRTY:-0}"
 mkdir -p "$TEST_REPO/target/release"
 cat > "$TEST_REPO/target/release/kcode" <<BIN
 #!/usr/bin/env bash
-if [[ "\${1:-}" == --version ]]; then printf '%s\\n' 'kcode v0.0.0-dev (${TEST_BINARY_HASH:-$KCODE_BUILD_GIT_HASH}, dirty)'; fi
+if [[ "\${1:-}" == --version ]]; then printf '%s\\n' 'kcode v0.0.0-dev (${TEST_BINARY_HASH:-$JCODE_BUILD_GIT_HASH}, dirty)'; fi
 BIN
 chmod +x "$TEST_REPO/target/release/kcode"
 EOF
 chmod +x "$fake_bin/git" "$fake_bin/cargo"
 run_install() {
-  HOME="$tmp/home" PATH="$fake_bin:/usr/bin:/bin" TEST_REPO="$fixture" KCODE_RELEASE_PROFILE=release \
-    KCODE_INSTALL_DIR="$tmp/launcher" KCODE_SKIP_SERVER_RELOAD=1 "$fixture/scripts/install_release.sh"
+  HOME="$tmp/home" PATH="$fake_bin:/usr/bin:/bin" TEST_REPO="$fixture" JCODE_RELEASE_PROFILE=release \
+    JCODE_INSTALL_DIR="$tmp/launcher" JCODE_SKIP_SERVER_RELOAD=1 "$fixture/scripts/install_release.sh"
 }
 TEST_DIRTY=1 run_install >/dev/null
 test -x "$tmp/home/.kcode/builds/versions/abc123def-dirty/kcode"

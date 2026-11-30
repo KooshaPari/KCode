@@ -17,7 +17,7 @@ use super::*;
 
 /// Write `config.toml` into the hermetic test home and invalidate the cache.
 fn write_test_config(contents: &str) {
-    let jcode_home = std::env::var_os("KCODE_HOME").expect("test KCODE_HOME should be set");
+    let jcode_home = std::env::var_os("JCODE_HOME").expect("test JCODE_HOME should be set");
     std::fs::write(
         std::path::PathBuf::from(jcode_home).join("config.toml"),
         contents,

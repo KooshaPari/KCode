@@ -40,7 +40,7 @@ impl LogLevel {
     }
 
     fn is_enabled(self) -> bool {
-        !matches!(self, Self::Debug) || std::env::var("KCODE_TRACE").is_ok()
+        !matches!(self, Self::Debug) || std::env::var("JCODE_TRACE").is_ok()
     }
 }
 
@@ -294,13 +294,13 @@ pub fn truncate_for_log(value: &str, max_chars: usize) -> String {
     format!("{}… [{} chars total]", truncated, value.chars().count())
 }
 
-/// Log a debug message (only if KCODE_TRACE is set)
+/// Log a debug message (only if JCODE_TRACE is set)
 #[expect(
     clippy::collapsible_if,
     reason = "Debug logging keeps env gating and logger access explicit"
 )]
 pub fn debug(message: &str) {
-    if std::env::var("KCODE_TRACE").is_ok() {
+    if std::env::var("JCODE_TRACE").is_ok() {
         if let Ok(mut guard) = LOGGER.lock() {
             if let Some(logger) = guard.as_mut() {
                 logger.write("DEBUG", message);
@@ -459,7 +459,7 @@ where
 
 fn structured_json_enabled() -> bool {
     matches!(
-        std::env::var("KCODE_LOG_JSON").as_deref(),
+        std::env::var("JCODE_LOG_JSON").as_deref(),
         Ok("1" | "true" | "TRUE" | "yes" | "YES")
     )
 }

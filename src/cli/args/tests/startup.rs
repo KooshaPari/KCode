@@ -8,7 +8,7 @@ struct SavedHome {
 impl SavedHome {
     fn capture() -> Self {
         Self {
-            previous: std::env::var_os("KCODE_HOME"),
+            previous: std::env::var_os("JCODE_HOME"),
         }
     }
 }
@@ -16,8 +16,8 @@ impl SavedHome {
 impl Drop for SavedHome {
     fn drop(&mut self) {
         match self.previous.take() {
-            Some(value) => crate::env::set_var("KCODE_HOME", value),
-            None => crate::env::remove_var("KCODE_HOME"),
+            Some(value) => crate::env::set_var("JCODE_HOME", value),
+            None => crate::env::remove_var("JCODE_HOME"),
         }
     }
 }
@@ -40,41 +40,41 @@ fn home_and_data_dir_are_global_and_apply_kcode_home() {
     std::fs::create_dir_all(&jcode_dir).unwrap();
     assert!(apply_home(Some(&jcode_dir.to_string_lossy())).is_err());
     assert!(apply_home(Some(dir.to_str().unwrap())).is_ok());
-    assert_eq!(std::env::var("KCODE_HOME").unwrap(), dir.to_str().unwrap());
+    assert_eq!(std::env::var("JCODE_HOME").unwrap(), dir.to_str().unwrap());
 }
 
 #[test]
 fn saved_home_restores_set_and_unset_values() {
     let _guard = crate::storage::lock_test_env();
-    let original = std::env::var_os("KCODE_HOME");
+    let original = std::env::var_os("JCODE_HOME");
 
     // Unset case: guard must remove the variable again on drop.
-    crate::env::remove_var("KCODE_HOME");
+    crate::env::remove_var("JCODE_HOME");
     {
         let _saved = SavedHome::capture();
-        crate::env::set_var("KCODE_HOME", "/sentinel/unset-case");
-        assert_eq!(std::env::var("KCODE_HOME").unwrap(), "/sentinel/unset-case");
+        crate::env::set_var("JCODE_HOME", "/sentinel/unset-case");
+        assert_eq!(std::env::var("JCODE_HOME").unwrap(), "/sentinel/unset-case");
     }
     assert!(
-        std::env::var_os("KCODE_HOME").is_none(),
-        "guard must leave KCODE_HOME unset when it captured no value"
+        std::env::var_os("JCODE_HOME").is_none(),
+        "guard must leave JCODE_HOME unset when it captured no value"
     );
 
     // Set case: guard must restore the exact prior value on drop.
-    crate::env::set_var("KCODE_HOME", "/sentinel/prior-value");
+    crate::env::set_var("JCODE_HOME", "/sentinel/prior-value");
     {
         let _saved = SavedHome::capture();
-        crate::env::set_var("KCODE_HOME", "/sentinel/overwritten");
+        crate::env::set_var("JCODE_HOME", "/sentinel/overwritten");
     }
     assert_eq!(
-        std::env::var("KCODE_HOME").unwrap(),
+        std::env::var("JCODE_HOME").unwrap(),
         "/sentinel/prior-value",
-        "guard must restore the captured KCODE_HOME value"
+        "guard must restore the captured JCODE_HOME value"
     );
 
     match original {
-        Some(value) => crate::env::set_var("KCODE_HOME", value),
-        None => crate::env::remove_var("KCODE_HOME"),
+        Some(value) => crate::env::set_var("JCODE_HOME", value),
+        None => crate::env::remove_var("JCODE_HOME"),
     }
 }
 
@@ -88,7 +88,7 @@ fn data_dir_is_honored_by_application_path_and_no_flag_is_unchanged() {
     let flag_home = temp.path().join("flag-home");
     std::fs::create_dir_all(&flag_home).unwrap();
 
-    crate::env::set_var("KCODE_HOME", &default_home);
+    crate::env::set_var("JCODE_HOME", &default_home);
     let args = Args::parse_from([
         "jcode",
         "--data-dir",
@@ -97,7 +97,7 @@ fn data_dir_is_honored_by_application_path_and_no_flag_is_unchanged() {
     ]);
     apply_startup_home(&args).unwrap();
     assert_eq!(
-        std::env::var("KCODE_HOME").unwrap(),
+        std::env::var("JCODE_HOME").unwrap(),
         flag_home.to_str().unwrap()
     );
     assert_eq!(
@@ -105,12 +105,12 @@ fn data_dir_is_honored_by_application_path_and_no_flag_is_unchanged() {
         flag_home.canonicalize().unwrap()
     );
 
-    crate::env::set_var("KCODE_HOME", &default_home);
+    crate::env::set_var("JCODE_HOME", &default_home);
     let no_flag = Args::parse_from(["jcode", "version"]);
     assert_eq!(no_flag.home, None);
     apply_startup_home(&no_flag).unwrap();
     assert_eq!(
-        std::env::var("KCODE_HOME").unwrap(),
+        std::env::var("JCODE_HOME").unwrap(),
         default_home.to_str().unwrap()
     );
     assert_eq!(

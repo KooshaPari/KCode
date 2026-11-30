@@ -1,6 +1,6 @@
 //! Background cleanup for `~/.kcode/scratch`.
 //!
-//! The bash tool points `TMPDIR` and `KCODE_SCRATCH_DIR` at this directory and
+//! The bash tool points `TMPDIR` and `JCODE_SCRATCH_DIR` at this directory and
 //! tells agents to put large temporary files there. Agents routinely clone
 //! repositories or set `CARGO_TARGET_DIR` under it for isolated builds, and a
 //! single cold Rust `target/` directory can be tens of gigabytes. Nothing ever
@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 pub const DEFAULT_SCRATCH_RETENTION_DAYS: u64 = 7;
 
 /// Override the retention window. `0` disables scratch cleanup entirely.
-pub const SCRATCH_RETENTION_ENV: &str = "KCODE_SCRATCH_RETENTION_DAYS";
+pub const SCRATCH_RETENTION_ENV: &str = "JCODE_SCRATCH_RETENTION_DAYS";
 
 /// Minimum interval between prune passes across all jcode processes.
 const PRUNE_INTERVAL_SECS: u64 = 24 * 60 * 60;
@@ -44,7 +44,7 @@ fn retention_from_env() -> Option<Duration> {
 ///
 /// Best-effort and rate limited to one pass per day per machine, so it is safe
 /// to call from a background thread on every startup. Only the default scratch
-/// directory is cleaned. A custom `KCODE_SCRATCH_DIR` is never touched.
+/// directory is cleaned. A custom `JCODE_SCRATCH_DIR` is never touched.
 pub fn prune_stale_scratch() {
     let Some(retention) = retention_from_env() else {
         return;
@@ -461,24 +461,24 @@ mod tests {
     /// `prune_pass_keeps_directory_with_live_process_and_removes_idle_one` covers the
     /// probe + prune composition, but it hands in its own scratch root and busy list.
     /// The real caller is `prune_stale_scratch`, which additionally resolves the home
-    /// via `KCODE_HOME`, honours the 24h stamp gate, canonicalises the scratch root,
+    /// via `JCODE_HOME`, honours the 24h stamp gate, canonicalises the scratch root,
     /// and writes the stamp afterwards. Any of those could reintroduce the bug while
     /// the lower-level test still passed.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn scheduled_entry_point_keeps_live_directory_and_removes_idle_one() {
         let _guard = crate::storage::lock_test_env();
-        let prev_home = std::env::var_os("KCODE_HOME");
+        let prev_home = std::env::var_os("JCODE_HOME");
         let prev_retention = std::env::var_os(SCRATCH_RETENTION_ENV);
 
-        // NOTE: `tempfile::tempdir()` is unusable for a KCODE_HOME here. In this harness TMPDIR
+        // NOTE: `tempfile::tempdir()` is unusable for a JCODE_HOME here. In this harness TMPDIR
         // points at `~/.jcode/scratch`, so a default tempdir is created *inside* a jcode directory
         // and `require_kcode_path` correctly rejects it. Use an explicit root outside all jcode paths.
         let temp = tempfile::Builder::new()
             .prefix("scratch-prune-entrypoint-")
             .tempdir_in("/private/tmp")
             .expect("tempdir outside jcode paths");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
         // Pin retention so the test cannot be defeated by an ambient value.
         crate::env::set_var(SCRATCH_RETENTION_ENV, "7");
 
@@ -515,7 +515,7 @@ mod tests {
         assert_eq!(
             resolved,
             temp.path(),
-            "KCODE_HOME did not redirect storage::jcode_dir"
+            "JCODE_HOME did not redirect storage::jcode_dir"
         );
         assert!(
             scratch.is_dir(),
@@ -540,8 +540,8 @@ mod tests {
             None => crate::env::remove_var(SCRATCH_RETENTION_ENV),
         }
         match prev_home {
-            Some(value) => crate::env::set_var("KCODE_HOME", value),
-            None => crate::env::remove_var("KCODE_HOME"),
+            Some(value) => crate::env::set_var("JCODE_HOME", value),
+            None => crate::env::remove_var("JCODE_HOME"),
         }
 
         assert!(

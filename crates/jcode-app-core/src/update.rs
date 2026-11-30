@@ -112,7 +112,7 @@ pub fn should_auto_update() -> bool {
         return false;
     }
     should_auto_update_with(
-        std::env::var("KCODE_NO_AUTO_UPDATE").is_ok(),
+        std::env::var("JCODE_NO_AUTO_UPDATE").is_ok(),
         is_release_build(),
         || std::env::current_exe().ok(),
         crate::logging::info,
@@ -181,11 +181,11 @@ fn auto_update_git_repo_skip_reason(path: &std::path::Path) -> Option<&'static s
 
 /// Env var naming a fake "latest release" endpoint used by the self-dev update
 /// rehearsal (`scripts/update_rehearsal.py`).
-pub const UPDATE_RELEASE_URL_OVERRIDE_ENV: &str = "KCODE_UPDATE_RELEASE_URL";
+pub const UPDATE_RELEASE_URL_OVERRIDE_ENV: &str = "JCODE_UPDATE_RELEASE_URL";
 
 /// Release-endpoint override for update rehearsals.
 ///
-/// Only honored when `KCODE_HOME` points at a sandbox, so a stray environment
+/// Only honored when `JCODE_HOME` points at a sandbox, so a stray environment
 /// variable can never redirect a real install to an arbitrary download.
 fn release_url_override() -> Option<String> {
     release_url_override_with(
@@ -201,7 +201,7 @@ fn release_url_override_with(value: Option<String>, sandboxed_home: bool) -> Opt
     }
     if !sandboxed_home {
         crate::logging::warn(&format!(
-            "Ignoring {UPDATE_RELEASE_URL_OVERRIDE_ENV}: only honored with a sandboxed KCODE_HOME"
+            "Ignoring {UPDATE_RELEASE_URL_OVERRIDE_ENV}: only honored with a sandboxed JCODE_HOME"
         ));
         return None;
     }
@@ -766,7 +766,7 @@ fn build_from_source() -> Result<PathBuf> {
     let output = std::process::Command::new("cargo")
         .args(["build", "--release"])
         .current_dir(&repo_dir)
-        .env("KCODE_RELEASE_BUILD", "1")
+        .env("JCODE_RELEASE_BUILD", "1")
         .output()
         .context("Failed to run cargo build")?;
 

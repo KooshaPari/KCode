@@ -7,7 +7,7 @@ $repoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $installScript = Join-Path $repoRoot 'scripts\install.ps1'
 
 $originalLocalAppData = $env:LOCALAPPDATA
-$originalImportOnly = $env:KCODE_INSTALL_PS1_IMPORT_ONLY
+$originalImportOnly = $env:JCODE_INSTALL_PS1_IMPORT_ONLY
 $testRoot = Join-Path $env:TEMP ("jcode-windows-launcher-tests-{0}" -f ([guid]::NewGuid().ToString('N')))
 New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
 
@@ -32,7 +32,7 @@ function Assert-PathCount([string]$PathValue, [string]$Entry, [int]$ExpectedCoun
 
 try {
     $env:LOCALAPPDATA = Join-Path $testRoot 'LocalAppData'
-    $env:KCODE_INSTALL_PS1_IMPORT_ONLY = '1'
+    $env:JCODE_INSTALL_PS1_IMPORT_ONLY = '1'
     . $installScript
 
     $installDir = Join-Path $env:LOCALAPPDATA 'jcode\bin'
@@ -126,7 +126,7 @@ try {
     Assert-True ($shortcutScript -match '(?m)^\$shortcut\.Save\(\)\r?$') 'shortcut script should call Save without escaping the variable name'
     Assert-True (-not $shortcutScript.Contains('`$shortcut')) 'shortcut script should not contain literal backticks before shortcut variables'
     [void][scriptblock]::Create($shortcutScript)
-    Assert-True ($installText.Contains('KCODE_WINDOWS_SETUP_SKIP_PROCESS_LIFECYCLE')) 'isolated verification should be able to create shortcut files without stopping or spawning real user listeners'
+    Assert-True ($installText.Contains('JCODE_WINDOWS_SETUP_SKIP_PROCESS_LIFECYCLE')) 'isolated verification should be able to create shortcut files without stopping or spawning real user listeners'
 
     Write-Host 'test_upgrade_replaces_launcher_no_extra_path'
     $sourceDir = Join-Path $testRoot 'sources'
@@ -219,6 +219,6 @@ try {
     Write-Host 'All Windows launcher install tests passed.' -ForegroundColor Green
 } finally {
     if ($null -eq $originalLocalAppData) { Remove-Item Env:LOCALAPPDATA -ErrorAction SilentlyContinue } else { $env:LOCALAPPDATA = $originalLocalAppData }
-    if ($null -eq $originalImportOnly) { Remove-Item Env:KCODE_INSTALL_PS1_IMPORT_ONLY -ErrorAction SilentlyContinue } else { $env:KCODE_INSTALL_PS1_IMPORT_ONLY = $originalImportOnly }
+    if ($null -eq $originalImportOnly) { Remove-Item Env:JCODE_INSTALL_PS1_IMPORT_ONLY -ErrorAction SilentlyContinue } else { $env:JCODE_INSTALL_PS1_IMPORT_ONLY = $originalImportOnly }
     Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
 }

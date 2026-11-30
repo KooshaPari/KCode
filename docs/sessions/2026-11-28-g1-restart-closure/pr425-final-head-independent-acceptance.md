@@ -54,14 +54,14 @@ Historical exact-head coordinator verification 2026-11-28T13:36Z [mac] for inter
 ## Source acceptance
 
 1. The `Some(EXE)` assertion exists only in the Unix branch, and the non-Unix branch asserts `metadata_program.is_none()`.
-2. Client-owned `KCODE_HOME` is selected explicitly and forwarded to the server-owned comm-session spawn.
+2. Client-owned `JCODE_HOME` is selected explicitly and forwarded to the server-owned comm-session spawn.
    This criterion was narrowed at 2026-11-28T23:31Z after a source read, because the previous wording claimed jade relay and restart snapshot too and that is not what `af08165d9` does. Measured on the exact head:
-   - comm-session: `crates/jcode-terminal-launch/src/spawn_metadata.rs:30` adds `KCODE_HOME` to `CLIENT_TERMINAL_ENV_VARS`; the client snapshot therefore carries it, and `crates/jcode-app-core/src/server/comm_session.rs:624,678` forwards that snapshot into `SessionSpawnContext` for the visible swarm spawn. Source path present.
+   - comm-session: `crates/jcode-terminal-launch/src/spawn_metadata.rs:30` adds `JCODE_HOME` to `CLIENT_TERMINAL_ENV_VARS`; the client snapshot therefore carries it, and `crates/jcode-app-core/src/server/comm_session.rs:624,678` forwards that snapshot into `SessionSpawnContext` for the visible swarm spawn. Source path present.
    - jade relay: `crates/jcode-app-core/src/server/jade_relay.rs:1037` `LaunchRequest` has no terminal-env field, and `:1146` builds `SessionSpawnContext::kind("jade-relay")` with no client snapshot. It falls back to the server process value.
    - restart snapshot: `crates/jcode-app-core/src/restart_snapshot.rs:223` builds `SessionSpawnContext::kind("restart")` with no client snapshot. It falls back to the server process value.
    Therefore `DNIJ` as originally worded (all three paths) is NOT satisfied in source. The PR's defensible scope is comm-session only, on the basis that jade relay carries no client environment and restart restore has no connected client. That scope narrowing needs explicit reviewer acceptance; it cannot be presented as "all three forwarded". A runtime helper test does not close this gap because it does not exercise either call site.
-3. Process `KCODE_HOME` is only the client-absent/no-client-value fallback.
-4. The original executable remains in `KCODE_SPAWN_PROGRAM` when child argv is prefixed with `env KCODE_HOME=...`.
+3. Process `JCODE_HOME` is only the client-absent/no-client-value fallback.
+4. The original executable remains in `JCODE_SPAWN_PROGRAM` when child argv is prefixed with `env JCODE_HOME=...`.
 5. The helper chain has production callers on every compiled target or is correctly platform-gated. Parent `150b6483` added `#[cfg(any(unix, test))]` to the Unix-only helper chain. Cow verified on `af08165d9` that non-test callers are Unix-only and non-Unix constructors use `TerminalCommand::new` directly, so Kilo `PRRT_kwDOUWlMzs69DSec` is `ADDRESSED` in source. Exact-head non-test non-Unix Windows-target and Clippy proof remains `NOT_RUN` and is required before closure.
 6. The rustfmt-only iterator delta at the recorded terminal-launch closure is the only unrelated formatting change.
 
@@ -119,9 +119,9 @@ Independent interim verdict: Duckling wrote `ACCEPT` in `pr425-final-head-indepe
 
 - `PRRT_kwDOUWlMzs69D5Fl`: already resolved and outdated. Its resolution names fix commit `047a20e3`; Duckling's historical exact-head review revalidated the platform-specific metadata assertion. Current exact-head test execution remains `NOT_RUN`.
 - `PRRT_kwDOUWlMzs69DNIK`: already resolved and outdated. Its resolution names fix commits `7377a14` through `0716fe3`; Duckling's historical exact-head review revalidated the original-executable fix. Current exact-head test execution remains `NOT_RUN`.
-- `PRRT_kwDOUWlMzs69DNIJ`: current CodeRabbit server-owned client-root finding. The 2026-11-28T23:22Z live review-state audit classifies it `CURRENT-RUNTIME-REQUIRED`: server-owned spawns use the server's `KCODE_HOME` rather than the client's. A 23:31Z exact-head source read then narrowed what `af08165d9` actually implements: comm-session forwards the client snapshot, but jade relay and restart snapshot have no client snapshot and fall back to the server process value. Disposition: `RUNTIME_PASS_SCOPE_ACCEPTANCE_REQUIRED`; the exact-head nixos run closes the helper-mechanism runtime cell, but not either fallback call site, so the reviewer must explicitly accept the comm-session-only scope (or the code must change) before resolution.
+- `PRRT_kwDOUWlMzs69DNIJ`: current CodeRabbit server-owned client-root finding. The 2026-11-28T23:22Z live review-state audit classifies it `CURRENT-RUNTIME-REQUIRED`: server-owned spawns use the server's `JCODE_HOME` rather than the client's. A 23:31Z exact-head source read then narrowed what `af08165d9` actually implements: comm-session forwards the client snapshot, but jade relay and restart snapshot have no client snapshot and fall back to the server process value. Disposition: `RUNTIME_PASS_SCOPE_ACCEPTANCE_REQUIRED`; the exact-head nixos run closes the helper-mechanism runtime cell, but not either fallback call site, so the reviewer must explicitly accept the comm-session-only scope (or the code must change) before resolution.
 - `PRRT_kwDOUWlMzs69DSec`: current Kilo non-test non-Unix dead-code finding. The 23:41Z `x86_64-pc-windows-gnu` Clippy run at exact head returns no error for any of the three named helpers; the six errors it does return are all pre-existing lints in code the branch does not touch. Disposition: `ADDRESSED_IN_SCOPE_RESIDUAL_BASELINE_FAIL`; the finding is closed, while the full Windows Clippy gate remains red on baseline lint debt and msvc remains `NOT_RUN`. Reviewer resolution still needed.
-- `PRRT_kwDOUWlMzs69C--n`: `PRIOR-HEAD-OUTDATED`. The 23:22Z audit corrects the memo: this is a `KCODE_SPAWN_PROGRAM=env` issue, not a test gap; it is outdated on `af08165d9`. No current disposition is needed.
+- `PRRT_kwDOUWlMzs69C--n`: `PRIOR-HEAD-OUTDATED`. The 23:22Z audit corrects the memo: this is a `JCODE_SPAWN_PROGRAM=env` issue, not a test gap; it is outdated on `af08165d9`. No current disposition is needed.
 - `PRRT_kwDOUWlMzs69DDWj`: `PRIOR-HEAD-OUTDATED`. The memo's "source ADDRESSED" is corrected; the thread is outdated on `af08165d9`. No current disposition is needed.
 
 Complete inventory re-read at 2026-11-28T14:16Z [mac]: all six #425 review threads were returned with `hasNextPage=false`. Current `DNIJ` and `DSec` remain unresolved and not outdated; outdated `C--n` and `DDWj` remain unresolved; `DNIK` and `D5Fl` are resolved. A 23:22Z live re-read confirmed the six-thread inventory and these counts: reviews 6, threads 6, unresolved 4, outdated 4, current-open 2, resolved 2, prior-head-outdated 2, current-runtime-required 2, current-addressed-source 0. No review-thread resolution, review dismissal, or review mutation was performed. The only 23:29Z GitHub mutation was the body-only correction below. Source disposition alone is not acceptance, and every required runtime cell remains `NOT_RUN` until an actual exact-head result exists.
@@ -158,14 +158,14 @@ The live body at `af08165d9` claimed the full suite and Windows cross-target che
 
 ## 23:50Z CodeRabbit comm-session case fixed at 72ffb19f8
 
-CodeRabbit accepted the comm-session-only scope but named one remaining comm-session defect: when the client snapshot is present and does not carry `KCODE_HOME` while the server process has one, `resume_command_with_context` fell through to `forward_kcode_home_for_spawn`, forwarding the server's store root to the child. The client had used its default store, so the child would have used the server's.
+CodeRabbit accepted the comm-session-only scope but named one remaining comm-session defect: when the client snapshot is present and does not carry `JCODE_HOME` while the server process has one, `resume_command_with_context` fell through to `forward_kcode_home_for_spawn`, forwarding the server's store root to the child. The client had used its default store, so the child would have used the server's.
 
 Changed `crates/jcode-app-core/src/session_launch.rs` so the selection keys on whether a client snapshot exists, not on whether that snapshot contains a home value:
 
 - empty `client_terminal_env` (no client snapshot): a server-owned spawn may use the server process root;
-- non-empty `client_terminal_env` (client snapshot): the snapshot is authoritative, and a missing `KCODE_HOME` means the client default store, so the server value is not substituted.
+- non-empty `client_terminal_env` (client snapshot): the snapshot is authoritative, and a missing `JCODE_HOME` means the client default store, so the server value is not substituted.
 
-Added `client_snapshot_without_home_does_not_inherit_server_home`, which sets server `KCODE_HOME=/tmp/server-store`, attaches a client snapshot containing only `TMUX_PANE=%1`, and asserts the command stays `kcode --resume ses-1` with no `env KCODE_HOME=...` prefix and no `metadata_program`.
+Added `client_snapshot_without_home_does_not_inherit_server_home`, which sets server `JCODE_HOME=/tmp/server-store`, attaches a client snapshot containing only `TMUX_PANE=%1`, and asserts the command stays `kcode --resume ses-1` with no `env JCODE_HOME=...` prefix and no `metadata_program`.
 
 Evidence `[mac]` (the only reachable host; `nixos` returned `ssh: connect to host 100.112.143.99 port 22: Operation timed out` at 23:48Z and `desk` was already offline):
 
@@ -186,7 +186,7 @@ DNIJ disposition supersedes `RUNTIME_PASS_SCOPE_ACCEPTANCE_REQUIRED` with `CODE_
 
 ## 23:55Z body updated, DNIJ reply posted, fresh review requested
 
-Body republished `[mac]` for head `72ffb19f8`. The "What" paragraph now says a client snapshot without `KCODE_HOME` stays unprefixed even when the server process has one, and the server root is used only for spawns with no client snapshot. The tests list adds `client_snapshot_without_home_does_not_inherit_server_home`. A second negative control records the pre-fix selection failing exactly that test with `left: "env"`, `right: "/usr/local/bin/kcode"`, rc 101. Validation names `72ffb19f8` as in-progress at 23:50Z with 0 failures and keeps `af08165d9`'s 13/13 as prior-head evidence. Live check after publish: head `72ffb19f8`, `MERGEABLE`/`BLOCKED`, `CHANGES_REQUESTED`.
+Body republished `[mac]` for head `72ffb19f8`. The "What" paragraph now says a client snapshot without `JCODE_HOME` stays unprefixed even when the server process has one, and the server root is used only for spawns with no client snapshot. The tests list adds `client_snapshot_without_home_does_not_inherit_server_home`. A second negative control records the pre-fix selection failing exactly that test with `left: "env"`, `right: "/usr/local/bin/kcode"`, rc 101. Validation names `72ffb19f8` as in-progress at 23:50Z with 0 failures and keeps `af08165d9`'s 13/13 as prior-head evidence. Live check after publish: head `72ffb19f8`, `MERGEABLE`/`BLOCKED`, `CHANGES_REQUESTED`.
 
 Reply posted in the DNIJ thread via `addPullRequestReviewThreadReply` (`discussion_r4729304043`) with the fix, the new test, the negative control, and the exact-head CI state. Thread remains unresolved and not outdated; no review was dismissed or mutated.
 
@@ -216,12 +216,12 @@ Evidence: `temp/closure/pr425-exact-head-ci-72ffb19f8.json` (raw check-run paylo
 
 **Correction to the earlier framing.** The exact-head review is not merely stale. `coderabbitai[bot]` submitted review `6100614319` (`COMMENTED`) on `72ffb19f8` at 23:53:25Z, in reply to our 23:52:05Z fixed-in-72ffb19f8 comment (`discussion_r4729304043`). Its body (`pulls/comments/4729307617`, saved at `temp/closure/cr-425-72ffb19f8-reply.md`, 5,625 bytes) states verbatim:
 
-> `@KooshaPari` I rechecked `72ffb19f8`. The new branch avoids the server-home prefix for a non-empty snapshot without `KCODE_HOME`, but the child can still receive the server value.
+> `@KooshaPari` I rechecked `72ffb19f8`. The new branch avoids the server-home prefix for a non-empty snapshot without `JCODE_HOME`, but the child can still receive the server value.
 > ... I did not run the tests in the inspection sandbox. **I’m not marking this finding addressed.**
 
 Two claims, both verified in source at the exact head `[mac]`:
 
-1. **Hook path leaks the server root.** `spawn_metadata_env` (`crates/jcode-terminal-launch/src/spawn_metadata.rs:123-162`) only *adds* `client_terminal_env` entries (native + `KCODE_CLIENT_<KEY>` alias); it never removes an inherited `KCODE_HOME`. `spawn_via_hook` (`crates/jcode-base/src/terminal_launch.rs:68-100`) builds the hook process through `build_hook_spawn_command`, so an `exec`-style hook passes the **server** `KCODE_HOME` to the child when the client snapshot omits it. The added test asserts on the argv/command, not on the child environment.
+1. **Hook path leaks the server root.** `spawn_metadata_env` (`crates/jcode-terminal-launch/src/spawn_metadata.rs:123-162`) only *adds* `client_terminal_env` entries (native + `JCODE_CLIENT_<KEY>` alias); it never removes an inherited `JCODE_HOME`. `spawn_via_hook` (`crates/jcode-base/src/terminal_launch.rs:68-100`) builds the hook process through `build_hook_spawn_command`, so an `exec`-style hook passes the **server** `JCODE_HOME` to the child when the client snapshot omits it. The added test asserts on the argv/command, not on the child environment.
 2. **Empty snapshot is indistinguishable from no snapshot.** `session_launch.rs:124` gates on `context.client_terminal_env.is_empty()`, and `client_terminal_env_for_session` (`comm_session.rs:54`) filters empty snapshots out, so a client whose snapshot is present-but-empty still selects the server prefix. `SessionSpawnContext.client_terminal_env` is a bare `Vec`, which cannot express the difference.
 
 Reviewer-requested remedy: preserve the empty-vs-absent snapshot distinction, propagate an **explicit unset** to the child through the hook/terminal path, and cover it with a child-environment test plus an empty-snapshot test. Reviewer explicitly accepted that jade relay and restart restore stay server-owned.
@@ -230,7 +230,7 @@ Consequence: `mergeStateStatus=CLEAN` + 24/24 green are necessary but not suffic
 
 ### 01:02Z blast radius is every spawn path, not just the hook
 
-Follow-up source read `[mac]` sharpens finding 1. `apply_client_terminal_env` has exactly two references tree-wide: `crates/jcode-terminal-launch/src/lib.rs:808`, which is **inside `mod tests`** (a state-assembly assertion, not production), and `crates/jcode-base/src/hooks.rs:324`, which is the hook-**event** path and not a spawn. So no spawn path removes anything: `build_hook_spawn_command` (`lib.rs:506-531`) and the built-in fallback `build_spawn_command` / `spawn_command_in_new_terminal_with` alike only *add* `spawn_metadata_env` entries and leave an inherited server `KCODE_HOME` in place when an attached snapshot omits it. The fix must cover both spawn paths; hook-event semantics at `hooks.rs:324` must not change. Correction sent to the fix lane at 01:03Z.
+Follow-up source read `[mac]` sharpens finding 1. `apply_client_terminal_env` has exactly two references tree-wide: `crates/jcode-terminal-launch/src/lib.rs:808`, which is **inside `mod tests`** (a state-assembly assertion, not production), and `crates/jcode-base/src/hooks.rs:324`, which is the hook-**event** path and not a spawn. So no spawn path removes anything: `build_hook_spawn_command` (`lib.rs:506-531`) and the built-in fallback `build_spawn_command` / `spawn_command_in_new_terminal_with` alike only *add* `spawn_metadata_env` entries and leave an inherited server `JCODE_HOME` in place when an attached snapshot omits it. The fix must cover both spawn paths; hook-event semantics at `hooks.rs:324` must not change. Correction sent to the fix lane at 01:03Z.
 
 ## 01:16Z fix landed at `286ca6826` and independently verified
 
@@ -303,7 +303,7 @@ Read (control surface, `gh` from the Mac):
 
 `crates/jcode-protocol/src/wire.rs:151-155` declares
 `#[serde(default, skip_serializing_if = "Vec::is_empty")] terminal_env: Vec<(String, String)>`.
-So an omitted field and an explicitly empty snapshot are the **same wire value**. `initial_subscribe_terminal_env` and `ClientConnectionInfo.terminal_env` both hold a bare `Vec`, and the selector added in `e0efe2299` returns `Some(info.terminal_env.clone())` for every matching connection. The spawn path therefore reads "this client never reported a snapshot" as "this client reported an authoritative empty snapshot" and clears the server `KCODE_HOME`.
+So an omitted field and an explicitly empty snapshot are the **same wire value**. `initial_subscribe_terminal_env` and `ClientConnectionInfo.terminal_env` both hold a bare `Vec`, and the selector added in `e0efe2299` returns `Some(info.terminal_env.clone())` for every matching connection. The spawn path therefore reads "this client never reported a snapshot" as "this client reported an authoritative empty snapshot" and clears the server `JCODE_HOME`.
 
 That is a real regression against pre-PR behaviour, and the TUI proves the case is not hypothetical: `crates/jcode-tui/src/tui/backend.rs:369-373` deliberately sends an empty `Vec` on the SSH-remote path, and any client predating the field omits it entirely. The comment at `client_lifecycle.rs` that claimed "Every Subscribe carries an authoritative snapshot" encoded the wrong assumption; it is corrected by this fix.
 
@@ -451,10 +451,10 @@ Verified in source at this head, not taken from the review:
 |---|---|
 | First `static ENV_LOCK: Mutex<()>` | `crates/jcode-terminal-launch/src/lib.rs:810`, inside `mod tests` |
 | Second `static ENV_LOCK: Mutex<()>` | `crates/jcode-terminal-launch/src/client_env_unset_tests.rs:8` |
-| Env readers that can race | `lib.rs:368`, `:375`, `:396` (`KCODE_TERMINAL`), `spawn_metadata.rs:80` (`KCODE_HOME`) |
+| Env readers that can race | `lib.rs:368`, `:375`, `:396` (`JCODE_TERMINAL`), `spawn_metadata.rs:80` (`JCODE_HOME`) |
 | Env writers under the split locks | `lib.rs:891`, `:911`, `:1041`; `client_env_unset_tests.rs:56`, `:84`, `:114` |
 
-Two statics in one test binary are **two different mutexes**. They serialize nothing across modules, so `builtin_spawn_keeps_server_home_when_no_snapshot_attached` can set `KCODE_HOME=/tmp/server-store` while a `lib.rs` test reads or mutates the same process environment. Each module's lock looks correct in isolation, which is exactly why review-by-reading-one-file missed it.
+Two statics in one test binary are **two different mutexes**. They serialize nothing across modules, so `builtin_spawn_keeps_server_home_when_no_snapshot_attached` can set `JCODE_HOME=/tmp/server-store` while a `lib.rs` test reads or mutates the same process environment. Each module's lock looks correct in isolation, which is exactly why review-by-reading-one-file missed it.
 
 ### This retro-explains the earlier 34/37 measurement
 
@@ -483,7 +483,7 @@ Exactly two crates have more than one env-mutating module in the same test binar
 | Crate | State | Handling |
 |---|---|---|
 | `jcode-terminal-launch` | two statics (`lib.rs:810`, `client_env_unset_tests.rs:8`) | **not yet fixed**: the first attempt `fc01401f8` was rejected by the reviewer and left 12 env-observing tests unlocked; a superseding fix is in flight on #425, durable class tracked in #434 |
-| `jcode-harness-api-server` | **no lock at all**; `lib.rs:558`, `:579` and `translate_tests.rs:87`, `:99-100`, `:2518` all mutate `KCODE_HOME`/`KCODE_RUNTIME_DIR` | filed as KooshaPari/KCode#431 |
+| `jcode-harness-api-server` | **no lock at all**; `lib.rs:558`, `:579` and `translate_tests.rs:87`, `:99-100`, `:2518` all mutate `JCODE_HOME`/`JCODE_RUNTIME_DIR` | filed as KooshaPari/KCode#431 |
 
 Issue #431 states the defect, cites the same class from review `6101785335`, and sets the acceptance bar at one crate-wide lock plus repeated ambient-shell passes. It deliberately stays out of #425 so that PR remains a terminal-env change rather than a repo-wide test-hygiene sweep. The `translate.rs:20` `Mutex` was checked and guards translation state, not the process environment, so it is not a counter-example.
 
@@ -496,7 +496,7 @@ Issue #431 states the defect, cites the same class from review `6101785335`, and
 > `6101817062`, state `COMMENTED`):
 >
 > > In `crates/jcode-terminal-launch/src/lib.rs`, Line 1419, `no_terminal_available_returns_ok_false`
-> > does not acquire the lock. Its call to `spawn_command_in_new_terminal_with` reads `KCODE_TERMINAL`
+> > does not acquire the lock. Its call to `spawn_command_in_new_terminal_with` reads `JCODE_TERMINAL`
 > > and other ambient variables while `EnvBaseline` can modify them in another test... I could not
 > > mark the finding as addressed yet.
 >

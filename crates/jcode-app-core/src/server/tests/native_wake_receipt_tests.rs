@@ -12,8 +12,8 @@ use super::*;
 async fn native_receipt_remains_queued_until_exact_target_turn_saves_message() {
     let _env_guard = crate::storage::lock_test_env();
     let home = tempfile::TempDir::new().expect("isolated home");
-    let old_home = std::env::var_os("KCODE_HOME");
-    crate::env::set_var("KCODE_HOME", home.path());
+    let old_home = std::env::var_os("JCODE_HOME");
+    crate::env::set_var("JCODE_HOME", home.path());
 
     let provider = Arc::new(StreamingMockProvider::default());
     provider.queue_response(vec![
@@ -121,9 +121,9 @@ async fn native_receipt_remains_queued_until_exact_target_turn_saves_message() {
     assert_eq!(agent.lock().await.messages().len(), message_count);
 
     if let Some(old_home) = old_home {
-        crate::env::set_var("KCODE_HOME", old_home);
+        crate::env::set_var("JCODE_HOME", old_home);
     } else {
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
 }
 
@@ -131,9 +131,9 @@ async fn native_receipt_remains_queued_until_exact_target_turn_saves_message() {
 async fn native_receipt_admits_attached_session_and_replays_without_target() {
     let _env_guard = crate::storage::lock_test_env();
     let home = tempfile::TempDir::new().expect("isolated home");
-    let old_home = std::env::var_os("KCODE_HOME");
+    let old_home = std::env::var_os("JCODE_HOME");
     let old_allowlist = std::env::var_os("JCODE_NATIVE_WAKE_SESSION_ALLOWLIST");
-    crate::env::set_var("KCODE_HOME", home.path());
+    crate::env::set_var("JCODE_HOME", home.path());
 
     let provider = Arc::new(StreamingMockProvider::default());
     let agent = test_agent(provider).await;
@@ -214,9 +214,9 @@ async fn native_receipt_admits_attached_session_and_replays_without_target() {
     );
 
     if let Some(old_home) = old_home {
-        crate::env::set_var("KCODE_HOME", old_home);
+        crate::env::set_var("JCODE_HOME", old_home);
     } else {
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
     if let Some(old_allowlist) = old_allowlist {
         crate::env::set_var("JCODE_NATIVE_WAKE_SESSION_ALLOWLIST", old_allowlist);

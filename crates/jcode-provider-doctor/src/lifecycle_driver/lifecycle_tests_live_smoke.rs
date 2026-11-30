@@ -22,23 +22,23 @@ use super::{
 
 #[tokio::test(flavor = "current_thread")]
 async fn opencode_zen_live_opt_in_tool_call_smoke() {
-    if !env_truthy("KCODE_OPENCODE_ZEN_LIVE_TOOL_TEST") {
+    if !env_truthy("JCODE_OPENCODE_ZEN_LIVE_TOOL_TEST") {
         eprintln!(
-            "skipping live OpenCode Zen tool-call smoke; set KCODE_OPENCODE_ZEN_LIVE_TOOL_TEST=1 and provide OPENCODE_API_KEY"
+            "skipping live OpenCode Zen tool-call smoke; set JCODE_OPENCODE_ZEN_LIVE_TOOL_TEST=1 and provide OPENCODE_API_KEY"
         );
         return;
     }
     let api_key = live_opencode_zen_api_key().expect(
-        "KCODE_OPENCODE_ZEN_LIVE_TOOL_TEST=1 requires OPENCODE_API_KEY or KCODE_AUTH_LIFECYCLE_OPENCODE_API_KEY",
+        "JCODE_OPENCODE_ZEN_LIVE_TOOL_TEST=1 requires OPENCODE_API_KEY or JCODE_AUTH_LIFECYCLE_OPENCODE_API_KEY",
     );
-    let model = std::env::var("KCODE_OPENCODE_ZEN_LIVE_TOOL_MODEL")
+    let model = std::env::var("JCODE_OPENCODE_ZEN_LIVE_TOOL_MODEL")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "kimi-k2.6".to_string());
 
-    let stream_smoke = env_truthy("KCODE_OPENCODE_ZEN_LIVE_STREAM_TEST")
-        || env_truthy("KCODE_AUTH_LIFECYCLE_STREAM_SMOKE");
+    let stream_smoke = env_truthy("JCODE_OPENCODE_ZEN_LIVE_STREAM_TEST")
+        || env_truthy("JCODE_AUTH_LIFECYCLE_STREAM_SMOKE");
     let mut stages = vec![
         LiveVerificationStage::passed(checkpoints::AUTH_CREDENTIAL_LOADED)
             .with_evidence(
@@ -179,13 +179,13 @@ async fn opencode_zen_live_opt_in_tool_call_smoke() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn issue_driven_openai_compatible_live_target_smoke() {
-    let Some(provider_id) = std::env::var("KCODE_ISSUE_DRIVEN_LIVE_PROVIDER")
+    let Some(provider_id) = std::env::var("JCODE_ISSUE_DRIVEN_LIVE_PROVIDER")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
     else {
         eprintln!(
-            "skipping issue-driven live provider test; set KCODE_ISSUE_DRIVEN_LIVE_PROVIDER to an OpenAI-compatible profile id"
+            "skipping issue-driven live provider test; set JCODE_ISSUE_DRIVEN_LIVE_PROVIDER to an OpenAI-compatible profile id"
         );
         return;
     };
@@ -194,17 +194,17 @@ async fn issue_driven_openai_compatible_live_target_smoke() {
     let resolved = jcode_base::provider_catalog::resolve_openai_compatible_profile(profile);
     let api_key = live_openai_compatible_api_key(profile).unwrap_or_else(|| {
         panic!(
-            "KCODE_ISSUE_DRIVEN_LIVE_PROVIDER={} requires {} or {}",
+            "JCODE_ISSUE_DRIVEN_LIVE_PROVIDER={} requires {} or {}",
             provider_id, resolved.api_key_env, resolved.env_file
         )
     });
-    let requested_model = std::env::var("KCODE_ISSUE_DRIVEN_LIVE_MODEL")
+    let requested_model = std::env::var("JCODE_ISSUE_DRIVEN_LIVE_MODEL")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .or_else(|| resolved.default_model.clone());
-    let spend_smoke = env_truthy("KCODE_ISSUE_DRIVEN_LIVE_COMPLETION_SMOKE");
-    let stream_smoke = env_truthy("KCODE_ISSUE_DRIVEN_LIVE_STREAM_SMOKE");
+    let spend_smoke = env_truthy("JCODE_ISSUE_DRIVEN_LIVE_COMPLETION_SMOKE");
+    let stream_smoke = env_truthy("JCODE_ISSUE_DRIVEN_LIVE_STREAM_SMOKE");
 
     let mut stages = vec![
         LiveVerificationStage::passed(checkpoints::AUTH_CREDENTIAL_LOADED)

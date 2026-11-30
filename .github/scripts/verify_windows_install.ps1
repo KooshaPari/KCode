@@ -13,8 +13,8 @@ $originalEnvironment = @{
     LOCALAPPDATA = $env:LOCALAPPDATA
     APPDATA = $env:APPDATA
     USERPROFILE = $env:USERPROFILE
-    KCODE_HOME = $env:KCODE_HOME
-    KCODE_WINDOWS_SETUP_SKIP_PROCESS_LIFECYCLE = $env:KCODE_WINDOWS_SETUP_SKIP_PROCESS_LIFECYCLE
+    JCODE_HOME = $env:JCODE_HOME
+    JCODE_WINDOWS_SETUP_SKIP_PROCESS_LIFECYCLE = $env:JCODE_WINDOWS_SETUP_SKIP_PROCESS_LIFECYCLE
 }
 
 if (-not $Version) {
@@ -46,8 +46,8 @@ New-Item -ItemType Directory -Force -Path $localAppData, $appData, $userProfile,
 $env:LOCALAPPDATA = $localAppData
 $env:APPDATA = $appData
 $env:USERPROFILE = $userProfile
-$env:KCODE_HOME = $kcodeHome
-$env:KCODE_WINDOWS_SETUP_SKIP_PROCESS_LIFECYCLE = '1'
+$env:JCODE_HOME = $kcodeHome
+$env:JCODE_WINDOWS_SETUP_SKIP_PROCESS_LIFECYCLE = '1'
 
 $installScript = Join-Path $repoRoot 'scripts\install.ps1'
 
@@ -57,9 +57,9 @@ $installScript = Join-Path $repoRoot 'scripts\install.ps1'
     -ArtifactExePath $resolvedArtifact
 
 $launcherPath = Join-Path $installDir 'kcode.exe'
-# install.ps1 resolves its builds directory as `$env:KCODE_HOME\builds` when
-# KCODE_HOME is set, and only falls back to `%LOCALAPPDATA%\kcode\builds`
-# otherwise. This script exports KCODE_HOME=$kcodeHome above, so the versioned
+# install.ps1 resolves its builds directory as `$env:JCODE_HOME\builds` when
+# JCODE_HOME is set, and only falls back to `%LOCALAPPDATA%\kcode\builds`
+# otherwise. This script exports JCODE_HOME=$kcodeHome above, so the versioned
 # and stable binaries land under $kcodeHome, NOT under $localAppData. Checking
 # $localAppData here looked for files that the install never creates and threw
 # "Expected installed file missing" on every run.

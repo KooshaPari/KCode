@@ -92,7 +92,7 @@ impl RepairAgent {
 }
 
 /// Resolve a path under the (sandbox-aware) external home so detection honors
-/// `KCODE_HOME`/external isolation, matching the onboarding import detectors.
+/// `JCODE_HOME`/external isolation, matching the onboarding import detectors.
 fn external_home_path(rel: &str) -> PathBuf {
     crate::storage::user_home_path(rel)
         .ok()
@@ -199,7 +199,7 @@ the onboarding screen to choose the provider you just fixed).\n",
 
 /// Stable path where the latest onboarding repair brief is written, so a helper
 /// agent launched in this directory can simply `cat` it without the user having
-/// to paste anything. Lives under the jcode home so it honors `KCODE_HOME`.
+/// to paste anything. Lives under the jcode home so it honors `JCODE_HOME`.
 pub(crate) fn repair_brief_path() -> Option<PathBuf> {
     crate::storage::jcode_dir()
         .ok()

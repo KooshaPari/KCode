@@ -59,8 +59,8 @@ async fn ambient_loop_cancellation_clears_running_and_allows_restart() {
     let _guard = crate::storage::lock_test_env();
     let _cache = ResetConfigCache;
     let temp = tempfile::tempdir().expect("tempdir");
-    let _home = EnvVarGuard::set_path("KCODE_HOME", temp.path());
-    let _enabled = EnvVarGuard::unset("KCODE_AMBIENT_ENABLED");
+    let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+    let _enabled = EnvVarGuard::unset("JCODE_AMBIENT_ENABLED");
     let path = Config::path().expect("config path");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, "[ambient]\nenabled = false\n").unwrap();
@@ -89,11 +89,11 @@ async fn ambient_loop_cancellation_clears_running_and_allows_restart() {
 #[test]
 fn ambient_gate_tracks_config_toggles_and_preserves_disabled_override() {
     let _guard = crate::storage::lock_test_env();
-    // Restore the process cache after KCODE_HOME is restored, including on panic.
+    // Restore the process cache after JCODE_HOME is restored, including on panic.
     let _cache = ResetConfigCache;
     let temp = tempfile::tempdir().expect("tempdir");
-    let _home = EnvVarGuard::set_path("KCODE_HOME", temp.path());
-    let _enabled = EnvVarGuard::unset("KCODE_AMBIENT_ENABLED");
+    let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+    let _enabled = EnvVarGuard::unset("JCODE_AMBIENT_ENABLED");
     let path = Config::path().expect("config path");
     std::fs::create_dir_all(path.parent().expect("config parent")).expect("create config parent");
 
@@ -124,8 +124,8 @@ async fn running_loop_observes_enable_edit_without_cache_invalidation() {
     let _guard = crate::storage::lock_test_env();
     let _cache = ResetConfigCache;
     let temp = tempfile::tempdir().expect("tempdir");
-    let _home = EnvVarGuard::set_path("KCODE_HOME", temp.path());
-    let _enabled = EnvVarGuard::unset("KCODE_AMBIENT_ENABLED");
+    let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+    let _enabled = EnvVarGuard::unset("JCODE_AMBIENT_ENABLED");
     let path = Config::path().expect("config path");
     std::fs::create_dir_all(path.parent().expect("config parent")).expect("create config parent");
     std::fs::write(
@@ -245,7 +245,7 @@ impl Provider for StreamingTestProvider {
 async fn runner_stays_alive_to_service_schedules_when_ambient_disabled() {
     let _guard = crate::storage::lock_test_env();
     let temp = tempfile::tempdir().expect("tempdir");
-    let _home = EnvVarGuard::set_path("KCODE_HOME", temp.path());
+    let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
 
     let provider: Arc<dyn Provider> = Arc::new(TestProvider);
     let runner = AmbientRunnerHandle::new(Arc::new(crate::safety::SafetySystem::new()));
@@ -264,7 +264,7 @@ async fn runner_stays_alive_to_service_schedules_when_ambient_disabled() {
 async fn assert_visible_launch_error_falls_back(error_kind: std::io::ErrorKind) {
     let _guard = crate::storage::lock_test_env();
     let temp = tempfile::tempdir().expect("tempdir");
-    let _home = EnvVarGuard::set_path("KCODE_HOME", temp.path());
+    let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
 
     let provider: Arc<dyn Provider> = Arc::new(StreamingTestProvider::default());
     let runner = AmbientRunnerHandle::new(Arc::new(crate::safety::SafetySystem::new()));
@@ -304,7 +304,7 @@ async fn missing_visible_launcher_falls_back_to_headless() {
 async fn spawn_target_creates_one_child_session_and_runs_task() {
     let _guard = crate::storage::lock_test_env();
     let temp = tempfile::tempdir().expect("tempdir");
-    let _home = EnvVarGuard::set_path("KCODE_HOME", temp.path());
+    let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
 
     let provider = StreamingTestProvider::default();
     provider.queue_response(vec![
@@ -368,8 +368,8 @@ async fn attached_session_defers_spawn_until_detached() {
     let _guard = crate::storage::lock_test_env();
     let _cache = ResetConfigCache;
     let temp = tempfile::tempdir().expect("tempdir");
-    let _home = EnvVarGuard::set_path("KCODE_HOME", temp.path());
-    let _enabled = EnvVarGuard::unset("KCODE_AMBIENT_ENABLED");
+    let _home = EnvVarGuard::set_path("JCODE_HOME", temp.path());
+    let _enabled = EnvVarGuard::unset("JCODE_AMBIENT_ENABLED");
     let path = Config::path().unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(

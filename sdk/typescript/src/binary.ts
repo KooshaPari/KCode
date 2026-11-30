@@ -2,7 +2,7 @@
 import { assertKcodePath } from "./product.js";
 
 export function resolveKcodeBinary(explicit?: string): string {
-  const binary = explicit ?? process.env.KCODE_BINARY ?? "kcode";
+  const binary = explicit ?? process.env.JCODE_BINARY ?? "kcode";
   assertKcodePath(binary);
   return binary;
 }

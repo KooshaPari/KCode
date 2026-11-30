@@ -36,7 +36,7 @@ pub(crate) fn write_session_record_with_titles(
     path
 }
 
-/// An isolated `KCODE_HOME`/`KCODE_RUNTIME_DIR` for one test.
+/// An isolated `JCODE_HOME`/`JCODE_RUNTIME_DIR` for one test.
 ///
 /// Constructing it takes the crate-wide environment guard, which the test thread
 /// then holds until it exits, and dropping it restores both prior values.
@@ -50,8 +50,8 @@ impl ScopedJcodeHome {
     pub(crate) fn new(label: &str) -> Self {
         // Re-entrant: a no-op if this test thread already holds the guard.
         crate::test_env_lock::acquire();
-        let previous = std::env::var_os("KCODE_HOME");
-        let previous_runtime = std::env::var_os("KCODE_RUNTIME_DIR");
+        let previous = std::env::var_os("JCODE_HOME");
+        let previous_runtime = std::env::var_os("JCODE_RUNTIME_DIR");
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -60,14 +60,14 @@ impl ScopedJcodeHome {
             "kcode-harness-api-{label}-{}-{unique}",
             std::process::id()
         ));
-        std::fs::create_dir_all(&path).expect("create isolated KCODE_HOME");
+        std::fs::create_dir_all(&path).expect("create isolated JCODE_HOME");
         // SAFETY: every test that mutates env in this crate shares the crate-wide
         // `test_env_lock`, and this guard restores the prior values before it is
         // released.
-        unsafe { std::env::set_var("KCODE_HOME", &path) };
-        // Deterministic runtime baseline so an ambient KCODE_RUNTIME_DIR from a
+        unsafe { std::env::set_var("JCODE_HOME", &path) };
+        // Deterministic runtime baseline so an ambient JCODE_RUNTIME_DIR from a
         // herdr-hosted shell cannot leak into these tests.
-        unsafe { std::env::set_var("KCODE_RUNTIME_DIR", path.join("runtime")) };
+        unsafe { std::env::set_var("JCODE_RUNTIME_DIR", path.join("runtime")) };
         Self {
             path,
             previous,
@@ -79,12 +79,12 @@ impl ScopedJcodeHome {
 impl Drop for ScopedJcodeHome {
     fn drop(&mut self) {
         match self.previous.take() {
-            Some(value) => unsafe { std::env::set_var("KCODE_HOME", value) },
-            None => unsafe { std::env::remove_var("KCODE_HOME") },
+            Some(value) => unsafe { std::env::set_var("JCODE_HOME", value) },
+            None => unsafe { std::env::remove_var("JCODE_HOME") },
         }
         match self.previous_runtime.take() {
-            Some(value) => unsafe { std::env::set_var("KCODE_RUNTIME_DIR", value) },
-            None => unsafe { std::env::remove_var("KCODE_RUNTIME_DIR") },
+            Some(value) => unsafe { std::env::set_var("JCODE_RUNTIME_DIR", value) },
+            None => unsafe { std::env::remove_var("JCODE_RUNTIME_DIR") },
         }
         let _ = std::fs::remove_dir_all(&self.path);
     }

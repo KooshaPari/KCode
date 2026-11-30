@@ -110,8 +110,8 @@ mod tests {
     fn state_persists_show_count() {
         let _guard = crate::storage::lock_test_env();
         let temp = tempfile::tempdir().expect("tempdir");
-        let prev = std::env::var_os("KCODE_HOME");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        let prev = std::env::var_os("JCODE_HOME");
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let mut state = load_state();
         assert_eq!(state.shows, 0);
@@ -120,9 +120,9 @@ mod tests {
         assert_eq!(load_state().shows, 2);
 
         if let Some(prev) = prev {
-            crate::env::set_var("KCODE_HOME", prev);
+            crate::env::set_var("JCODE_HOME", prev);
         } else {
-            crate::env::remove_var("KCODE_HOME");
+            crate::env::remove_var("JCODE_HOME");
         }
     }
 }

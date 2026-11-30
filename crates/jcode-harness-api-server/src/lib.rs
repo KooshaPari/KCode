@@ -2,8 +2,8 @@
 //! Unix socket and translates to the internal (legacy) jcode protocol.
 //!
 //! Architecture (milestone 2 of docs/HARNESS_API_AND_DESKTOP_REWRITE.md):
-//! - Listens on `~/.kcode/jcode-api.sock` (or `KCODE_API_SOCKET`).
-//! - For each API client, dials the legacy daemon socket (`KCODE_SOCKET` or
+//! - Listens on `~/.kcode/jcode-api.sock` (or `JCODE_API_SOCKET`).
+//! - For each API client, dials the legacy daemon socket (`JCODE_SOCKET` or
 //!   `~/.kcode/jcode.sock`) and speaks `subscribe`/`message`/... on its
 //!   behalf.
 //! - Translation is JSON-to-JSON so this crate does not depend on the heavy
@@ -558,8 +558,8 @@ mod public_acceptance_tests {
     impl Drop for JcodeHomeGuard {
         fn drop(&mut self) {
             match self.0.take() {
-                Some(value) => unsafe { std::env::set_var("KCODE_HOME", value) },
-                None => unsafe { std::env::remove_var("KCODE_HOME") },
+                Some(value) => unsafe { std::env::set_var("JCODE_HOME", value) },
+                None => unsafe { std::env::remove_var("JCODE_HOME") },
             }
         }
     }
@@ -568,7 +568,7 @@ mod public_acceptance_tests {
     async fn public_socket_keeps_its_attachment_after_another_sessions_state() {
         // Serialize against every other env-touching test: process env is
         // global to the test binary, so the guard must cover every await that
-        // reads KCODE_HOME, not just the initial set. `acquire` installs one
+        // reads JCODE_HOME, not just the initial set. `acquire` installs one
         // re-entrant guard for this whole test thread.
         crate::test_env_lock::acquire();
         let root = std::env::temp_dir().join(format!(
@@ -580,8 +580,8 @@ mod public_acceptance_tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&root).unwrap();
-        let previous_home = std::env::var_os("KCODE_HOME");
-        unsafe { std::env::set_var("KCODE_HOME", &root) };
+        let previous_home = std::env::var_os("JCODE_HOME");
+        unsafe { std::env::set_var("JCODE_HOME", &root) };
         let _home_guard = JcodeHomeGuard(previous_home);
         let sessions = root.join("sessions");
         std::fs::create_dir_all(&sessions).unwrap();

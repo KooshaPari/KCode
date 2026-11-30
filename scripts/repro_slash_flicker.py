@@ -239,12 +239,12 @@ def launch(binary: str, env: dict, session_id: str,
     fcntl.ioctl(slave_fd, termios.TIOCSWINSZ,
                 struct.pack("HHHH", ROWS, COLS, 0, 0))
     cenv = dict(env)
-    cenv["KCODE_DEBUG_CMD_PATH"] = str(cmd_path)
-    cenv["KCODE_DEBUG_RESPONSE_PATH"] = str(resp_path)
+    cenv["JCODE_DEBUG_CMD_PATH"] = str(cmd_path)
+    cenv["JCODE_DEBUG_RESPONSE_PATH"] = str(resp_path)
     cenv["TERM"] = "xterm-256color"
     proc = subprocess.Popen(
         [binary, "--no-update", "--no-selfdev",
-         "--socket", env["KCODE_SOCKET"], "--resume", session_id],
+         "--socket", env["JCODE_SOCKET"], "--resume", session_id],
         stdin=slave_fd, stdout=slave_fd, stderr=slave_fd,
         env=cenv, preexec_fn=os.setsid,
     )
@@ -363,24 +363,24 @@ def main() -> int:
     run.mkdir(parents=True)
 
     env = os.environ.copy()
-    env["KCODE_HOME"] = str(home)
-    env["KCODE_RUNTIME_DIR"] = str(run)
-    env["KCODE_SOCKET"] = str(run / "kcode.sock")
-    env["KCODE_NO_TELEMETRY"] = "1"
-    env["KCODE_DEBUG_CONTROL"] = "1"
-    env["KCODE_TEMP_SERVER"] = "1"
-    env["KCODE_SERVER_OWNER_PID"] = str(os.getpid())
+    env["JCODE_HOME"] = str(home)
+    env["JCODE_RUNTIME_DIR"] = str(run)
+    env["JCODE_SOCKET"] = str(run / "kcode.sock")
+    env["JCODE_NO_TELEMETRY"] = "1"
+    env["JCODE_DEBUG_CONTROL"] = "1"
+    env["JCODE_TEMP_SERVER"] = "1"
+    env["JCODE_SERVER_OWNER_PID"] = str(os.getpid())
     # The donut only runs in the Full performance tier. A busy build machine
     # would otherwise silently drop to Reduced and hide the bug.
-    env.setdefault("KCODE_PERF_TIER", "full")
+    env.setdefault("JCODE_PERF_TIER", "full")
     # Pin the theme so the client never issues an OSC 11 background query.
     # The client consumes that reply from stdin itself; a harness that also
     # answers it races the client and the leftover bytes get decoded as
     # composer keystrokes (observed as `]11;rgb:...` text in the input line),
     # which silently invalidates every measurement taken afterwards.
-    env["KCODE_THEME"] = "dark"
+    env["JCODE_THEME"] = "dark"
     if args.no_idle_animation:
-        env["KCODE_IDLE_ANIMATION"] = "false"
+        env["JCODE_IDLE_ANIMATION"] = "false"
     if not env.get("ANTHROPIC_API_KEY"):
         env["ANTHROPIC_API_KEY"] = "sk-ant-repro-slash-flicker"
     debug_sock = run / "kcode-debug.sock"
@@ -394,7 +394,7 @@ def main() -> int:
     server_log = root / "server.log"
     log_fh = server_log.open("wb")
     server = subprocess.Popen(
-        [binary, "serve", "--socket", env["KCODE_SOCKET"], "--debug-socket",
+        [binary, "serve", "--socket", env["JCODE_SOCKET"], "--debug-socket",
          "--no-update", "--no-selfdev"],
         env=env, stdout=log_fh, stderr=subprocess.STDOUT, preexec_fn=os.setsid)
 
@@ -403,7 +403,7 @@ def main() -> int:
                     "idle_animation": not args.no_idle_animation}
     try:
         try:
-            wait_for_socket(Path(env["KCODE_SOCKET"]))
+            wait_for_socket(Path(env["JCODE_SOCKET"]))
             wait_for_socket(debug_sock)
         except RuntimeError:
             print("server never bound its sockets; log tail:")

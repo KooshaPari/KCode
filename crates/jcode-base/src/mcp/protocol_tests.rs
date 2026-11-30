@@ -4,11 +4,11 @@ use super::*;
 fn issue_790_load_uses_process_cwd_while_unbound_load_for_dir_does_not() {
     let _guard = crate::storage::lock_test_env();
     let original_cwd = std::env::current_dir().expect("current cwd");
-    let previous_home = std::env::var_os("KCODE_HOME");
+    let previous_home = std::env::var_os("JCODE_HOME");
     let home = tempfile::tempdir().expect("home tempdir");
     let project = tempfile::tempdir().expect("project tempdir");
     let other_project = tempfile::tempdir().expect("other project tempdir");
-    crate::env::set_var("KCODE_HOME", home.path());
+    crate::env::set_var("JCODE_HOME", home.path());
     std::env::set_current_dir(project.path()).expect("set project cwd");
     std::fs::write(
         project.path().join(".mcp.json"),
@@ -41,9 +41,9 @@ fn issue_790_load_uses_process_cwd_while_unbound_load_for_dir_does_not() {
 
     std::env::set_current_dir(original_cwd).expect("restore cwd");
     if let Some(previous_home) = previous_home {
-        crate::env::set_var("KCODE_HOME", previous_home);
+        crate::env::set_var("JCODE_HOME", previous_home);
     } else {
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
     result.expect("MCP cwd isolation assertions");
 }
@@ -262,12 +262,12 @@ fn expansion_after_merge_ignores_shadowed_references() {
 #[test]
 fn load_for_dir_expands_the_winning_merged_definition() {
     let _guard = crate::storage::lock_test_env();
-    let previous_home = std::env::var_os("KCODE_HOME");
-    let previous_value = std::env::var_os("KCODE_MCP_EXPANSION_TEST_VALUE");
+    let previous_home = std::env::var_os("JCODE_HOME");
+    let previous_value = std::env::var_os("JCODE_MCP_EXPANSION_TEST_VALUE");
     let home = tempfile::tempdir().expect("home tempdir");
     let project = tempfile::tempdir().expect("project tempdir");
-    crate::env::set_var("KCODE_HOME", home.path());
-    crate::env::set_var("KCODE_MCP_EXPANSION_TEST_VALUE", "expanded-value");
+    crate::env::set_var("JCODE_HOME", home.path());
+    crate::env::set_var("JCODE_MCP_EXPANSION_TEST_VALUE", "expanded-value");
 
     std::fs::write(
         home.path().join("mcp.json"),
@@ -276,7 +276,7 @@ fn load_for_dir_expands_the_winning_merged_definition() {
     .unwrap();
     std::fs::write(
         project.path().join(".mcp.json"),
-        r#"{"mcpServers":{"same-name":{"command":"project-bin","args":["${KCODE_MCP_EXPANSION_TEST_VALUE}"]}}}"#,
+        r#"{"mcpServers":{"same-name":{"command":"project-bin","args":["${JCODE_MCP_EXPANSION_TEST_VALUE}"]}}}"#,
     )
     .unwrap();
 
@@ -288,12 +288,12 @@ fn load_for_dir_expands_the_winning_merged_definition() {
     });
 
     match previous_home {
-        Some(value) => crate::env::set_var("KCODE_HOME", value),
-        None => crate::env::remove_var("KCODE_HOME"),
+        Some(value) => crate::env::set_var("JCODE_HOME", value),
+        None => crate::env::remove_var("JCODE_HOME"),
     }
     match previous_value {
-        Some(value) => crate::env::set_var("KCODE_MCP_EXPANSION_TEST_VALUE", value),
-        None => crate::env::remove_var("KCODE_MCP_EXPANSION_TEST_VALUE"),
+        Some(value) => crate::env::set_var("JCODE_MCP_EXPANSION_TEST_VALUE", value),
+        None => crate::env::remove_var("JCODE_MCP_EXPANSION_TEST_VALUE"),
     }
     result.expect("merged config expansion assertions");
 }
@@ -602,10 +602,10 @@ fn claude_json_http_entry_does_not_displace_jcode_stdio_server() {
     // server vanished with no indication it had been overwritten.
     let _guard = crate::storage::lock_test_env();
     let original_cwd = std::env::current_dir().expect("current cwd");
-    let previous_home = std::env::var_os("KCODE_HOME");
+    let previous_home = std::env::var_os("JCODE_HOME");
     let home = tempfile::tempdir().expect("home tempdir");
     let project = tempfile::tempdir().expect("project tempdir");
-    crate::env::set_var("KCODE_HOME", home.path());
+    crate::env::set_var("JCODE_HOME", home.path());
     std::env::set_current_dir(project.path()).expect("set project cwd");
 
     std::fs::write(
@@ -613,7 +613,7 @@ fn claude_json_http_entry_does_not_displace_jcode_stdio_server() {
         r#"{"mcpServers":{"github":{"type":"stdio","command":"npx","args":["-y","mcp-remote"]}}}"#,
     )
     .expect("write jcode mcp config");
-    // `user_home_path()` maps external configs under KCODE_HOME to an
+    // `user_home_path()` maps external configs under JCODE_HOME to an
     // `external/` subdirectory, so this is where ~/.claude.json is read from.
     let external = home.path().join("external");
     std::fs::create_dir_all(&external).expect("create external dir");
@@ -635,9 +635,9 @@ fn claude_json_http_entry_does_not_displace_jcode_stdio_server() {
 
     std::env::set_current_dir(original_cwd).expect("restore cwd");
     if let Some(previous_home) = previous_home {
-        crate::env::set_var("KCODE_HOME", previous_home);
+        crate::env::set_var("JCODE_HOME", previous_home);
     } else {
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
     result.expect("issue #653 merge assertions");
 }
@@ -645,9 +645,9 @@ fn claude_json_http_entry_does_not_displace_jcode_stdio_server() {
 #[test]
 fn claude_is_live_while_codex_is_a_one_time_snapshot() {
     let _guard = crate::storage::lock_test_env();
-    let previous_home = std::env::var_os("KCODE_HOME");
+    let previous_home = std::env::var_os("JCODE_HOME");
     let home = tempfile::tempdir().expect("home tempdir");
-    crate::env::set_var("KCODE_HOME", home.path());
+    crate::env::set_var("JCODE_HOME", home.path());
 
     let external = home.path().join("external");
     let codex_dir = external.join(".codex");
@@ -704,9 +704,9 @@ env = { TOKEN = "codex-inline-secret" }
     });
 
     if let Some(previous_home) = previous_home {
-        crate::env::set_var("KCODE_HOME", previous_home);
+        crate::env::set_var("JCODE_HOME", previous_home);
     } else {
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
     result.expect("live Claude and snapshot Codex assertions");
 }
@@ -714,9 +714,9 @@ env = { TOKEN = "codex-inline-secret" }
 #[test]
 fn codex_import_preserves_enabled_false() {
     let _guard = crate::storage::lock_test_env();
-    let previous_home = std::env::var_os("KCODE_HOME");
+    let previous_home = std::env::var_os("JCODE_HOME");
     let home = tempfile::tempdir().expect("home tempdir");
-    crate::env::set_var("KCODE_HOME", home.path());
+    crate::env::set_var("JCODE_HOME", home.path());
 
     let codex_dir = home.path().join("external").join(".codex");
     std::fs::create_dir_all(&codex_dir).expect("create codex config dir");
@@ -759,9 +759,9 @@ command = "active-bin"
     });
 
     if let Some(previous_home) = previous_home {
-        crate::env::set_var("KCODE_HOME", previous_home);
+        crate::env::set_var("JCODE_HOME", previous_home);
     } else {
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
     result.expect("codex enabled=false import assertions");
 }
@@ -769,9 +769,9 @@ command = "active-bin"
 #[test]
 fn claude_only_config_never_creates_a_jcode_snapshot() {
     let _guard = crate::storage::lock_test_env();
-    let previous_home = std::env::var_os("KCODE_HOME");
+    let previous_home = std::env::var_os("JCODE_HOME");
     let home = tempfile::tempdir().expect("home tempdir");
-    crate::env::set_var("KCODE_HOME", home.path());
+    crate::env::set_var("JCODE_HOME", home.path());
 
     let external = home.path().join("external");
     std::fs::create_dir_all(&external).expect("create external config dir");
@@ -791,9 +791,9 @@ fn claude_only_config_never_creates_a_jcode_snapshot() {
     });
 
     if let Some(previous_home) = previous_home {
-        crate::env::set_var("KCODE_HOME", previous_home);
+        crate::env::set_var("JCODE_HOME", previous_home);
     } else {
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
     result.expect("Claude no-snapshot assertions");
 }
@@ -801,9 +801,9 @@ fn claude_only_config_never_creates_a_jcode_snapshot() {
 #[test]
 fn legacy_claude_config_is_live_and_deletions_do_not_leave_a_snapshot() {
     let _guard = crate::storage::lock_test_env();
-    let previous_home = std::env::var_os("KCODE_HOME");
+    let previous_home = std::env::var_os("JCODE_HOME");
     let home = tempfile::tempdir().expect("home tempdir");
-    crate::env::set_var("KCODE_HOME", home.path());
+    crate::env::set_var("JCODE_HOME", home.path());
 
     let legacy_dir = home.path().join("external/.claude");
     std::fs::create_dir_all(&legacy_dir).expect("create legacy Claude config dir");
@@ -839,9 +839,9 @@ fn legacy_claude_config_is_live_and_deletions_do_not_leave_a_snapshot() {
     });
 
     if let Some(previous_home) = previous_home {
-        crate::env::set_var("KCODE_HOME", previous_home);
+        crate::env::set_var("JCODE_HOME", previous_home);
     } else {
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
     result.expect("legacy Claude live-source assertions");
 }
@@ -849,12 +849,12 @@ fn legacy_claude_config_is_live_and_deletions_do_not_leave_a_snapshot() {
 #[test]
 fn disabling_claude_mcp_skips_both_live_sources_but_preserves_jcode_sources() {
     let _guard = crate::storage::lock_test_env();
-    let previous_home = std::env::var_os("KCODE_HOME");
-    let previous_disable = std::env::var_os("KCODE_DISABLE_CLAUDE_MCP");
+    let previous_home = std::env::var_os("JCODE_HOME");
+    let previous_disable = std::env::var_os("JCODE_DISABLE_CLAUDE_MCP");
     let home = tempfile::tempdir().expect("home tempdir");
     let project = tempfile::tempdir().expect("project tempdir");
-    crate::env::set_var("KCODE_HOME", home.path());
-    crate::env::set_var("KCODE_DISABLE_CLAUDE_MCP", "1");
+    crate::env::set_var("JCODE_HOME", home.path());
+    crate::env::set_var("JCODE_DISABLE_CLAUDE_MCP", "1");
 
     std::fs::write(
         home.path().join("mcp.json"),
@@ -890,14 +890,14 @@ fn disabling_claude_mcp_skips_both_live_sources_but_preserves_jcode_sources() {
     });
 
     if let Some(previous_home) = previous_home {
-        crate::env::set_var("KCODE_HOME", previous_home);
+        crate::env::set_var("JCODE_HOME", previous_home);
     } else {
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
     if let Some(previous_disable) = previous_disable {
-        crate::env::set_var("KCODE_DISABLE_CLAUDE_MCP", previous_disable);
+        crate::env::set_var("JCODE_DISABLE_CLAUDE_MCP", previous_disable);
     } else {
-        crate::env::remove_var("KCODE_DISABLE_CLAUDE_MCP");
+        crate::env::remove_var("JCODE_DISABLE_CLAUDE_MCP");
     }
     result.expect("Claude MCP opt-out assertions");
 }

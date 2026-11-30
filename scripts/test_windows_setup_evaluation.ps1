@@ -12,16 +12,16 @@ $envNames = @(
     'LOCALAPPDATA',
     'APPDATA',
     'USERPROFILE',
-    'KCODE_HOME',
+    'JCODE_HOME',
     'TEMP',
     'TMP',
     'PATH',
-    'KCODE_INSTALL_PS1_IMPORT_ONLY',
-    'KCODE_UNINSTALL_PS1_IMPORT_ONLY',
-    'KCODE_SKIP_SERVER_RELOAD',
-    'KCODE_INSTALL_SKIP_BINARY_VALIDATION',
-    'KCODE_DISABLE_ENV_BROADCAST',
-    'KCODE_WINDOWS_SETUP_SKIP_EXTERNALS'
+    'JCODE_INSTALL_PS1_IMPORT_ONLY',
+    'JCODE_UNINSTALL_PS1_IMPORT_ONLY',
+    'JCODE_SKIP_SERVER_RELOAD',
+    'JCODE_INSTALL_SKIP_BINARY_VALIDATION',
+    'JCODE_DISABLE_ENV_BROADCAST',
+    'JCODE_WINDOWS_SETUP_SKIP_EXTERNALS'
 )
 $originalEnv = @{}
 foreach ($name in $envNames) {
@@ -102,7 +102,7 @@ function New-IsolatedWindowsProfile([string]$Name) {
     $env:LOCALAPPDATA = $local
     $env:USERPROFILE = $profile
     $env:APPDATA = $appData
-    $env:KCODE_HOME = $jcodeHome
+    $env:JCODE_HOME = $jcodeHome
     $env:TEMP = $temp
     $env:TMP = $temp
 
@@ -146,9 +146,9 @@ $coveredScenarios = [ordered]@{
 New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
 
 try {
-    $env:KCODE_INSTALL_PS1_IMPORT_ONLY = '1'
-    $env:KCODE_SKIP_SERVER_RELOAD = '1'
-    $env:KCODE_INSTALL_SKIP_BINARY_VALIDATION = '1'
+    $env:JCODE_INSTALL_PS1_IMPORT_ONLY = '1'
+    $env:JCODE_SKIP_SERVER_RELOAD = '1'
+    $env:JCODE_INSTALL_SKIP_BINARY_VALIDATION = '1'
     . $installScript -SkipAlacrittySetup -SkipHotkeySetup
 
     Invoke-Case 'release_lookup_avoids_unauthenticated_github_api' {
@@ -221,9 +221,9 @@ try {
         Assert-Contains $text '0x001A' 'installer should broadcast WM_SETTINGCHANGE'
         Assert-Contains $text '"Environment"' 'installer should broadcast the Environment lParam'
         Assert-Contains $text 'SendMessageTimeout([IntPtr]0xffff' 'installer should broadcast to HWND_BROADCAST'
-        $env:KCODE_DISABLE_ENV_BROADCAST = '1'
+        $env:JCODE_DISABLE_ENV_BROADCAST = '1'
         Assert-Equal $false (Send-JcodeEnvironmentChangedBroadcast) 'broadcast helper should honor the deterministic no-mutate opt-out'
-        $env:KCODE_DISABLE_ENV_BROADCAST = $null
+        $env:JCODE_DISABLE_ENV_BROADCAST = $null
         $script:coveredScenarios.wm_settingchange = $true
     }
 
@@ -274,7 +274,7 @@ try {
         Assert-PathCount $script:mockUserPath $profile.InstallDir 1 'clean install should persist exactly one launcher PATH entry in the mocked user PATH'
         Assert-Equal 1 $script:pathWrites 'clean install should write mocked user PATH once'
         Assert-Equal 1 $script:pathBroadcasts 'clean install should broadcast exactly once for a PATH change'
-        Assert-PathExists $profile.SetupHintsPath 'clean install should write setup hints into isolated KCODE_HOME'
+        Assert-PathExists $profile.SetupHintsPath 'clean install should write setup hints into isolated JCODE_HOME'
         $state = Get-Content -LiteralPath $profile.SetupHintsPath -Raw | ConvertFrom-Json
         Assert-Equal $false $state.hotkey_configured 'SkipHotkeySetup should record hotkey opt-out without configuring the listener'
         Assert-Equal $false $state.alacritty_configured 'SkipAlacrittySetup should avoid deterministic terminal installation side effects'
@@ -320,7 +320,7 @@ try {
     Invoke-Case 'copilot_key_mapping_and_spaces_non_ascii_paths' {
         $profile = New-IsolatedWindowsProfile 'hotkey-spaces-nonascii'
         Set-InstallScriptProfileGlobals $profile
-        $env:KCODE_WINDOWS_SETUP_SKIP_EXTERNALS = '1'
+        $env:JCODE_WINDOWS_SETUP_SKIP_EXTERNALS = '1'
         $jcodeExe = Join-Path $profile.Root '路径 With Spaces\jcode.exe'
         New-Item -ItemType Directory -Path (Split-Path -Parent $jcodeExe) -Force | Out-Null
         Set-Content -Path $jcodeExe -Value 'fake exe' -NoNewline
@@ -332,7 +332,7 @@ try {
         $vbsPath = Join-Path $profile.HotkeyDir 'kcode-hotkey-launcher.vbs'
         Assert-PathMissing $vbsPath 'hotkey install should remove the legacy hidden VBScript trampoline'
         $shortcutScriptPath = Join-Path $profile.HotkeyDir 'kcode-hotkey-shortcut.ps1'
-        Assert-PathExists $shortcutScriptPath 'hotkey install should render the deterministic Startup shortcut script under the isolated KCODE_HOME'
+        Assert-PathExists $shortcutScriptPath 'hotkey install should render the deterministic Startup shortcut script under the isolated JCODE_HOME'
         $shortcutScript = Get-Content -LiteralPath $shortcutScriptPath -Raw
         Assert-Contains $shortcutScript 'powershell.exe' 'Startup shortcut should target PowerShell directly'
         Assert-Contains $shortcutScript 'ExecutionPolicy RemoteSigned' 'Startup shortcut should use RemoteSigned execution policy'
@@ -349,7 +349,7 @@ try {
     Invoke-Case 'missing_windows_terminal_is_not_required' {
         $profile = New-IsolatedWindowsProfile 'missing-windows-terminal'
         Set-InstallScriptProfileGlobals $profile
-        $env:KCODE_WINDOWS_SETUP_SKIP_EXTERNALS = '1'
+        $env:JCODE_WINDOWS_SETUP_SKIP_EXTERNALS = '1'
         $env:WT_SESSION = $null
         $env:WindowsTerminal = $null
         $jcodeExe = Join-Path $profile.Root 'No Windows Terminal\jcode.exe'
@@ -380,7 +380,7 @@ try {
         $script:coveredScenarios.rollback_failure = $true
     }
 
-    $env:KCODE_UNINSTALL_PS1_IMPORT_ONLY = '1'
+    $env:JCODE_UNINSTALL_PS1_IMPORT_ONLY = '1'
     . $uninstallScript
 
     function Get-CimInstance { @() }

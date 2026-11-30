@@ -83,10 +83,10 @@ pub struct LaunchOptions {
     /// Default model for spawned swarm workers, unless overridden per spawn.
     /// `inherit` defaults to the coordinator's model and auth route.
     /// This is applied as the operator-level
-    /// `KCODE_SWARM_MODEL` override and takes precedence over `env`.
+    /// `JCODE_SWARM_MODEL` override and takes precedence over `env`.
     pub swarm_model: Option<String>,
     /// Who executes autonomous wake requests. Applied as the operator-level
-    /// `KCODE_WAKE_MODE` override and takes precedence over `env`.
+    /// `JCODE_WAKE_MODE` override and takes precedence over `env`.
     pub wake_mode: Option<WakeMode>,
     /// How long to wait for the API socket to accept connections.
     pub startup_timeout: Duration,
@@ -221,10 +221,10 @@ pub fn launch_instance(options: &LaunchOptions) -> Result<LaunchedInstance> {
                 .as_deref()
                 .unwrap_or_else(|| Path::new(".")),
         )
-        .env("KCODE_HOME", &jcode_home)
-        .env("KCODE_RUNTIME_DIR", &runtime_dir)
-        .env("KCODE_API_SOCKET", &socket_path)
-        .env("KCODE_SOCKET", runtime_dir.join("kcode.sock"))
+        .env("JCODE_HOME", &jcode_home)
+        .env("JCODE_RUNTIME_DIR", &runtime_dir)
+        .env("JCODE_API_SOCKET", &socket_path)
+        .env("JCODE_SOCKET", runtime_dir.join("kcode.sock"))
         .envs(options.env.iter())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -234,10 +234,10 @@ pub fn launch_instance(options: &LaunchOptions) -> Result<LaunchedInstance> {
             Stdio::piped()
         });
     if let Some(swarm_model) = options.swarm_model.as_deref() {
-        command.env("KCODE_SWARM_MODEL", swarm_model);
+        command.env("JCODE_SWARM_MODEL", swarm_model);
     }
     if let Some(wake_mode) = options.wake_mode {
-        command.env("KCODE_WAKE_MODE", wake_mode.as_str());
+        command.env("JCODE_WAKE_MODE", wake_mode.as_str());
     }
 
     let mut child = match command.spawn() {
@@ -335,7 +335,7 @@ pub fn launch_instance(options: &LaunchOptions) -> Result<LaunchedInstance> {
 
 /// Resolve the user's normal jcode home before a private instance overrides it.
 pub fn user_jcode_home() -> PathBuf {
-    std::env::var_os("KCODE_HOME")
+    std::env::var_os("JCODE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home_dir().join(".kcode"))
 }
@@ -760,7 +760,7 @@ mod tests {
         let captured = sandbox.path().join("swarm-model.txt");
         fs::write(
             &binary,
-            "#!/bin/sh\nprintf '%s' \"$KCODE_SWARM_MODEL\" > \"$CAPTURE_PATH\"\nexit 1\n",
+            "#!/bin/sh\nprintf '%s' \"$JCODE_SWARM_MODEL\" > \"$CAPTURE_PATH\"\nexit 1\n",
         )
         .expect("write fake runtime");
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o700))
@@ -779,7 +779,7 @@ mod tests {
             captured.as_os_str().to_owned(),
         );
         options.env.insert(
-            OsString::from("KCODE_SWARM_MODEL"),
+            OsString::from("JCODE_SWARM_MODEL"),
             OsString::from("unwanted-model"),
         );
 
@@ -803,7 +803,7 @@ mod tests {
         let captured = sandbox.path().join("wake-mode.txt");
         fs::write(
             &binary,
-            "#!/bin/sh\nprintf '%s' \"$KCODE_WAKE_MODE\" > \"$CAPTURE_PATH\"\nexit 1\n",
+            "#!/bin/sh\nprintf '%s' \"$JCODE_WAKE_MODE\" > \"$CAPTURE_PATH\"\nexit 1\n",
         )
         .unwrap();
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
@@ -820,7 +820,7 @@ mod tests {
             .insert("CAPTURE_PATH".into(), captured.as_os_str().to_owned());
         options
             .env
-            .insert("KCODE_WAKE_MODE".into(), "internal".into());
+            .insert("JCODE_WAKE_MODE".into(), "internal".into());
         assert!(launch_instance(&options).is_err());
         assert_eq!(fs::read_to_string(captured).unwrap(), "external");
     }

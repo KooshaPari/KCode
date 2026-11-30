@@ -38,7 +38,7 @@ pub(crate) fn apply_home(home: Option<&str>) -> anyhow::Result<()> {
         Err(error) => anyhow::bail!("--home directory {home} is unavailable: {error}"),
     }
     crate::storage::product_paths::require_kcode_path(path)?;
-    crate::env::set_var("KCODE_HOME", home);
+    crate::env::set_var("JCODE_HOME", home);
     Ok(())
 }
 
@@ -354,7 +354,7 @@ pub fn register_external_provider_runtimes() {
             let provider = std::sync::Arc::new(
                 jcode_provider_copilot_runtime::CopilotApiProvider::new().ok()?,
             );
-            let eager_tier_detection = std::env::var("KCODE_NON_INTERACTIVE").is_err();
+            let eager_tier_detection = std::env::var("JCODE_NON_INTERACTIVE").is_err();
             if eager_tier_detection && tokio::runtime::Handle::try_current().is_ok() {
                 let p_clone = std::sync::Arc::clone(&provider);
                 tokio::spawn(async move {
@@ -385,7 +385,7 @@ fn parse_and_prepare_args(args: Args) -> Result<Args> {
     validate_remote_working_dir(args.remote_working_dir.as_deref())?;
 
     if args.trace {
-        crate::env::set_var("KCODE_TRACE", "1");
+        crate::env::set_var("JCODE_TRACE", "1");
     }
 
     if let Some(ref socket) = args.socket {

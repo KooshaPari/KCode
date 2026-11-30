@@ -8,7 +8,7 @@
  * state, and no way to disturb the user's live work by accident.
  *
  * `launch()` gives it one. It starts a private daemon and bridge under a
- * dedicated `KCODE_HOME` and runtime directory, and shuts them down on
+ * dedicated `JCODE_HOME` and runtime directory, and shuts them down on
  * `close()`.
  */
 
@@ -58,7 +58,7 @@ const SHARED_FILES = new Set(CREDENTIAL_FILES.filter((name) => name !== "config.
  * of real users have no usable `~/.kcode/auth.json` at all: the working
  * credentials live in files under `~/.claude/` or
  * `~/.config/github-copilot/`. Under
- * `KCODE_HOME` these lookups are sandboxed to `$KCODE_HOME/external/`, so an
+ * `JCODE_HOME` these lookups are sandboxed to `$JCODE_HOME/external/`, so an
  * instance that inherits only `auth.json` silently has no credentials and
  * fails on the first turn. Linking the recognized credential files makes
  * inheritance mean what it says without exposing either directory wholesale.
@@ -67,8 +67,8 @@ const SHARED_FILES = new Set(CREDENTIAL_FILES.filter((name) => name !== "config.
  * jcode's own config directory, relative to the platform config root.
  *
  * `app_config_dir()` is where provider env files live (`anthropic.env`,
- * `n.env` for the jcode subscription), and `KCODE_HOME` redirects it to
- * `$KCODE_HOME/config/kcode`. It is easy to miss because it is not under
+ * `n.env` for the jcode subscription), and `JCODE_HOME` redirects it to
+ * `$JCODE_HOME/config/kcode`. It is easy to miss because it is not under
  * `~/.jcode` at all, and missing it is not a subtle failure: on a machine
  * whose working credential is a jcode subscription, `auth.json` holds only a
  * stale OAuth token, so the instance inherits exactly the credential that does
@@ -179,12 +179,12 @@ export interface LaunchOptions {
   /**
    * Default model for spawned swarm workers, unless overridden per spawn.
    * Use `inherit` to default to the coordinator's model and auth route. This setting takes
-   * precedence over `env.KCODE_SWARM_MODEL`.
+   * precedence over `env.JCODE_SWARM_MODEL`.
    */
   swarmModel?: string;
   /**
    * Who executes autonomous wake requests. This operator-level setting takes
-   * precedence over `env.KCODE_WAKE_MODE`.
+   * precedence over `env.JCODE_WAKE_MODE`.
    */
   wakeMode?: WakeMode;
   /** Milliseconds to wait for the socket to appear. Defaults to 30000. */
@@ -205,7 +205,7 @@ export interface LaunchOptions {
 export interface LaunchedInstance {
   /** API socket path to connect to. */
   socketPath: string;
-  /** The instance's `KCODE_HOME`. */
+  /** The instance's `JCODE_HOME`. */
   jcodeHome: string;
   /** The bridge process. */
   process: ChildProcess;
@@ -215,13 +215,13 @@ export interface LaunchedInstance {
 
 /** Resolve the user's real jcode home, ignoring any instance override. */
 export function userJcodeHome(): string {
-  return assertKcodePath(process.env.KCODE_HOME ?? path.join(os.homedir(), ".kcode"));
+  return assertKcodePath(process.env.JCODE_HOME ?? path.join(os.homedir(), ".kcode"));
 }
 
 /** The user's jcode config directory, mirroring `storage::app_config_dir`. */
 export function userAppConfigDir(): string {
-  if (process.env.KCODE_HOME) {
-    return path.join(assertKcodePath(process.env.KCODE_HOME), "config", APP_CONFIG_DIRNAME);
+  if (process.env.JCODE_HOME) {
+    return path.join(assertKcodePath(process.env.JCODE_HOME), "config", APP_CONFIG_DIRNAME);
   }
   if (process.platform === "darwin") {
     return path.join(os.homedir(), "Library", "Application Support", APP_CONFIG_DIRNAME);
@@ -284,7 +284,7 @@ export function inheritCredentials(fromHome: string, toHome: string): string[] {
   }
 
   // jcode's provider env files live in its platform config directory, which
-  // `KCODE_HOME` moves to `$KCODE_HOME/config/kcode`. Link only the env files:
+  // `JCODE_HOME` moves to `$JCODE_HOME/config/kcode`. Link only the env files:
   // caches and usage data are not credentials and must stay instance-private.
   // Most importantly, never link the directory itself. A buggy recursive
   // cleanup can descend through a directory link and delete the user's files;
@@ -303,7 +303,7 @@ export function inheritCredentials(fromHome: string, toHome: string): string[] {
   }
 
   // Other CLIs' credential stores, which jcode reads directly and which
-  // `KCODE_HOME` redirects to `$KCODE_HOME/external/`. Share only the exact
+  // `JCODE_HOME` redirects to `$JCODE_HOME/external/`. Share only the exact
   // credential files. Linking whole directories would also expose transcripts,
   // configuration, and anything those tools add in the future.
   for (const relative of EXTERNAL_CREDENTIAL_FILES) {
@@ -344,7 +344,7 @@ export function inheritCredentials(fromHome: string, toHome: string): string[] {
  *
  * Synchronous on purpose: the only caller is a process "exit" handler, which
  * cannot await, so shelling out to the CLI is not available. jcode records
- * every server in `$KCODE_HOME/servers.json` keyed by socket path, and an
+ * every server in `$JCODE_HOME/servers.json` keyed by socket path, and an
  * instance's registry lists only that instance's daemon, so this can never
  * resolve to the server the user is running themselves.
  */
@@ -527,7 +527,7 @@ function removeInstanceHome(home: string): void {
  * connections.
  */
 export async function launchInstance(options: LaunchOptions = {}): Promise<LaunchedInstance> {
-  const binary = resolveKcodeBinary(options.binary ?? options.env?.KCODE_BINARY);
+  const binary = resolveKcodeBinary(options.binary ?? options.env?.JCODE_BINARY);
   const ephemeral = options.jcodeHome === undefined;
   const jcodeHome = assertKcodePath(
     options.jcodeHome ??
@@ -569,15 +569,15 @@ export async function launchInstance(options: LaunchOptions = {}): Promise<Launc
       env: {
         ...process.env,
         ...options.env,
-        KCODE_BINARY: binary,
-        KCODE_HOME: jcodeHome,
-        KCODE_RUNTIME_DIR: runtimeDir,
-        KCODE_API_SOCKET: socketPath,
-        KCODE_SOCKET: path.join(runtimeDir, "kcode.sock"),
+        JCODE_BINARY: binary,
+        JCODE_HOME: jcodeHome,
+        JCODE_RUNTIME_DIR: runtimeDir,
+        JCODE_API_SOCKET: socketPath,
+        JCODE_SOCKET: path.join(runtimeDir, "kcode.sock"),
         ...(options.swarmModel === undefined
           ? {}
-          : { KCODE_SWARM_MODEL: options.swarmModel }),
-        ...(options.wakeMode === undefined ? {} : { KCODE_WAKE_MODE: options.wakeMode }),
+          : { JCODE_SWARM_MODEL: options.swarmModel }),
+        ...(options.wakeMode === undefined ? {} : { JCODE_WAKE_MODE: options.wakeMode }),
       },
       stdio: ["ignore", "ignore", options.inheritStderr ? "inherit" : "pipe"],
       detached: false,

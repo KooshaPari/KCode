@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 /// Get the jcode repository directory
 pub fn get_repo_dir() -> Option<PathBuf> {
-    if let Ok(path) = std::env::var("KCODE_REPO_DIR") {
+    if let Ok(path) = std::env::var("JCODE_REPO_DIR") {
         let path = PathBuf::from(path);
         if is_jcode_repo(&path) {
             return Some(path);
@@ -361,14 +361,14 @@ fn non_empty_env_path(name: &str) -> Option<PathBuf> {
 /// Directory for the single launcher path users execute from PATH.
 ///
 /// Defaults to `~/.local/bin` on Unix, `%LOCALAPPDATA%\jcode\bin` on Windows.
-/// Overridable with `KCODE_INSTALL_DIR`.
+/// Overridable with `JCODE_INSTALL_DIR`.
 pub fn launcher_dir() -> Result<PathBuf> {
-    if let Some(custom) = non_empty_env_path("KCODE_INSTALL_DIR") {
+    if let Some(custom) = non_empty_env_path("JCODE_INSTALL_DIR") {
         storage::product_paths::require_kcode_path(&custom)?;
         return Ok(custom);
     }
 
-    if let Some(sandbox_home) = non_empty_env_path("KCODE_HOME") {
+    if let Some(sandbox_home) = non_empty_env_path("JCODE_HOME") {
         storage::product_paths::require_kcode_path(&sandbox_home)?;
         return Ok(sandbox_home.join("bin"));
     }

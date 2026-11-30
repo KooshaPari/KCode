@@ -144,7 +144,7 @@ mod tests {
         let _env_lock = lock_env();
         clear_tracker();
         let temp = tempfile::tempdir().expect("tempdir");
-        let _home = EnvVarGuard::set("KCODE_HOME", temp.path().as_os_str());
+        let _home = EnvVarGuard::set("JCODE_HOME", temp.path().as_os_str());
 
         assert_eq!(usage_path(), temp.path().join("copilot_usage.json"));
     }
@@ -154,7 +154,7 @@ mod tests {
         let _env_lock = lock_env();
         clear_tracker();
         let temp = tempfile::tempdir().expect("tempdir");
-        let _home = EnvVarGuard::set("KCODE_HOME", temp.path().as_os_str());
+        let _home = EnvVarGuard::set("JCODE_HOME", temp.path().as_os_str());
 
         let tracker = CopilotUsageTracker {
             today: DayUsage {

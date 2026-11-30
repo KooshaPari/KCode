@@ -1687,9 +1687,9 @@ mod tests {
     #[tokio::test]
     async fn an_ungrouped_goal_does_not_survive_into_a_grouped_next_task() {
         let _guard = crate::storage::lock_test_env();
-        let previous_home = std::env::var_os("KCODE_HOME");
+        let previous_home = std::env::var_os("JCODE_HOME");
         let dir = tempfile::TempDir::new().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", dir.path());
+        crate::env::set_var("JCODE_HOME", dir.path());
         let session = "issue-695-ungrouped";
         let tool = TodoTool::new();
 
@@ -1738,9 +1738,9 @@ mod tests {
         assert_eq!(goals[0].group.as_deref(), Some("second task"));
 
         if let Some(home) = previous_home {
-            crate::env::set_var("KCODE_HOME", home);
+            crate::env::set_var("JCODE_HOME", home);
         } else {
-            crate::env::remove_var("KCODE_HOME");
+            crate::env::remove_var("JCODE_HOME");
         }
     }
 
@@ -1750,9 +1750,9 @@ mod tests {
     #[tokio::test]
     async fn moving_to_a_new_task_replaces_what_the_todos_panel_shows() {
         let _guard = crate::storage::lock_test_env();
-        let previous_home = std::env::var_os("KCODE_HOME");
+        let previous_home = std::env::var_os("JCODE_HOME");
         let dir = tempfile::TempDir::new().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", dir.path());
+        crate::env::set_var("JCODE_HOME", dir.path());
         let session = "issue-695-new-task";
         let tool = TodoTool::new();
 
@@ -1818,9 +1818,9 @@ mod tests {
         assert_eq!(goals[0].group.as_deref(), Some("second task"));
 
         if let Some(home) = previous_home {
-            crate::env::set_var("KCODE_HOME", home);
+            crate::env::set_var("JCODE_HOME", home);
         } else {
-            crate::env::remove_var("KCODE_HOME");
+            crate::env::remove_var("JCODE_HOME");
         }
     }
 
@@ -1831,9 +1831,9 @@ mod tests {
     #[tokio::test]
     async fn a_moderate_first_write_returns_no_continuation_and_records_instead() {
         let _guard = crate::storage::lock_test_env();
-        let previous_home = std::env::var_os("KCODE_HOME");
+        let previous_home = std::env::var_os("JCODE_HOME");
         let dir = tempfile::TempDir::new().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", dir.path());
+        crate::env::set_var("JCODE_HOME", dir.path());
         let session = "gate-deferral-execute";
 
         let output = TodoTool::new()
@@ -1952,17 +1952,17 @@ mod tests {
         assert!(digest.contains("feedback loop"));
 
         match previous_home {
-            Some(value) => crate::env::set_var("KCODE_HOME", value),
-            None => crate::env::remove_var("KCODE_HOME"),
+            Some(value) => crate::env::set_var("JCODE_HOME", value),
+            None => crate::env::remove_var("JCODE_HOME"),
         }
     }
 
     #[tokio::test]
     async fn low_ownership_completion_is_saved_without_mid_write_rejection() {
         let _guard = crate::storage::lock_test_env();
-        let previous_home = std::env::var_os("KCODE_HOME");
+        let previous_home = std::env::var_os("JCODE_HOME");
         let dir = tempfile::TempDir::new().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", dir.path());
+        crate::env::set_var("JCODE_HOME", dir.path());
         let session = "ownership-save-before-turn-gate";
 
         let output = TodoTool::new()
@@ -2017,8 +2017,8 @@ mod tests {
         );
 
         match previous_home {
-            Some(value) => crate::env::set_var("KCODE_HOME", value),
-            None => crate::env::remove_var("KCODE_HOME"),
+            Some(value) => crate::env::set_var("JCODE_HOME", value),
+            None => crate::env::remove_var("JCODE_HOME"),
         }
     }
 

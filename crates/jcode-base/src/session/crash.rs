@@ -804,7 +804,7 @@ mod batch_crash_tests {
         // close, not crash. Daemon restarts must not stamp idle sessions.
         let _guard = crate::storage::lock_test_env();
         let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let dir = storage::streaming_pids_dir().expect("streaming dir");
         std::fs::create_dir_all(&dir).expect("marker dir");
@@ -813,7 +813,7 @@ mod batch_crash_tests {
             "no marker file means idle"
         );
 
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
 
     #[test]
@@ -822,7 +822,7 @@ mod batch_crash_tests {
         // orderly exit) proves the owner died mid-turn — genuine crash.
         let _guard = crate::storage::lock_test_env();
         let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let dir = storage::streaming_pids_dir().expect("streaming dir");
         std::fs::create_dir_all(&dir).expect("marker dir");
@@ -836,14 +836,14 @@ mod batch_crash_tests {
             "other sessions unaffected"
         );
 
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
 
     #[test]
     fn find_session_by_name_or_id_matches_custom_title() {
         let _guard = crate::storage::lock_test_env();
         let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let session_id = "session_renamecli_1770000000000";
         let mut session = Session::create_with_id(
@@ -864,14 +864,14 @@ mod batch_crash_tests {
             session_id
         );
 
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
 
     #[test]
     fn find_session_by_name_or_id_accepts_imported_session_ids() -> anyhow::Result<()> {
         let _guard = crate::storage::lock_test_env();
         let temp = crate::test_temp::tempdir()?;
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let imported_id = "imported_codex_test_resume";
         let mut session =
@@ -882,7 +882,7 @@ mod batch_crash_tests {
         let resolved = find_session_by_name_or_id(imported_id)?;
         assert_eq!(resolved, imported_id);
 
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
         Ok(())
     }
 
@@ -895,7 +895,7 @@ mod batch_crash_tests {
     -> anyhow::Result<()> {
         let _guard = crate::storage::lock_test_env();
         let temp = crate::test_temp::tempdir()?;
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let provider_id = "ses_2c72f8f4cffee6Qh7GId7D81Se";
         let imported_id = crate::import::imported_opencode_session_id(provider_id);
@@ -909,12 +909,12 @@ mod batch_crash_tests {
         session.provider_key = Some("opencode".to_string());
         session.save()?;
 
-        // No external OpenCode store exists under KCODE_HOME/external, so the only
+        // No external OpenCode store exists under JCODE_HOME/external, so the only
         // way to resolve the bare id is via the local imported snapshot.
         let resolved = find_session_by_name_or_id(provider_id)?;
         assert_eq!(resolved, imported_id);
 
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
         Ok(())
     }
 
@@ -924,13 +924,13 @@ mod batch_crash_tests {
     fn find_session_by_name_or_id_bare_id_without_snapshot_still_errors() -> anyhow::Result<()> {
         let _guard = crate::storage::lock_test_env();
         let temp = crate::test_temp::tempdir()?;
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
         std::fs::create_dir_all(temp.path().join("sessions"))?;
 
         let err = find_session_by_name_or_id("ses_does_not_exist_anywhere");
         assert!(err.is_err(), "expected unknown bare id to error");
 
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
         Ok(())
     }
 
@@ -938,7 +938,7 @@ mod batch_crash_tests {
     fn find_session_by_name_or_id_unique_name_resolves_unchanged() {
         let _guard = crate::storage::lock_test_env();
         let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let session_id = "session_uniquename_1770000000000";
         let mut session = Session::create_with_id(
@@ -954,14 +954,14 @@ mod batch_crash_tests {
             session_id
         );
 
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
 
     #[test]
     fn find_session_by_name_or_id_skips_claimed_newest() {
         let _guard = crate::storage::lock_test_env();
         let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let older_id = "session_sharedname_1770000000000";
         let newer_id = "session_sharedname_1770000000001";
@@ -985,14 +985,14 @@ mod batch_crash_tests {
             older_id
         );
 
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
 
     #[test]
     fn find_session_by_name_or_id_all_claimed_returns_newest() {
         let _guard = crate::storage::lock_test_env();
         let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let older_id = "session_allclaimed_1770000000000";
         let newer_id = "session_allclaimed_1770000000001";
@@ -1027,14 +1027,14 @@ mod batch_crash_tests {
             newer_id
         );
 
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
 
     #[test]
     fn find_session_by_name_or_id_no_binding_dir_returns_newest() {
         let _guard = crate::storage::lock_test_env();
         let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let older_id = "session_nobind_1770000000000";
         let newer_id = "session_nobind_1770000000001";
@@ -1058,14 +1058,14 @@ mod batch_crash_tests {
             newer_id
         );
 
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
 
     #[test]
     fn find_session_by_name_or_id_dead_claim_does_not_block_newer() {
         let _guard = crate::storage::lock_test_env();
         let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let older_id = "session_deadclaim_1770000000000";
         let newer_id = "session_deadclaim_1770000000001";
@@ -1099,14 +1099,14 @@ mod batch_crash_tests {
             newer_id
         );
 
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
 
     #[test]
     fn find_session_by_name_or_id_live_claim_blocks_newer() {
         let _guard = crate::storage::lock_test_env();
         let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let older_id = "session_liveclaim_1770000000000";
         let newer_id = "session_liveclaim_1770000000001";
@@ -1136,14 +1136,14 @@ mod batch_crash_tests {
             older_id
         );
 
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
 
     #[test]
     fn find_session_by_name_or_id_all_live_claimed_returns_newest() {
         let _guard = crate::storage::lock_test_env();
         let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
+        crate::env::set_var("JCODE_HOME", temp.path());
 
         let older_id = "session_alllive_1770000000000";
         let newer_id = "session_alllive_1770000000001";
@@ -1178,6 +1178,6 @@ mod batch_crash_tests {
             newer_id
         );
 
-        crate::env::remove_var("KCODE_HOME");
+        crate::env::remove_var("JCODE_HOME");
     }
 }

@@ -11,14 +11,14 @@ set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 source "$repo_root/scripts/product_paths.sh"
-product_root="${KCODE_HOME:-$HOME/.kcode}"
+product_root="${JCODE_HOME:-$HOME/.kcode}"
 builds_dir="$product_root/builds"
-install_dir="${KCODE_INSTALL_DIR:-$HOME/.local/bin}"
+install_dir="${JCODE_INSTALL_DIR:-$HOME/.local/bin}"
 require_kcode_owned_path "$product_root"
 require_kcode_owned_path "$builds_dir"
 require_kcode_owned_path "$install_dir"
 
-profile="${KCODE_RELEASE_PROFILE:-release-lto}"
+profile="${JCODE_RELEASE_PROFILE:-release-lto}"
 if [[ "${1:-}" == "--fast" ]]; then
   profile="release"
   shift
@@ -64,9 +64,9 @@ if [[ -z "$hash" ]]; then
 fi
 
 if [[ -n "$git_hash" ]]; then
-  KCODE_BUILD_GIT_HASH="$git_hash" \
-    KCODE_BUILD_GIT_DATE="$git_date" \
-    KCODE_BUILD_GIT_DIRTY="$git_dirty" \
+  JCODE_BUILD_GIT_HASH="$git_hash" \
+    JCODE_BUILD_GIT_DATE="$git_date" \
+    JCODE_BUILD_GIT_DIRTY="$git_dirty" \
     cargo build --profile "$profile" --manifest-path "$repo_root/Cargo.toml"
 else
   cargo build --profile "$profile" --manifest-path "$repo_root/Cargo.toml"
@@ -146,7 +146,7 @@ esac
 # installed (issue #291). `server reload` only reloads when the running daemon
 # is genuinely older, hands live headless/swarm sessions to the new process, and
 # is a no-op when no server is running, so it is safe to call unconditionally.
-if [ "${KCODE_SKIP_SERVER_RELOAD:-}" != "1" ]; then
+if [ "${JCODE_SKIP_SERVER_RELOAD:-}" != "1" ]; then
   if "$install_dir/kcode" server reload </dev/null >/dev/null 2>&1; then
     echo "Reloaded the running kcode server onto $hash (if one was active)."
   fi

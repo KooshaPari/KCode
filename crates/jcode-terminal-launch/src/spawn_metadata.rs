@@ -1,6 +1,6 @@
 //! Spawn metadata and client terminal environment propagation.
 //!
-//! Assembles the `KCODE_SPAWN_*` env exported to spawn hooks and launched
+//! Assembles the `JCODE_SPAWN_*` env exported to spawn hooks and launched
 //! terminals, and carries the requesting client's terminal-identity snapshot so
 //! a server-owned spawn follows the terminal the user is attached to instead of
 //! the long-lived server's stale startup env (#405, #424).
@@ -27,7 +27,7 @@ use std::process::Command;
 pub const CLIENT_TERMINAL_ENV_VARS: &[&str] = &[
     // Client-owned store root. A server-owned spawn must use the requesting
     // client's root rather than the daemon's inherited one (#424).
-    "KCODE_HOME",
+    "JCODE_HOME",
     // Terminal multiplexers
     "ZELLIJ",
     "ZELLIJ_SESSION_NAME",
@@ -93,12 +93,12 @@ pub fn snapshot_client_terminal_env() -> Vec<(String, String)> {
 pub fn apply_client_terminal_env(cmd: &mut Command, env: &[(String, String)]) {
     for key in CLIENT_TERMINAL_ENV_VARS {
         cmd.env_remove(key);
-        cmd.env_remove(format!("KCODE_CLIENT_{key}"));
+        cmd.env_remove(format!("JCODE_CLIENT_{key}"));
     }
     for (key, value) in env {
         if CLIENT_TERMINAL_ENV_VARS.contains(&key.as_str()) {
             cmd.env(key, value);
-            cmd.env(format!("KCODE_CLIENT_{key}"), value);
+            cmd.env(format!("JCODE_CLIENT_{key}"), value);
         }
     }
 }
@@ -107,14 +107,14 @@ pub fn apply_client_terminal_env(cmd: &mut Command, env: &[(String, String)]) {
 ///
 /// An attached snapshot is authoritative even when it is empty: every known
 /// key is removed, so a client that reported no store root must not inherit
-/// the server's `KCODE_HOME` (#425).
+/// the server's `JCODE_HOME` (#425).
 pub(crate) fn apply_client_terminal_env_for_spawn(cmd: &mut Command, command: &TerminalCommand) {
     if command.client_terminal_env_attached {
         apply_client_terminal_env(cmd, &command.client_terminal_env);
     }
 }
 
-/// Apply the `KCODE_SPAWN_*` metadata env plus the authoritative client
+/// Apply the `JCODE_SPAWN_*` metadata env plus the authoritative client
 /// snapshot to a spawn command. Shared by the hook and built-in spawn paths so
 /// a snapshot-attached spawn always removes keys it did not report (#425).
 pub(crate) fn apply_spawn_metadata(cmd: &mut Command, command: &TerminalCommand, cwd: &Path) {
@@ -124,33 +124,33 @@ pub(crate) fn apply_spawn_metadata(cmd: &mut Command, command: &TerminalCommand,
     apply_client_terminal_env_for_spawn(cmd, command);
 }
 
-/// The `KCODE_SPAWN_*` metadata env exported to spawn hooks and to terminals
+/// The `JCODE_SPAWN_*` metadata env exported to spawn hooks and to terminals
 /// launched by the built-in fallback:
 ///
-/// - `KCODE_SPAWN_KIND`: why this spawn happened ("resume", "selfdev",
+/// - `JCODE_SPAWN_KIND`: why this spawn happened ("resume", "selfdev",
 ///   "swarm-agent", ...), when known.
-/// - `KCODE_SPAWN_SESSION_ID`: the jcode session the window will run.
-/// - `KCODE_SPAWN_TITLE`: the suggested window/tab title.
-/// - `KCODE_SPAWN_CWD`: the working directory for the session.
-/// - `KCODE_SPAWN_PROGRAM`: path of the jcode binary to execute.
-/// - `KCODE_SPAWN_COMMAND`: the full command line, shell-escaped, for hooks
+/// - `JCODE_SPAWN_SESSION_ID`: the jcode session the window will run.
+/// - `JCODE_SPAWN_TITLE`: the suggested window/tab title.
+/// - `JCODE_SPAWN_CWD`: the working directory for the session.
+/// - `JCODE_SPAWN_PROGRAM`: path of the jcode binary to execute.
+/// - `JCODE_SPAWN_COMMAND`: the full command line, shell-escaped, for hooks
 ///   (like tmux) that take a single shell-command string.
 ///
-/// `TerminalCommand::extra_env` entries (e.g. `KCODE_SPAWN_SWARM_ID`,
-/// `KCODE_SPAWN_COORDINATOR_SESSION_ID`) are appended last and win collisions.
+/// `TerminalCommand::extra_env` entries (e.g. `JCODE_SPAWN_SWARM_ID`,
+/// `JCODE_SPAWN_COORDINATOR_SESSION_ID`) are appended last and win collisions.
 pub(crate) fn spawn_metadata_env(command: &TerminalCommand, cwd: &Path) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = Vec::new();
     if let Some(kind) = &command.kind {
-        env.push(("KCODE_SPAWN_KIND".to_string(), kind.clone()));
+        env.push(("JCODE_SPAWN_KIND".to_string(), kind.clone()));
     }
     if let Some(session_id) = &command.session_id {
-        env.push(("KCODE_SPAWN_SESSION_ID".to_string(), session_id.clone()));
+        env.push(("JCODE_SPAWN_SESSION_ID".to_string(), session_id.clone()));
     }
     if let Some(title) = &command.title {
-        env.push(("KCODE_SPAWN_TITLE".to_string(), title.clone()));
+        env.push(("JCODE_SPAWN_TITLE".to_string(), title.clone()));
     }
     env.push((
-        "KCODE_SPAWN_CWD".to_string(),
+        "JCODE_SPAWN_CWD".to_string(),
         cwd.to_string_lossy().into_owned(),
     ));
     let metadata_program = command
@@ -158,22 +158,22 @@ pub(crate) fn spawn_metadata_env(command: &TerminalCommand, cwd: &Path) -> Vec<(
         .as_deref()
         .unwrap_or(&command.program);
     env.push((
-        "KCODE_SPAWN_PROGRAM".to_string(),
+        "JCODE_SPAWN_PROGRAM".to_string(),
         metadata_program.to_string_lossy().into_owned(),
     ));
     env.push((
-        "KCODE_SPAWN_COMMAND".to_string(),
+        "JCODE_SPAWN_COMMAND".to_string(),
         shell_command(&command_parts(command)),
     ));
     // Re-export the requesting client's terminal env so spawn/focus hooks use
     // the client's terminal, not the server's stale startup env (#405). Each
     // var is exported both under its native name (overriding the inherited
     // value the spawned process/hook would otherwise see) and under a
-    // `KCODE_CLIENT_<NAME>` alias so hooks can explicitly distinguish the
+    // `JCODE_CLIENT_<NAME>` alias so hooks can explicitly distinguish the
     // client's terminal from the server's.
     for (key, value) in &command.client_terminal_env {
         env.push((key.clone(), value.clone()));
-        env.push((format!("KCODE_CLIENT_{key}"), value.clone()));
+        env.push((format!("JCODE_CLIENT_{key}"), value.clone()));
     }
     env.extend(command.extra_env.iter().cloned());
     env

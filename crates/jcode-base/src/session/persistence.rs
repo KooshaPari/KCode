@@ -586,7 +586,7 @@ impl Session {
         let path = session_path(&self.id)?;
         let journal_path = session_journal_path_from_snapshot(&path);
         // KCode fork: ensure the parent `sessions/` directory exists before
-        // writing. `kcode_dir()` honors `KCODE_HOME`, but a fresh test temp
+        // writing. `kcode_dir()` honors `JCODE_HOME`, but a fresh test temp
         // dir or a first-ever real install won't have a `sessions/` subdir,
         // and the write below fails with ENOENT without this. The dir is
         // a no-op when it already exists.

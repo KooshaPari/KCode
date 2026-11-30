@@ -168,13 +168,13 @@ struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
 impl EnvGuard {
     fn new() -> Self {
         let keys = [
-            "KCODE_HOME",
-            "KCODE_API_KEY",
-            "KCODE_API_BASE",
-            "KCODE_ACCOUNT_ID",
-            "KCODE_ACCOUNT_EMAIL",
-            "KCODE_TIER",
-            "KCODE_SUBSCRIPTION_ACTIVE",
+            "JCODE_HOME",
+            "JCODE_API_KEY",
+            "JCODE_API_BASE",
+            "JCODE_ACCOUNT_ID",
+            "JCODE_ACCOUNT_EMAIL",
+            "JCODE_TIER",
+            "JCODE_SUBSCRIPTION_ACTIVE",
         ];
         Self(
             keys.into_iter()
@@ -203,14 +203,14 @@ async fn explicit_save_and_current_account_are_sandboxed_without_paid_plan() {
     let _lock = crate::storage::lock_test_env();
     let _env = EnvGuard::new();
     let home = tempfile::tempdir().unwrap();
-    crate::env::set_var("KCODE_HOME", home.path());
+    crate::env::set_var("JCODE_HOME", home.path());
     let client = client();
     assert!(!has_credentials());
     assert!(current_account(&client).await.unwrap().is_none());
     let (base, requests) = server(vec![(200, "", DEVICE.into()), (200, "", APPROVED.into()),
         (200, "", r#"{"account_id":"acct_fixture","email":"fixture@example.invalid","tier":"none","status":"inactive"}"#.into()),
         (401, "", "{}".into())]);
-    crate::env::set_var("KCODE_API_BASE", &base);
+    crate::env::set_var("JCODE_API_BASE", &base);
     let flow = start(&client).await.unwrap();
     let LoginPoll::Approved(approved) = poll(&client, &flow).await.unwrap() else {
         panic!("not approved")
@@ -222,10 +222,10 @@ async fn explicit_save_and_current_account_are_sandboxed_without_paid_plan() {
     // Simulate a fresh client's credential lookup: persistence must survive
     // removal of the process values populated while saving the account.
     for key in [
-        "KCODE_API_KEY",
-        "KCODE_ACCOUNT_ID",
-        "KCODE_ACCOUNT_EMAIL",
-        "KCODE_TIER",
+        "JCODE_API_KEY",
+        "JCODE_ACCOUNT_ID",
+        "JCODE_ACCOUNT_EMAIL",
+        "JCODE_TIER",
     ] {
         crate::env::remove_var(key);
     }
@@ -305,9 +305,9 @@ async fn in_flight_poll_is_cancellable_without_a_detached_worker() {
 /// Explicit opt-in contract check. No browser, email, account credential read,
 /// token approval, or credential persistence occurs. The unapproved flow expires.
 #[tokio::test]
-#[ignore = "set KCODE_ACCOUNT_TEST_API_BASE to opt into live device start/pending validation"]
+#[ignore = "set JCODE_ACCOUNT_TEST_API_BASE to opt into live device start/pending validation"]
 async fn deployed_account_start_and_pending_are_compatible() {
-    let base = std::env::var("KCODE_ACCOUNT_TEST_API_BASE").expect("explicit account API base");
+    let base = std::env::var("JCODE_ACCOUNT_TEST_API_BASE").expect("explicit account API base");
     let client = reqwest::Client::new();
     let flow = start_with_api_base(&client, &base).await.unwrap();
     assert!(flow.auth_url().starts_with("https://"));

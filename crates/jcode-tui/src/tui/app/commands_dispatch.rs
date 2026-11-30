@@ -260,7 +260,7 @@ fn dispatch_single_local_command(app: &mut App, trimmed: &str) -> bool {
 /// tests never observe an SSH flag or another test's temporary home.
 #[cfg(test)]
 pub(super) fn ssh_test_runs_in_child(test_name: &str) -> bool {
-    if std::env::var("KCODE_SSH_UI_TEST").as_deref() == Ok(test_name) {
+    if std::env::var("JCODE_SSH_UI_TEST").as_deref() == Ok(test_name) {
         return false;
     }
     let home = tempfile::tempdir().expect("isolated SSH test home");
@@ -268,9 +268,9 @@ pub(super) fn ssh_test_runs_in_child(test_name: &str) -> bool {
         .arg(test_name)
         .arg("--test-threads=1")
         .arg("--nocapture")
-        .env("KCODE_SSH_UI_TEST", test_name)
-        .env("KCODE_SSH_REMOTE", "test-remote")
-        .env("KCODE_HOME", home.path())
+        .env("JCODE_SSH_UI_TEST", test_name)
+        .env("JCODE_SSH_REMOTE", "test-remote")
+        .env("JCODE_HOME", home.path())
         .output()
         .expect("run isolated SSH test");
     assert!(

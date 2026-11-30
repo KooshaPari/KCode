@@ -42,10 +42,10 @@ fn assert_formula_resolves(text: impl Into<String>) {
     // Ensure the real toolchain is used even if an earlier test in this binary
     // pointed the renderer at a stub.
     unsafe {
-        std::env::remove_var("KCODE_LATEX_COMMAND");
-        std::env::remove_var("KCODE_DVIPNG_COMMAND");
-        std::env::remove_var("KCODE_PDFLATEX_COMMAND");
-        std::env::remove_var("KCODE_PDFTOCAIRO_COMMAND");
+        std::env::remove_var("JCODE_LATEX_COMMAND");
+        std::env::remove_var("JCODE_DVIPNG_COMMAND");
+        std::env::remove_var("JCODE_PDFLATEX_COMMAND");
+        std::env::remove_var("JCODE_PDFTOCAIRO_COMMAND");
     }
 
     let text = text.into();

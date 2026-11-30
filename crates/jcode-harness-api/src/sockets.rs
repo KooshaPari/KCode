@@ -37,7 +37,7 @@ fn product_path(path: PathBuf) -> Option<PathBuf> {
 
 /// Runtime directory holding the daemon and API sockets.
 pub fn runtime_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("KCODE_RUNTIME_DIR")
+    if let Ok(dir) = std::env::var("JCODE_RUNTIME_DIR")
         && let Some(path) = product_path(PathBuf::from(dir))
     {
         return path;
@@ -90,9 +90,9 @@ fn sanitize(raw: String) -> String {
     }
 }
 
-/// Path of the versioned harness API socket. `KCODE_API_SOCKET` overrides it.
+/// Path of the versioned harness API socket. `JCODE_API_SOCKET` overrides it.
 pub fn api_socket_path() -> PathBuf {
-    if let Ok(custom) = std::env::var("KCODE_API_SOCKET")
+    if let Ok(custom) = std::env::var("JCODE_API_SOCKET")
         && let Some(path) = product_path(PathBuf::from(custom))
     {
         return path;
@@ -101,9 +101,9 @@ pub fn api_socket_path() -> PathBuf {
 }
 
 /// Path of the internal daemon socket the bridge translates onto.
-/// `KCODE_SOCKET` overrides it.
+/// `JCODE_SOCKET` overrides it.
 pub fn legacy_socket_path() -> PathBuf {
-    if let Ok(custom) = std::env::var("KCODE_SOCKET")
+    if let Ok(custom) = std::env::var("JCODE_SOCKET")
         && let Some(path) = product_path(PathBuf::from(custom))
     {
         return path;

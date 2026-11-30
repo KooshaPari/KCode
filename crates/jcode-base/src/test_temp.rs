@@ -2,8 +2,8 @@
 //!
 //! The jcode bash tool exports `TMPDIR` pointing at its scratch dir
 //! (`~/.jcode/scratch`). `tempfile::tempdir()` honors `TMPDIR`, so a test that
-//! does `set_var("KCODE_HOME", tempfile::tempdir()?.path())` ends up with a
-//! `KCODE_HOME` inside a jcode directory. `kcode_storage::product_paths`
+//! does `set_var("JCODE_HOME", tempfile::tempdir()?.path())` ends up with a
+//! `JCODE_HOME` inside a jcode directory. `kcode_storage::product_paths`
 //! rejects that with "KCode storage must use an absolute path outside jcode
 //! directories", which makes such tests fail only when run from the jcode tool
 //! and pass in a plain shell.

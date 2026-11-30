@@ -73,13 +73,13 @@ async fn run_unix(args: Args) -> Result<()> {
     )
     .await?;
     let working_dir = connection.remote_working_dir().to_owned();
-    crate::env::set_var("KCODE_SSH_REMOTE", host);
-    crate::env::set_var("KCODE_SSH_BINARY", binary);
-    crate::env::set_var("KCODE_SSH_WORKING_DIR", &working_dir);
+    crate::env::set_var("JCODE_SSH_REMOTE", host);
+    crate::env::set_var("JCODE_SSH_BINARY", binary);
+    crate::env::set_var("JCODE_SSH_WORKING_DIR", &working_dir);
     if let Some(socket) = args.ssh_server_socket.as_deref() {
-        crate::env::set_var("KCODE_SSH_SERVER_SOCKET", socket);
+        crate::env::set_var("JCODE_SSH_SERVER_SOCKET", socket);
     } else {
-        crate::env::remove_var("KCODE_SSH_SERVER_SOCKET");
+        crate::env::remove_var("JCODE_SSH_SERVER_SOCKET");
     }
     if matches!(args.command, Some(Command::SelfDev { .. })) {
         crate::env::set_var(super::selfdev::CLIENT_SELFDEV_ENV, "1");
@@ -132,12 +132,12 @@ fn quote(value: &str) -> String {
 
 /// Return a remote-aware resume command, never a local session lookup.
 pub(crate) fn resume_hint(session_id: &str) -> Option<String> {
-    let host = std::env::var("KCODE_SSH_REMOTE").ok()?;
+    let host = std::env::var("JCODE_SSH_REMOTE").ok()?;
     let mut args = vec!["kcode".to_string(), "--ssh".to_string(), quote(&host)];
     for (flag, variable) in [
-        ("--ssh-binary", "KCODE_SSH_BINARY"),
-        ("--ssh-server-socket", "KCODE_SSH_SERVER_SOCKET"),
-        ("--remote-working-dir", "KCODE_SSH_WORKING_DIR"),
+        ("--ssh-binary", "JCODE_SSH_BINARY"),
+        ("--ssh-server-socket", "JCODE_SSH_SERVER_SOCKET"),
+        ("--remote-working-dir", "JCODE_SSH_WORKING_DIR"),
     ] {
         if let Ok(value) = std::env::var(variable) {
             args.extend([flag.to_owned(), quote(&value)]);
@@ -192,18 +192,18 @@ mod tests {
     fn resume_hint_retains_remote_identity_and_quotes_paths() {
         let _lock = crate::storage::lock_test_env();
         let names = [
-            "KCODE_SSH_REMOTE",
-            "KCODE_SSH_BINARY",
-            "KCODE_SSH_WORKING_DIR",
-            "KCODE_SSH_SERVER_SOCKET",
+            "JCODE_SSH_REMOTE",
+            "JCODE_SSH_BINARY",
+            "JCODE_SSH_WORKING_DIR",
+            "JCODE_SSH_SERVER_SOCKET",
             super::super::selfdev::CLIENT_SELFDEV_ENV,
         ];
         let previous: Vec<_> = names.iter().map(std::env::var_os).collect();
         for name in names {
             crate::env::remove_var(name);
         }
-        crate::env::set_var("KCODE_SSH_REMOTE", "dev");
-        crate::env::set_var("KCODE_SSH_WORKING_DIR", "/srv/sam's repo");
+        crate::env::set_var("JCODE_SSH_REMOTE", "dev");
+        crate::env::set_var("JCODE_SSH_WORKING_DIR", "/srv/sam's repo");
         let hint = resume_hint("session_remote_1").unwrap();
         assert!(hint.contains("--ssh 'dev'"));
         assert!(hint.contains("'/srv/sam'\\''s repo'"));

@@ -1,7 +1,7 @@
 /// Cached `/models` ids for `namespace`, accepted only when the cache records
 /// the same `api_base` the requesting profile actually talks to.
 ///
-/// The cache namespace is process-global (`KCODE_OPENROUTER_CACHE_NAMESPACE`,
+/// The cache namespace is process-global (`JCODE_OPENROUTER_CACHE_NAMESPACE`,
 /// defaulting to `openrouter`), so a namespace file can be left holding another
 /// endpoint's catalog: a stale profile cache, or a direct compatible profile
 /// that never set the namespace var. Trusting such a file makes every picker row

@@ -75,7 +75,7 @@ zero conflict markers (post-merge for the four re-merged PRs).
 ### 2.1 The `JCODE_HOME` finding
 
 This is the one remaining item in the whole stack that is a genuine fix rather than a
-rename already done. Verified across the entire Rust tree on master: `KCODE_HOME` is
+rename already done. Verified across the entire Rust tree on master: `JCODE_HOME` is
 used everywhere across dozens of crates. `JCODE_HOME` survives in **exactly one Rust
 file**, `tests/cli_exit_status.rs`. One further mention lives in
 `crates/jcode-telemetry-core/CONCURRENCY.md`, which is documentation prose.

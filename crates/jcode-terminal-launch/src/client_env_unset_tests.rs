@@ -10,8 +10,8 @@ struct KcodeHomeGuard(Option<std::ffi::OsString>);
 impl Drop for KcodeHomeGuard {
     fn drop(&mut self) {
         match self.0.take() {
-            Some(value) => unsafe { std::env::set_var("KCODE_HOME", value) },
-            None => unsafe { std::env::remove_var("KCODE_HOME") },
+            Some(value) => unsafe { std::env::set_var("JCODE_HOME", value) },
+            None => unsafe { std::env::remove_var("JCODE_HOME") },
         }
     }
 }
@@ -29,7 +29,7 @@ fn write_child(dir: &Path, record: &Path) -> PathBuf {
     std::fs::write(
         &path,
         format!(
-            "#!/bin/sh\nprintf '%s' \"${{KCODE_HOME:-<unset>}}\" > {}\n",
+            "#!/bin/sh\nprintf '%s' \"${{JCODE_HOME:-<unset>}}\" > {}\n",
             sh_escape(&record.to_string_lossy())
         ),
     )
@@ -52,8 +52,8 @@ fn wait_for_file(path: &Path) -> String {
 #[test]
 fn hook_spawn_removes_server_home_when_attached_snapshot_omits_it() {
     let _lock = test_env_lock::acquire();
-    let _guard = KcodeHomeGuard(std::env::var_os("KCODE_HOME"));
-    unsafe { std::env::set_var("KCODE_HOME", "/tmp/server-store") };
+    let _guard = KcodeHomeGuard(std::env::var_os("JCODE_HOME"));
+    unsafe { std::env::set_var("JCODE_HOME", "/tmp/server-store") };
 
     let dir = scratch_dir("hook");
     let record = dir.join("child.txt");
@@ -70,7 +70,7 @@ fn hook_spawn_removes_server_home_when_attached_snapshot_omits_it() {
     assert_eq!(
         wait_for_file(&record),
         "<unset>",
-        "hook child must not inherit the server KCODE_HOME when the client snapshot omits it"
+        "hook child must not inherit the server JCODE_HOME when the client snapshot omits it"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -78,8 +78,8 @@ fn hook_spawn_removes_server_home_when_attached_snapshot_omits_it() {
 #[test]
 fn builtin_spawn_removes_server_home_when_attached_snapshot_is_empty() {
     let _lock = test_env_lock::acquire();
-    let _guard = KcodeHomeGuard(std::env::var_os("KCODE_HOME"));
-    unsafe { std::env::set_var("KCODE_HOME", "/tmp/server-store") };
+    let _guard = KcodeHomeGuard(std::env::var_os("JCODE_HOME"));
+    unsafe { std::env::set_var("JCODE_HOME", "/tmp/server-store") };
 
     let dir = scratch_dir("fallback");
     let record = dir.join("child.txt");
@@ -98,7 +98,7 @@ fn builtin_spawn_removes_server_home_when_attached_snapshot_is_empty() {
     assert_eq!(
         wait_for_file(&record),
         "<unset>",
-        "an attached-but-empty snapshot must still remove the server KCODE_HOME"
+        "an attached-but-empty snapshot must still remove the server JCODE_HOME"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -106,15 +106,15 @@ fn builtin_spawn_removes_server_home_when_attached_snapshot_is_empty() {
 #[test]
 fn builtin_spawn_keeps_server_home_when_no_snapshot_attached() {
     let _lock = test_env_lock::acquire();
-    let _guard = KcodeHomeGuard(std::env::var_os("KCODE_HOME"));
-    unsafe { std::env::set_var("KCODE_HOME", "/tmp/server-store") };
+    let _guard = KcodeHomeGuard(std::env::var_os("JCODE_HOME"));
+    unsafe { std::env::set_var("JCODE_HOME", "/tmp/server-store") };
 
     let dir = scratch_dir("absent");
     let record = dir.join("child.txt");
     let child_path = write_child(&dir, &record);
 
     // No `.client_terminal_env(...)`: this spawn has no attached client snapshot,
-    // so the server-owned KCODE_HOME must remain visible to the child.
+    // so the server-owned JCODE_HOME must remain visible to the child.
     let command = TerminalCommand::new(child_path.clone(), Vec::new()).kind("swarm-agent");
     let mut cmd = Command::new("/bin/sh");
     cmd.arg(&child_path);
@@ -125,7 +125,7 @@ fn builtin_spawn_keeps_server_home_when_no_snapshot_attached() {
     assert_eq!(
         wait_for_file(&record),
         "/tmp/server-store",
-        "an absent snapshot must leave the server KCODE_HOME visible to the child"
+        "an absent snapshot must leave the server JCODE_HOME visible to the child"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

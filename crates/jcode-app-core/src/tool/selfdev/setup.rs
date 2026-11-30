@@ -126,7 +126,7 @@ impl SelfDevTool {
                     "no local jcode checkout found",
                     format!(
                         "Clone the source manually: `git clone {} {}`.",
-                        super::KCODE_REPO_URL,
+                        super::JCODE_REPO_URL,
                         target
                     ),
                 ));
@@ -336,7 +336,7 @@ impl SelfDevTool {
 
         let status = Command::new("git")
             .arg("clone")
-            .arg(super::KCODE_REPO_URL)
+            .arg(super::JCODE_REPO_URL)
             .arg(&repo_dir)
             .status()
             .map_err(|e| anyhow::anyhow!("failed to run git clone: {e}"))?;

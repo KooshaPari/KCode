@@ -189,7 +189,7 @@ class IntentRecord:
 
 
 def jcode_home() -> pathlib.Path:
-    return pathlib.Path(os.environ.get("KCODE_HOME", pathlib.Path.home() / ".kcode"))
+    return pathlib.Path(os.environ.get("JCODE_HOME", pathlib.Path.home() / ".kcode"))
 
 
 def log_files(log_dir: pathlib.Path, max_log_files: int) -> list[pathlib.Path]:
@@ -596,7 +596,7 @@ def render_table(records: list[IntentRecord], hidden_sends: list[Event], show_li
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Audit self-dev reload recovery handoffs")
-    parser.add_argument("--home", type=pathlib.Path, default=jcode_home(), help="KCODE_HOME path")
+    parser.add_argument("--home", type=pathlib.Path, default=jcode_home(), help="JCODE_HOME path")
     parser.add_argument("--reload-id", type=str, help="Only show one reload id")
     parser.add_argument("--session", type=str, help="Only show one session id")
     parser.add_argument("--max-log-files", type=int, default=3, help="Newest jcode logs to scan")

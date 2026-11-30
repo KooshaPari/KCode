@@ -17,7 +17,7 @@ justification, making review and future edition upgrades risky.
 grep -rIn "unsafe " --include="*.rs" crates src | wc -l                        # -> 334
 grep -rIn "deny(unsafe_code)" --include="*.rs" crates src                      # -> only kcode-terminal-guard
 sed -n '1195,1200p' crates/kcode-terminal-launch/src/lib.rs
-# unsafe { std::env::set_var("KCODE_TERMINAL", value) }
+# unsafe { std::env::set_var("JCODE_TERMINAL", value) }
 ```
 
 ## Suggested fix

@@ -23,7 +23,7 @@ fn preview_import_and_decode_disposable_session() {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_kcode"));
         cmd.env_clear()
             .env("HOME", &home)
-            .env("KCODE_HOME", &destination);
+            .env("JCODE_HOME", &destination);
         cmd.args(["session", "import-jcode", "fixture_session"]);
         if preview {
             cmd.arg("--preview");

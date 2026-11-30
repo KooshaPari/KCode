@@ -23,7 +23,7 @@ impl App {
     }
 
     fn failover_config_hint() -> &'static str {
-        "To turn this off, set [provider].cross_provider_failover = \"manual\" in ~/.kcode/config.toml or export KCODE_CROSS_PROVIDER_FAILOVER=manual."
+        "To turn this off, set [provider].cross_provider_failover = \"manual\" in ~/.kcode/config.toml or export JCODE_CROSS_PROVIDER_FAILOVER=manual."
     }
 
     /// Shared post-switch bookkeeping for every local model/provider switch

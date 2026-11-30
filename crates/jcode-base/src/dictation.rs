@@ -212,10 +212,10 @@ pub fn send_transcript_blocking(
     anyhow::bail!("timed out waiting for the jcode server")
 }
 
-/// Mirrors the server's socket naming (`KCODE_SOCKET`, else the runtime dir).
+/// Mirrors the server's socket naming (`JCODE_SOCKET`, else the runtime dir).
 #[cfg(unix)]
 fn debug_socket_path() -> std::path::PathBuf {
-    let main = std::env::var_os("KCODE_SOCKET")
+    let main = std::env::var_os("JCODE_SOCKET")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| crate::storage::runtime_dir().join("kcode.sock"));
     let name = main

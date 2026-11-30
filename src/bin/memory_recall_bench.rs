@@ -1029,13 +1029,13 @@ fn cmd_metrics(args: &[String]) -> Result<()> {
     let queries = read_queries()?;
     let gold = read_gold()?;
 
-    // For `prod_hybrid`: seed a temp KCODE_HOME project graph with the corpus and
+    // For `prod_hybrid`: seed a temp JCODE_HOME project graph with the corpus and
     // exercise the REAL shipped MemoryManager::find_similar_hybrid end-to-end.
     let prod_mgr = if config == "prod_hybrid" {
         let tmp = std::env::temp_dir().join(format!("memrecall-prod-{}", std::process::id()));
         std::fs::create_dir_all(&tmp)?;
         // SAFETY: single-threaded setup before any embedding work.
-        unsafe { std::env::set_var("KCODE_HOME", &tmp) };
+        unsafe { std::env::set_var("JCODE_HOME", &tmp) };
         let project_dir = "/bench/prod-validate";
         let mgr = jcode::memory::MemoryManager::new().with_project_dir(project_dir);
         let graph = load_graph(Path::new(&graph_file))?;

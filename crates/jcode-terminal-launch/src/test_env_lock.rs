@@ -50,7 +50,7 @@ pub(crate) const TERMINAL_DETECTION_KEYS: &[&str] = &[
     "ALACRITTY_WINDOW_ID",
     "GHOSTTY_RESOURCES_DIR",
     "GHOSTTY_BIN_DIR",
-    "KCODE_TERMINAL",
+    "JCODE_TERMINAL",
 ];
 
 /// Clears the named ambient variables for a deterministic baseline and restores

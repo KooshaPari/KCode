@@ -9,8 +9,8 @@ fn test_detect_crash_when_recorded_pid_is_alive_in_a_later_boot() -> Result<()> 
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-crash-reboot-reuse-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
-    let _test_flag = EnvVarGuard::set("KCODE_TEST_SESSION", "0");
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
+    let _test_flag = EnvVarGuard::set("JCODE_TEST_SESSION", "0");
 
     let mut session = Session::create_with_id(
         "session_reboot_reuse".to_string(),
@@ -59,8 +59,8 @@ fn test_detect_crash_legacy_pid_only_marker_stays_live() -> Result<()> {
     let _env_lock = lock_env();
     let temp_home = crate::test_temp::tempdir_with_prefix("kcode-crash-legacy-marker-")
         .map_err(|e| anyhow!(e))?;
-    let _home = EnvVarGuard::set("KCODE_HOME", temp_home.path().as_os_str());
-    let _test_flag = EnvVarGuard::set("KCODE_TEST_SESSION", "0");
+    let _home = EnvVarGuard::set("JCODE_HOME", temp_home.path().as_os_str());
+    let _test_flag = EnvVarGuard::set("JCODE_TEST_SESSION", "0");
 
     let mut session = Session::create_with_id(
         "session_legacy_marker".to_string(),

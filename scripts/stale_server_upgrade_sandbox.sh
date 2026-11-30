@@ -69,16 +69,16 @@ fi
 [ -x "$OLD_WRAP" ] || { echo "missing old binary $OLD_WRAP after download"; exit 2; }
 
 SANDBOX="$(mktemp -d /tmp/jcode-stale-sandbox.XXXXXX)"
-export KCODE_HOME="$SANDBOX/home"
-export KCODE_RUNTIME_DIR="$SANDBOX/runtime"
+export JCODE_HOME="$SANDBOX/home"
+export JCODE_RUNTIME_DIR="$SANDBOX/runtime"
 # Hard isolation: pin the socket explicitly so we can NEVER touch the real
 # global daemon at /run/user/<uid>/jcode.sock.
-export KCODE_SOCKET="$SANDBOX/runtime/jcode.sock"
+export JCODE_SOCKET="$SANDBOX/runtime/jcode.sock"
 # Make the new client's clean release version comparable (debug build is dirty).
-export KCODE_TEST_CLIENT_VERSION_OVERRIDE="v0.22.0 (sandbox)"
-mkdir -p "$KCODE_HOME" "$KCODE_RUNTIME_DIR"
+export JCODE_TEST_CLIENT_VERSION_OVERRIDE="v0.22.0 (sandbox)"
+mkdir -p "$JCODE_HOME" "$JCODE_RUNTIME_DIR"
 
-BUILDS="$KCODE_HOME/builds"
+BUILDS="$JCODE_HOME/builds"
 mkdir -p "$BUILDS/versions/0.14.6" "$BUILDS/versions/0.22.0" \
          "$BUILDS/shared-server" "$BUILDS/stable" "$BUILDS/current"
 
@@ -140,7 +140,7 @@ log "Starting OLD v0.14.6 daemon"
 SERVER_PID=$!
 # Wait for the socket to appear.
 for _ in $(seq 1 40); do
-  [ -S "$KCODE_SOCKET" ] && break
+  [ -S "$JCODE_SOCKET" ] && break
   sleep 0.25
 done
 sleep 1
@@ -156,7 +156,7 @@ echo "shared-server-version after repair: $(cat "$BUILDS/shared-server-version")
 
 # Give the handoff a moment.
 for _ in $(seq 1 40); do
-  [ -S "$KCODE_SOCKET" ] && break
+  [ -S "$JCODE_SOCKET" ] && break
   sleep 0.25
 done
 sleep 2

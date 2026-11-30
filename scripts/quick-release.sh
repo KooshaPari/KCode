@@ -67,9 +67,9 @@ TITLE="${2:-$VERSION}"
 VERSION_NUM="${VERSION#v}"
 
 # The version must carry the fork identity, because it is passed straight to
-# KCODE_BUILD_SEMVER and crates/jcode-build-meta/build.rs validates that
+# JCODE_BUILD_SEMVER and crates/jcode-build-meta/build.rs validates that
 # variable with fork_version::parse, which REQUIRES the BASE-kFORK form and
-# panics otherwise ("KCODE_BUILD_SEMVER must use nonzero BASE-kFORK_SEMVER
+# panics otherwise ("JCODE_BUILD_SEMVER must use nonzero BASE-kFORK_SEMVER
 # identity"). A plain v0.5.4 therefore builds nothing at all.
 #
 # The grammar mirrors fork_version::parse exactly:
@@ -81,7 +81,7 @@ VERSION_NUM="${VERSION#v}"
 # version the build would panic on.
 if [[ ! "$VERSION_NUM" =~ ^[0-9]+\.[0-9]+\.[0-9]+-k[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]]; then
     echo "Error: Version must be in format v0.93.398-k0.1.0 (fork identity required)" >&2
-    echo "       The fork identity is required: the build validates KCODE_BUILD_SEMVER" >&2
+    echo "       The fork identity is required: the build validates JCODE_BUILD_SEMVER" >&2
     echo "       against the fork-version grammar and rejects a plain semver." >&2
     exit 1
 fi
@@ -251,7 +251,7 @@ ensure_release_draft() {
 
 if [[ "$MODE" == "prepare-fast" ]]; then
     echo "▸ Refreshing the warm selfdev Linux build before the version bump..."
-    KCODE_REMOTE_CARGO=0 scripts/dev_cargo.sh build --profile selfdev -p kcode --bin kcode
+    JCODE_REMOTE_CARGO=0 scripts/dev_cargo.sh build --profile selfdev -p kcode --bin kcode
     source_bin="target/selfdev/kcode"
     [[ -x "$source_bin" ]] || { echo "Error: selfdev binary not found: $source_bin" >&2; exit 1; }
     prepared_marker="target/selfdev/fast-release-prepared"
@@ -269,7 +269,7 @@ fi
 
 if [[ "$MODE" == "prepare-fast-macos" ]]; then
     echo "▸ Refreshing the macOS arm64 build before the version bump..."
-    KCODE_RELEASE_BUILD=1 KCODE_BUILD_SEMVER="$VERSION_NUM" \
+    JCODE_RELEASE_BUILD=1 JCODE_BUILD_SEMVER="$VERSION_NUM" \
         CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" \
         cargo build --release --target aarch64-apple-darwin --bin kcode
     source_bin="target/aarch64-apple-darwin/release/kcode"
@@ -343,10 +343,10 @@ if [[ "$MODE" == "fast-local" ]]; then
     cat > "$DIST/kcode-linux-x86_64" <<WRAPPER
 #!/usr/bin/env sh
 set -eu
-export KCODE_RUNTIME_RELEASE_SEMVER="$VERSION_NUM"
-export KCODE_RUNTIME_RELEASE_GIT_HASH="$(git rev-parse --short HEAD)"
-export KCODE_RUNTIME_RELEASE_GIT_DATE="$(git log -1 --format=%ci)"
-export KCODE_RUNTIME_RELEASE_GIT_TAG="$VERSION"
+export JCODE_RUNTIME_RELEASE_SEMVER="$VERSION_NUM"
+export JCODE_RUNTIME_RELEASE_GIT_HASH="$(git rev-parse --short HEAD)"
+export JCODE_RUNTIME_RELEASE_GIT_DATE="$(git log -1 --format=%ci)"
+export JCODE_RUNTIME_RELEASE_GIT_TAG="$VERSION"
 self=\$0
 # The launcher and channel entries are symlinks to this wrapper; resolve them
 # so the payload is found next to the real file, not next to the symlink.
@@ -443,12 +443,12 @@ fi
 # Standard local distribution build: Linux + macOS in parallel.
 echo "▸ Building Linux x86_64 + macOS aarch64 in parallel..."
 (
-    KCODE_RELEASE_BUILD=1 KCODE_BUILD_SEMVER="$VERSION_NUM" scripts/build_linux_compat.sh "$DIST" >/dev/null
+    JCODE_RELEASE_BUILD=1 JCODE_BUILD_SEMVER="$VERSION_NUM" scripts/build_linux_compat.sh "$DIST" >/dev/null
     echo "  ✅ Linux done ($(elapsed)s)"
 ) &
 LINUX_PID=$!
 (
-    KCODE_RELEASE_BUILD=1 KCODE_BUILD_SEMVER="$VERSION_NUM" \
+    JCODE_RELEASE_BUILD=1 JCODE_BUILD_SEMVER="$VERSION_NUM" \
         CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" \
         cargo build --release --target aarch64-apple-darwin --bin kcode 2>/dev/null
     cp target/aarch64-apple-darwin/release/kcode "$DIST/kcode-macos-aarch64"

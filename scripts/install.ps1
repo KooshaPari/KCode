@@ -70,7 +70,7 @@ if (-not $ArtifactExePath -and -not $ArtifactTgzPath) {
 if (-not $Version) {
     throw 'KCode local artifact installs require an explicit -Version.'
 }
-foreach ($productPath in @($InstallDir, $env:KCODE_HOME)) {
+foreach ($productPath in @($InstallDir, $env:JCODE_HOME)) {
     Assert-KcodeOwnedPath $productPath
 }
 
@@ -80,8 +80,8 @@ if ($PSVersionTable.PSVersion.Major -lt 5) {
 }
 
 $Repo = "KooshaPari/KCode"
-$ReleaseMetadataBase = if ($env:KCODE_RELEASE_METADATA_BASE) {
-    $env:KCODE_RELEASE_METADATA_BASE.TrimEnd('/')
+$ReleaseMetadataBase = if ($env:JCODE_RELEASE_METADATA_BASE) {
+    $env:JCODE_RELEASE_METADATA_BASE.TrimEnd('/')
 } else {
     "https://github.com/KooshaPari/KCode/releases"
 }
@@ -89,11 +89,11 @@ $ReleaseMetadataBase = if ($env:KCODE_RELEASE_METADATA_BASE) {
 if (-not $InstallDir) {
     $localAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData) }
     if (-not $localAppData -and $env:USERPROFILE) { $localAppData = Join-Path $env:USERPROFILE "AppData\Local" }
-    $InstallDir = if ($env:KCODE_HOME) { Join-Path $env:KCODE_HOME "bin" } else { Join-Path $localAppData "kcode\bin" }
+    $InstallDir = if ($env:JCODE_HOME) { Join-Path $env:JCODE_HOME "bin" } else { Join-Path $localAppData "kcode\bin" }
 }
 
-$KcodeHome = if ($env:KCODE_HOME) {
-    $env:KCODE_HOME
+$KcodeHome = if ($env:JCODE_HOME) {
+    $env:JCODE_HOME
 } elseif ($env:USERPROFILE) {
     Join-Path $env:USERPROFILE ".kcode"
 } else {
@@ -369,7 +369,7 @@ function Resolve-KcodePathUpdate {
 }
 
 function Send-KcodeEnvironmentChangedBroadcast {
-    if ($env:KCODE_DISABLE_ENV_BROADCAST -eq "1") {
+    if ($env:JCODE_DISABLE_ENV_BROADCAST -eq "1") {
         return $false
     }
 
@@ -766,7 +766,7 @@ function Assert-KcodeBinaryCandidate {
         [Parameter(Mandatory = $true)][string]$ExpectedVersion
     )
 
-    if ($env:KCODE_INSTALL_SKIP_BINARY_VALIDATION -eq "1") {
+    if ($env:JCODE_INSTALL_SKIP_BINARY_VALIDATION -eq "1") {
         return $null
     }
 
@@ -885,8 +885,8 @@ function Get-KcodeHotkeyShortcutScript([string]$StartupShortcutPath, [string]$Kc
 function Install-KcodeHotkey([string]$KcodeExePath) {
     New-Item -ItemType Directory -Path $HotkeyDir -Force | Out-Null
     $skipProcessLifecycle = (
-        $env:KCODE_WINDOWS_SETUP_SKIP_EXTERNALS -eq "1" -or
-        $env:KCODE_WINDOWS_SETUP_SKIP_PROCESS_LIFECYCLE -eq "1"
+        $env:JCODE_WINDOWS_SETUP_SKIP_EXTERNALS -eq "1" -or
+        $env:JCODE_WINDOWS_SETUP_SKIP_PROCESS_LIFECYCLE -eq "1"
     )
     if (-not $skipProcessLifecycle) {
         Stop-KcodeHotkeyListeners
@@ -902,7 +902,7 @@ function Install-KcodeHotkey([string]$KcodeExePath) {
     $startupShortcutPath = Join-Path $startupDir "kcode-hotkey.lnk"
     $shortcutScript = Get-KcodeHotkeyShortcutScript -StartupShortcutPath $startupShortcutPath -KcodeExePath $KcodeExePath
 
-    if ($env:KCODE_WINDOWS_SETUP_SKIP_EXTERNALS -eq "1") {
+    if ($env:JCODE_WINDOWS_SETUP_SKIP_EXTERNALS -eq "1") {
         Set-Content -Path (Join-Path $HotkeyDir "kcode-hotkey-shortcut.ps1") -Value $shortcutScript -Encoding UTF8
         Write-Info "Configured Alt+; and the Copilot key to launch kcode"
         return $true
@@ -990,7 +990,7 @@ if (-not $Version) { Write-Err "Failed to determine latest version" }
 $VersionNum = $Version.TrimStart('v')
 $DownloadBases = @() # Local artifacts only: no release metadata or network lookup.
 
-$BuildsDir = if ($env:KCODE_HOME) { Join-Path $env:KCODE_HOME "builds" } else { Join-Path (Get-KcodeLocalAppDataDir) "kcode\builds" }
+$BuildsDir = if ($env:JCODE_HOME) { Join-Path $env:JCODE_HOME "builds" } else { Join-Path (Get-KcodeLocalAppDataDir) "kcode\builds" }
 Assert-KcodeOwnedPath $BuildsDir
 $StableDir = Join-Path $BuildsDir "stable"
 $VersionDir = Join-Path $BuildsDir "versions\$VersionNum"
@@ -1134,7 +1134,7 @@ Install-KcodeLauncher -SourcePath $StableBin -LauncherPath $LauncherPath | Out-N
 # hands its live sessions to the new process, and is a no-op when nothing is
 # running, so it is safe to call unconditionally. Best-effort: never fail the
 # install over it.
-if ($env:KCODE_SKIP_SERVER_RELOAD -ne "1") {
+if ($env:JCODE_SKIP_SERVER_RELOAD -ne "1") {
     try {
         & $LauncherPath server reload 2>$null | Out-Null
     } catch {
@@ -1208,6 +1208,6 @@ if (Get-Command kcode -ErrorAction SilentlyContinue) {
 }
 }
 
-if ($env:KCODE_INSTALL_PS1_IMPORT_ONLY -ne "1") {
+if ($env:JCODE_INSTALL_PS1_IMPORT_ONLY -ne "1") {
     Invoke-KcodeInstall
 }

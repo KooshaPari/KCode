@@ -619,7 +619,7 @@ impl McpConfig {
         Self::import_from_codex_once();
 
         let mut merged = Self::default();
-        let claude_mcp_enabled = std::env::var_os("KCODE_DISABLE_CLAUDE_MCP").is_none();
+        let claude_mcp_enabled = std::env::var_os("JCODE_DISABLE_CLAUDE_MCP").is_none();
 
         // Load jcode's own global config (~/.kcode/mcp.json)
         if let Ok(jcode_dir) = crate::storage::jcode_dir() {

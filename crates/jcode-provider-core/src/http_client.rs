@@ -34,7 +34,7 @@ pub(crate) fn fallback_client() -> reqwest::Client {
 }
 
 /// Canonical User-Agent for generic outbound Jcode HTTP requests.
-pub const KCODE_USER_AGENT: &str = concat!("jcode/", env!("CARGO_PKG_VERSION"));
+pub const JCODE_USER_AGENT: &str = concat!("jcode/", env!("CARGO_PKG_VERSION"));
 
 /// Shared HTTP client for all generic provider requests. Creating a `reqwest::Client` is expensive
 /// (~10ms due to TLS init, connection pool setup), so we reuse a single instance. Provider-specific
@@ -46,7 +46,7 @@ pub fn shared_http_client() -> reqwest::Client {
     CLIENT
         .get_or_init(|| {
             builder()
-                .user_agent(KCODE_USER_AGENT)
+                .user_agent(JCODE_USER_AGENT)
                 .connect_timeout(Duration::from_secs(15))
                 .tcp_keepalive(Some(Duration::from_secs(30)))
                 // Proactively detect half-dead pooled HTTP/2 connections before we
@@ -63,7 +63,7 @@ pub fn shared_http_client() -> reqwest::Client {
                 .unwrap_or_else(|err| {
                     eprintln!("jcode: failed to build shared provider HTTP client: {err}");
                     match builder()
-                        .user_agent(KCODE_USER_AGENT)
+                        .user_agent(JCODE_USER_AGENT)
                         .build()
                     {
                         Ok(client) => client,
@@ -90,7 +90,7 @@ pub fn shared_http_client() -> reqwest::Client {
 /// costs ~10ms, which is fine on a retry path that already backs off >=1s.
 pub fn fresh_transport_client() -> reqwest::Client {
     builder()
-        .user_agent(KCODE_USER_AGENT)
+        .user_agent(JCODE_USER_AGENT)
         .connect_timeout(Duration::from_secs(15))
         .tcp_keepalive(Some(Duration::from_secs(30)))
         .http2_keep_alive_interval(Some(Duration::from_secs(30)))

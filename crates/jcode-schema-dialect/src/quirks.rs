@@ -47,10 +47,10 @@ fn store_path() -> Option<PathBuf> {
     }
     #[cfg(not(any(test, feature = "test-support")))]
     {
-        if let Ok(explicit) = std::env::var("KCODE_SCHEMA_QUIRKS_PATH") {
+        if let Ok(explicit) = std::env::var("JCODE_SCHEMA_QUIRKS_PATH") {
             return Some(PathBuf::from(explicit));
         }
-        let home = if let Ok(jcode_home) = std::env::var("KCODE_HOME") {
+        let home = if let Ok(jcode_home) = std::env::var("JCODE_HOME") {
             PathBuf::from(jcode_home)
         } else {
             dirs::home_dir()?.join(".kcode")
@@ -90,7 +90,7 @@ pub fn use_test_path(path: PathBuf) {
 }
 
 /// Cached store contents, keyed by path so that redirected stores (tests, an
-/// alternate `KCODE_HOME`) never read each other's state.
+/// alternate `JCODE_HOME`) never read each other's state.
 fn cache() -> &'static Mutex<BTreeMap<PathBuf, QuirkFile>> {
     static CACHE: OnceLock<Mutex<BTreeMap<PathBuf, QuirkFile>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))

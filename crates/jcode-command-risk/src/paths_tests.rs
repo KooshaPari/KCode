@@ -226,8 +226,8 @@ fn known_variable_logs_are_bounded_but_unknown_expansions_still_confirm() {
     for raw in [
         "$HOME/.kcode/scratch/tests.log",
         "${HOME}/proj/tests.log",
-        "$KCODE_SCRATCH_DIR/tests.log",
-        "${KCODE_SCRATCH_DIR}/backup.patch",
+        "$JCODE_SCRATCH_DIR/tests.log",
+        "${JCODE_SCRATCH_DIR}/backup.patch",
     ] {
         let path = expand(raw, &ctx);
         let finding = classify_target(&path, raw, false, &ctx);
@@ -237,11 +237,11 @@ fn known_variable_logs_are_bounded_but_unknown_expansions_still_confirm() {
         "$HOME_BACKUP/file",
         "$HOME/proj/$UNKNOWN/file*",
         "$HOME/proj/$UNKNOWN/../file*",
-        "$KCODE_SCRATCH_DIR_OTHER/file",
+        "$JCODE_SCRATCH_DIR_OTHER/file",
         "${HOME:-/tmp}/file",
         "$UNKNOWN/../file",
-        "$KCODE_SCRATCH_DIR/$UNKNOWN/../file",
-        "$KCODE_SCRATCH_DIR/$(pwd)/file",
+        "$JCODE_SCRATCH_DIR/$UNKNOWN/../file",
+        "$JCODE_SCRATCH_DIR/$(pwd)/file",
     ] {
         let path = expand(raw, &ctx);
         assert_eq!(
@@ -258,8 +258,8 @@ fn known_variables_do_not_bypass_protected_paths() {
     for raw in [
         "$HOME",
         "${HOME}/.ssh/key",
-        "$KCODE_SCRATCH_DIR/../..",
-        "$KCODE_SCRATCH_DIR/../../../../etc/passwd",
+        "$JCODE_SCRATCH_DIR/../..",
+        "$JCODE_SCRATCH_DIR/../../../../etc/passwd",
     ] {
         let path = expand(raw, &ctx);
         assert_eq!(
@@ -272,7 +272,7 @@ fn known_variables_do_not_bypass_protected_paths() {
         scratch_dir: Some(PathBuf::from("/etc")),
         ..ctx
     };
-    let raw = "$KCODE_SCRATCH_DIR/passwd";
+    let raw = "$JCODE_SCRATCH_DIR/passwd";
     assert_eq!(
         classify_target(&expand(raw, &ctx), raw, false, &ctx)
             .unwrap()

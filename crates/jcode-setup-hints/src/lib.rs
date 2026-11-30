@@ -446,7 +446,7 @@ fn mac_hotkey_launch_agent_plist(
     <string>{stderr_path}</string>
     <key>EnvironmentVariables</key>
     <dict>
-        <key>KCODE_PREFERRED_TERMINAL</key>
+        <key>JCODE_PREFERRED_TERMINAL</key>
         <string>{terminal}</string>
     </dict>
 </dict>
@@ -1075,7 +1075,7 @@ fn run_macos_hotkey_listener() -> Result<()> {
             let command = TerminalCommand::new(&exe_path, args)
                 .fresh_spawn()
                 .kind("hotkey")
-                .spawn_env("KCODE_SPAWN_LABEL", launch.label.clone());
+                .spawn_env("JCODE_SPAWN_LABEL", launch.label.clone());
             match spawn_command_in_new_terminal_with(&command, &cwd, |cmd| cmd.spawn().map(|_| ()))
             {
                 Ok(true) => {}
@@ -2390,9 +2390,9 @@ pub(crate) fn keymap_conflict_hint_for(
 /// (macOS VS Code integrated terminal / Apple Terminal). Mirrors the detection
 /// in `jcode-tui-style`'s color module and `jcode-app-core::perf` so the
 /// disclosure fires exactly when the behavior is active. Overridable with
-/// `KCODE_GLYPH_SAFE_MODE=on|off`.
+/// `JCODE_GLYPH_SAFE_MODE=on|off`.
 fn glyph_safe_mode_active() -> bool {
-    if let Ok(raw) = std::env::var("KCODE_GLYPH_SAFE_MODE") {
+    if let Ok(raw) = std::env::var("JCODE_GLYPH_SAFE_MODE") {
         match raw.trim().to_ascii_lowercase().as_str() {
             "1" | "true" | "yes" | "on" => return true,
             "0" | "false" | "no" | "off" => return false,
@@ -2443,7 +2443,7 @@ pub(crate) fn glyph_safe_notice_for(
 its glyph cache under jcode's full-color animations, rendering letters as boxes. \
 jcode automatically quantizes colors to the 256-palette here to keep text readable; \
 the only tradeoff is slightly reduced color fidelity. Animations still run. \
-For full color, use Ghostty, iTerm2, kitty, or WezTerm, or set KCODE_GLYPH_SAFE_MODE=off."
+For full color, use Ghostty, iTerm2, kitty, or WezTerm, or set JCODE_GLYPH_SAFE_MODE=off."
         .to_string();
     (
         Some(StartupHints::with_status_and_display(

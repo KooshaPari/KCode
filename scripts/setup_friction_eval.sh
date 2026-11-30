@@ -150,9 +150,9 @@ run_install() {
   PATH="$work/bin:/usr/bin:/bin" \
   HOME="$home" \
   XDG_CONFIG_HOME="$home/.config" \
-  KCODE_HOME="$home/.kcode" \
-  KCODE_SKIP_SERVER_RELOAD=1 \
-  KCODE_NO_TELEMETRY=1 \
+  JCODE_HOME="$home/.kcode" \
+  JCODE_SKIP_SERVER_RELOAD=1 \
+  JCODE_NO_TELEMETRY=1 \
   bash "$install_sh" 2>&1
 }
 
@@ -323,11 +323,11 @@ check "install.sh dedupes stale Windows PATH entries" \
 # (bash-escaped quotes are not PowerShell-escaped quotes) fails here instead
 # of silently no-oping on end-user machines.
 if command -v pwsh >/dev/null 2>&1; then
-  broadcast_block=$(awk "/<<'KCODE_PS_BROADCAST_EOF'/{inblock=1; next} /^KCODE_PS_BROADCAST_EOF\$/{inblock=0} inblock" "$install_sh")
+  broadcast_block=$(awk "/<<'JCODE_PS_BROADCAST_EOF'/{inblock=1; next} /^JCODE_PS_BROADCAST_EOF\$/{inblock=0} inblock" "$install_sh")
   printf '%s' "$broadcast_block" > "$work/broadcast.ps1"
-  parse_errors=$(KCODE_EVAL_PS_FILE="$work/broadcast.ps1" pwsh -NoProfile -NonInteractive -Command '
+  parse_errors=$(JCODE_EVAL_PS_FILE="$work/broadcast.ps1" pwsh -NoProfile -NonInteractive -Command '
     $errors = $null
-    [System.Management.Automation.Language.Parser]::ParseFile($env:KCODE_EVAL_PS_FILE, [ref]$null, [ref]$errors) | Out-Null
+    [System.Management.Automation.Language.Parser]::ParseFile($env:JCODE_EVAL_PS_FILE, [ref]$null, [ref]$errors) | Out-Null
     $errors.Count
   ' 2>/dev/null | tr -d '[:space:]')
   [ -n "$broadcast_block" ] && [ "$parse_errors" = "0" ]
@@ -352,12 +352,12 @@ cat > "$work/bin/powershell.exe" <<'EOF'
 #!/usr/bin/env bash
 # Minimal mock of the two PowerShell invocations install.sh makes on Windows:
 #   1. read the user PATH   -> print the stored value
-#   2. write the user PATH  -> persist $KCODE_NEW_USER_PATH
+#   2. write the user PATH  -> persist $JCODE_NEW_USER_PATH
 #   3. broadcast            -> record that a broadcast happened
 args="$*"
 case "$args" in
   *GetEnvironmentVariable*) cat "$EVAL_WIN_STATE/user-path" ;;
-  *SetEnvironmentVariable*) printf '%s' "$KCODE_NEW_USER_PATH" > "$EVAL_WIN_STATE/user-path" ;;
+  *SetEnvironmentVariable*) printf '%s' "$JCODE_NEW_USER_PATH" > "$EVAL_WIN_STATE/user-path" ;;
   *SendMessageTimeout*) touch "$EVAL_WIN_STATE/broadcasted" ;;
   *) exit 1 ;;
 esac
@@ -372,9 +372,9 @@ EVAL_WIN_STATE="$win_state" \
 PATH="$work/bin:/usr/bin:/bin" \
 HOME="$home_w" \
 LOCALAPPDATA="$work/localappdata" \
-KCODE_HOME="$home_w/.kcode" \
-KCODE_SKIP_SERVER_RELOAD=1 \
-KCODE_NO_TELEMETRY=1 \
+JCODE_HOME="$home_w/.kcode" \
+JCODE_SKIP_SERVER_RELOAD=1 \
+JCODE_NO_TELEMETRY=1 \
 bash "$install_sh" >/dev/null 2>&1
 win_install_status=$?
 check "Git Bash Windows install completes" "exit 0" "exit $win_install_status" "$win_install_status"

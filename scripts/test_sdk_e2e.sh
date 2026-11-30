@@ -15,7 +15,7 @@ cd "$repo_root"
 sdk_dir="$repo_root/sdk/typescript"
 # Every path the SDK is handed goes through `assertKcodePath`, which rejects any
 # segment matching /^jcode[.-].*|\.jcode.*$/i. A `jcode-sdk-e2e-` prefix made
-# `KCODE_API_SOCKET` throw `cross_product_path` before the bridge ever started.
+# `JCODE_API_SOCKET` throw `cross_product_path` before the bridge ever started.
 socket="${TMPDIR:-/tmp}/kcode-sdk-e2e-$$.sock"
 log="${TMPDIR:-/tmp}/kcode-sdk-e2e-$$.log"
 
@@ -40,12 +40,12 @@ cargo build --profile selfdev -p jcode-harness-api-server --bin jcode-harness-ap
 
 # The bridge translates onto whatever daemon the environment points at, and that
 # daemon answers with whatever provider the environment selected. Inheriting
-# KCODE_ACTIVE_PROVIDER therefore makes this suite pass or fail based on the
+# JCODE_ACTIVE_PROVIDER therefore makes this suite pass or fail based on the
 # caller's shell: a stale login for one provider turns every turn into a fatal
 # auth error, even though the same machine answers fine through failover. Let
 # provider selection fall back to the configured default instead.
 echo "== starting bridge on $socket =="
-KCODE_API_SOCKET="$socket" KCODE_ACTIVE_PROVIDER= ./target/selfdev/jcode-harness-api-bridge >"$log" 2>&1 &
+JCODE_API_SOCKET="$socket" JCODE_ACTIVE_PROVIDER= ./target/selfdev/jcode-harness-api-bridge >"$log" 2>&1 &
 bridge_pid=$!
 cleanup() {
   kill "$bridge_pid" 2>/dev/null || true
@@ -62,13 +62,13 @@ if [ ! -S "$socket" ]; then
 fi
 
 echo "== driving a real turn =="
-KCODE_API_SOCKET="$socket" node "$sdk_dir/test/live-turn.mjs"
+JCODE_API_SOCKET="$socket" node "$sdk_dir/test/live-turn.mjs"
 
 echo "== exercising the control surface =="
-KCODE_API_SOCKET="$socket" node "$sdk_dir/test/live-control.mjs"
+JCODE_API_SOCKET="$socket" node "$sdk_dir/test/live-control.mjs"
 
 echo "== exercising models, effort, compaction, rename, and undo =="
-KCODE_API_SOCKET="$socket" node "$sdk_dir/test/live-capabilities.mjs"
+JCODE_API_SOCKET="$socket" node "$sdk_dir/test/live-capabilities.mjs"
 
 # `launch()` starts its own daemon and bridge, so these run against a private
 # instance rather than the shared socket above. That is the point: the

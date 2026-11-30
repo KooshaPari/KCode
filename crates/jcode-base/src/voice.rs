@@ -720,26 +720,26 @@ mod tests {
             }
         }
         let _restore = Restore(
-            ["KCODE_API_KEY", "KCODE_API_BASE"]
+            ["JCODE_API_KEY", "JCODE_API_BASE"]
                 .into_iter()
                 .map(|key| (key, std::env::var(key).ok()))
                 .collect(),
         );
-        crate::env::remove_var("KCODE_API_KEY");
-        crate::env::set_var("KCODE_API_BASE", "http://127.0.0.1:1");
+        crate::env::remove_var("JCODE_API_KEY");
+        crate::env::set_var("JCODE_API_BASE", "http://127.0.0.1:1");
         assert!(!subscription_voice_available().await);
         assert_eq!(
             transcribe_wav(wav(), None).await,
             Err(VoiceError::NotConfigured)
         );
-        crate::env::set_var("KCODE_API_KEY", "public-api-test-key");
+        crate::env::set_var("JCODE_API_KEY", "public-api-test-key");
         let (base, worker) = mock(
             200,
             "",
             br#"{"capabilities":{"voice_transcription":true}}"#.to_vec(),
             Duration::ZERO,
         );
-        crate::env::set_var("KCODE_API_BASE", &base);
+        crate::env::set_var("JCODE_API_BASE", &base);
         assert!(subscription_voice_available().await);
         assert!(
             String::from_utf8(worker.join().unwrap())
@@ -752,7 +752,7 @@ mod tests {
             br#"{"text":"configured upload"}"#.to_vec(),
             Duration::ZERO,
         );
-        crate::env::set_var("KCODE_API_BASE", &base);
+        crate::env::set_var("JCODE_API_BASE", &base);
         assert_eq!(
             transcribe_wav(wav(), None).await.unwrap(),
             "configured upload"

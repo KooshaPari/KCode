@@ -8,14 +8,14 @@
 //! - P2 initial-launch facts: the record carries `session_id` + `cwd` only, and the
 //!   acceptance never builds a `--resume` argv, so the id cannot be operator-supplied.
 //! - P3 real hooks/metadata: the record is written by the real hook surface
-//!   (`KCODE_HOOK_SESSION_START` -> `hooks.session_start` -> `KCODE_HOOK_PAYLOAD`),
+//!   (`JCODE_HOOK_SESSION_START` -> `hooks.session_start` -> `JCODE_HOOK_PAYLOAD`),
 //!   and the transcript comes from the real session store.
 //! - P4 native Windows: reported separately by the caller; nothing here borrows
 //!   Linux evidence for it.
 //! - P5 no boot service: the child runs with a scratch `HOME`, and the test asserts
 //!   that no launchd or systemd unit appeared anywhere under it.
 //!
-//! Nothing here reads or writes a live session store: `KCODE_HOME`, `HOME` and the
+//! Nothing here reads or writes a live session store: `JCODE_HOME`, `HOME` and the
 //! hook script all live under one temp directory.
 
 use super::crash_recovery_cases::recovery_invariant_violations;
@@ -38,7 +38,7 @@ fn write_record_hook(dir: &std::path::Path) -> Result<std::path::PathBuf> {
     let script = dir.join("record-session-start.sh");
     std::fs::write(
         &script,
-        "#!/bin/sh\nprintf '%s' \"$KCODE_HOOK_PAYLOAD\" > \"$1\"\n",
+        "#!/bin/sh\nprintf '%s' \"$JCODE_HOOK_PAYLOAD\" > \"$1\"\n",
     )
     .map_err(|e| anyhow!("write hook script: {e}"))?;
     Ok(script)
@@ -91,7 +91,7 @@ fn hc_headless_child_session_start() -> Result<()> {
     session.last_pid = Some(std::process::id());
     seed_completed_tool_call(&mut session)?;
 
-    // The real hook surface: config hook -> detached child -> KCODE_HOOK_PAYLOAD.
+    // The real hook surface: config hook -> detached child -> JCODE_HOOK_PAYLOAD.
     crate::hooks::dispatch_observer(
         crate::hooks::HookEvent::new("session_start")
             .session_id(session_id)
@@ -198,13 +198,13 @@ fn test_headless_hc_acceptance_sigkill_restore_with_real_hooks() -> Result<()> {
         .arg("hc_headless_child_session_start")
         .arg("--test-threads=1")
         .arg("--nocapture")
-        .env("KCODE_HOME", home.path())
+        .env("JCODE_HOME", home.path())
         .env("HOME", &scratch_home)
-        .env("KCODE_HOOK_SESSION_START", &hook_command)
+        .env("JCODE_HOOK_SESSION_START", &hook_command)
         .env(CHILD_SESSION, session_id)
         .env(CHILD_RECORD, &record_path)
         .env(CHILD_READY, &ready_path)
-        .env_remove("KCODE_HOOKS_DISABLED")
+        .env_remove("JCODE_HOOKS_DISABLED")
         .spawn()
         .map_err(|e| anyhow!("spawn headless child: {e}"))?;
 
@@ -259,7 +259,7 @@ fn test_headless_hc_acceptance_sigkill_restore_with_real_hooks() -> Result<()> {
     assert_no_boot_service(&scratch_home)?;
 
     let _lock = lock_env();
-    let _store = EnvVarGuard::set("KCODE_HOME", home.path());
+    let _store = EnvVarGuard::set("JCODE_HOME", home.path());
 
     // P1 preflight on the restored record: the recorded pid is dead, so it allows.
     let first = Session::load(session_id)?;

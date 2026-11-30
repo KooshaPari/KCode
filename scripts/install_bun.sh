@@ -7,7 +7,7 @@
 set -euo pipefail
 
 REPO="KooshaPari/KCode"
-RELEASE_METADATA_BASE="${KCODE_RELEASE_METADATA_BASE:-https://github.com/KooshaPari/KCode/releases}"
+RELEASE_METADATA_BASE="${JCODE_RELEASE_METADATA_BASE:-https://github.com/KooshaPari/KCode/releases}"
 INSTALL_STAGE="startup"
 INSTALL_SUCCEEDED=0
 INSTALL_OS="unknown"
@@ -44,7 +44,7 @@ sha256_file() {
 }
 
 valid_conversion_id() {
-  printf '%s' "${KCODE_INSTALL_CONVERSION_ID:-}" |
+  printf '%s' "${JCODE_INSTALL_CONVERSION_ID:-}" |
     grep -Eiq '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
 }
 
@@ -54,16 +54,16 @@ telemetry_value() {
 
 report_install_funnel() {
   local stage="$1" outcome="$2" failure_stage="${3:-}"
-  [ "${KCODE_NO_TELEMETRY:-}" != "1" ] || return 0
+  [ "${JCODE_NO_TELEMETRY:-}" != "1" ] || return 0
   [ "${DO_NOT_TRACK:-}" != "1" ] || return 0
   valid_conversion_id || return 0
   local payload
   payload=$(printf '{"id":"%s","event":"install_funnel","version":"%s","os":"%s","arch":"%s","conversion_id":"%s","stage":"%s","outcome":"%s","source":"installer","install_method":"%s","failure_stage":"%s"}' \
-    "$KCODE_INSTALL_CONVERSION_ID" \
+    "$JCODE_INSTALL_CONVERSION_ID" \
     "$(telemetry_value "$INSTALL_VERSION")" \
     "$(telemetry_value "$INSTALL_OS")" \
     "$(telemetry_value "$INSTALL_ARCH")" \
-    "$KCODE_INSTALL_CONVERSION_ID" \
+    "$JCODE_INSTALL_CONVERSION_ID" \
     "$(telemetry_value "$stage")" \
     "$(telemetry_value "$outcome")" \
     "$(telemetry_value "$INSTALL_METHOD")" \
@@ -73,12 +73,12 @@ report_install_funnel() {
 }
 
 persist_install_conversion_id() {
-  [ "${KCODE_NO_TELEMETRY:-}" != "1" ] || return 0
+  [ "${JCODE_NO_TELEMETRY:-}" != "1" ] || return 0
   [ "${DO_NOT_TRACK:-}" != "1" ] || return 0
   valid_conversion_id || return 0
-  local kcode_home="${KCODE_HOME:-$HOME/.kcode}"
+  local kcode_home="${JCODE_HOME:-$HOME/.kcode}"
   mkdir -p "$kcode_home" 2>/dev/null || return 0
-  (umask 077; printf '%s\n' "$KCODE_INSTALL_CONVERSION_ID" > "$kcode_home/install_conversion_id") \
+  (umask 077; printf '%s\n' "$JCODE_INSTALL_CONVERSION_ID" > "$kcode_home/install_conversion_id") \
     2>/dev/null || return 0
   chmod 600 "$kcode_home/install_conversion_id" 2>/dev/null || true
 }
@@ -204,16 +204,16 @@ report_install_funnel "installer_start" "success" ""
 # Install directory
 # ---------------------------------------------------------------------------
 if [ "$IS_WINDOWS" = true ]; then
-  INSTALL_DIR="${KCODE_INSTALL_DIR:-$LOCALAPPDATA/kcode/bin}"
+  INSTALL_DIR="${JCODE_INSTALL_DIR:-$LOCALAPPDATA/kcode/bin}"
 else
-  INSTALL_DIR="${KCODE_INSTALL_DIR:-$HOME/.local/bin}"
+  INSTALL_DIR="${JCODE_INSTALL_DIR:-$HOME/.local/bin}"
 fi
 
 # ---------------------------------------------------------------------------
 # Version resolution (same dual-source strategy as install.sh)
 # ---------------------------------------------------------------------------
 INSTALL_STAGE="release_lookup"
-VERSION="${KCODE_VERSION:-}"
+VERSION="${JCODE_VERSION:-}"
 if [ -z "$VERSION" ]; then
   METADATA_VERSION=$(bun_fetch "$RELEASE_METADATA_BASE/latest/version" 2>/dev/null | tr -d '\r\n' || true)
   LATEST_RELEASE_URL=$(curl -fsSIL --retry 2 --connect-timeout 10 \
@@ -395,8 +395,8 @@ if [ "$IS_WINDOWS" = true ]; then
       "[Environment]::GetEnvironmentVariable('Path','User')" 2>/dev/null | tr -d '\r' || true)
     if ! echo "$current_user_path" | grep -qF "$win_install_dir"; then
       new_user_path="$win_install_dir;$current_user_path"
-      KCODE_NEW_USER_PATH="$new_user_path" powershell.exe -NoProfile -NonInteractive -Command \
-        '[Environment]::SetEnvironmentVariable("Path", $env:KCODE_NEW_USER_PATH, "User")' >/dev/null 2>&1 || true
+      JCODE_NEW_USER_PATH="$new_user_path" powershell.exe -NoProfile -NonInteractive -Command \
+        '[Environment]::SetEnvironmentVariable("Path", $env:JCODE_NEW_USER_PATH, "User")' >/dev/null 2>&1 || true
     fi
   fi
   info "Added $win_install_dir to your user PATH."

@@ -161,7 +161,7 @@ fn model_not_found_is_fatal_model_endpoint_error() {
 /// what a user actually types: dispatch, message text, config persistence, and
 /// error handling.
 ///
-/// These use an isolated `KCODE_HOME` (`create_test_app` sets one) so they write
+/// These use an isolated `JCODE_HOME` (`create_test_app` sets one) so they write
 /// to a throwaway config rather than the developer's real one.
 mod colors {
     use crate::tui::app::commands_dispatch::dispatch_local_command;
@@ -364,19 +364,19 @@ mod colors {
 fn cache_extend_saves_preference_and_reset_survives_reload() {
     let _guard = crate::storage::lock_test_env();
     let temp = tempfile::tempdir().unwrap();
-    let previous = std::env::var_os("KCODE_HOME");
+    let previous = std::env::var_os("JCODE_HOME");
     struct Restore(Option<std::ffi::OsString>);
     impl Drop for Restore {
         fn drop(&mut self) {
             match &self.0 {
-                Some(value) => crate::env::set_var("KCODE_HOME", value),
-                None => crate::env::remove_var("KCODE_HOME"),
+                Some(value) => crate::env::set_var("JCODE_HOME", value),
+                None => crate::env::remove_var("JCODE_HOME"),
             }
             crate::config::Config::invalidate_cache();
         }
     }
     let _restore = Restore(previous);
-    crate::env::set_var("KCODE_HOME", temp.path());
+    crate::env::set_var("JCODE_HOME", temp.path());
     crate::config::Config::invalidate_cache();
     let mut app = crate::tui::app::tests::create_test_app();
     for (command, expected) in [

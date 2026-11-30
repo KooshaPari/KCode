@@ -17,7 +17,7 @@ pub mod selection;
 pub mod service_tier;
 pub mod transport;
 
-pub use http_client::{KCODE_USER_AGENT, fresh_transport_client, shared_http_client};
+pub use http_client::{JCODE_USER_AGENT, fresh_transport_client, shared_http_client};
 pub use jcode_usage_types::{ModelUsage, compare_model_usage};
 pub use transport::is_transient_transport_error;
 
@@ -1466,7 +1466,7 @@ mod tests {
 
     #[test]
     fn canonical_user_agent_identifies_jcode() {
-        assert!(KCODE_USER_AGENT.starts_with("jcode/"));
+        assert!(JCODE_USER_AGENT.starts_with("jcode/"));
     }
 
     #[test]

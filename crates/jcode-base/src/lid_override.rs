@@ -88,7 +88,7 @@ impl LidOverride {
     pub fn for_current_platform() -> Option<Self> {
         let backend = platform_backend()?;
         let journal_path = crate::storage::jcode_dir().ok()?.join(JOURNAL_FILE);
-        // A sandboxed KCODE_HOME (tests, isolated profiles) must never touch
+        // A sandboxed JCODE_HOME (tests, isolated profiles) must never touch
         // machine-wide power settings.
         if crate::storage::running_with_sandboxed_home() {
             return None;

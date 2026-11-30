@@ -1583,7 +1583,7 @@ fn a_plain_session_id_still_resolves() {
 
 /// Session records must be read from the *instance's* home, not the user's.
 ///
-/// `launch()` gives an embedded instance its own `KCODE_HOME` precisely so it
+/// `launch()` gives an embedded instance its own `JCODE_HOME` precisely so it
 /// cannot see the user's work. Reading the user's home directly made
 /// `peek_session` return the real transcripts of the jcode the user runs
 /// interactively, from a client that was supposed to be sandboxed.
@@ -1594,7 +1594,7 @@ fn session_records_are_read_from_the_instance_home() {
     let path = path.expect("a normal session id must resolve");
     assert!(
         path.starts_with(&home.path),
-        "KCODE_HOME must scope session records, got {}",
+        "JCODE_HOME must scope session records, got {}",
         path.display()
     );
 }
@@ -1986,7 +1986,7 @@ fn credential_provisioning_normalizes_gemini_and_supports_jcode() {
     assert_eq!(notify["provider"], "jcode");
     assert_eq!(
         std::fs::read_to_string(config.join("kcode-subscription.env")).unwrap(),
-        "KCODE_API_KEY=kcode-secret\n"
+        "JCODE_API_KEY=kcode-secret\n"
     );
 
     let event = only_reply_event(state.api_request_to_legacy(&json!({
@@ -2469,20 +2469,20 @@ fn delayed_history_activity_cannot_resurrect_or_stop_a_newer_turn() {
 fn list_and_attach_expose_swarm_ownership_without_nesting_forks() {
     let home = ScopedJcodeHome::new("swarm-sidebar");
     // Keep the runtime override isolated as well, including under test runners
-    // that already set KCODE_RUNTIME_DIR.
-    let previous_runtime = std::env::var_os("KCODE_RUNTIME_DIR");
+    // that already set JCODE_RUNTIME_DIR.
+    let previous_runtime = std::env::var_os("JCODE_RUNTIME_DIR");
     struct RuntimeGuard(Option<OsString>);
     impl Drop for RuntimeGuard {
         fn drop(&mut self) {
             match self.0.take() {
-                Some(value) => unsafe { std::env::set_var("KCODE_RUNTIME_DIR", value) },
-                None => unsafe { std::env::remove_var("KCODE_RUNTIME_DIR") },
+                Some(value) => unsafe { std::env::set_var("JCODE_RUNTIME_DIR", value) },
+                None => unsafe { std::env::remove_var("JCODE_RUNTIME_DIR") },
             }
         }
     }
     let _runtime = RuntimeGuard(previous_runtime);
     let runtime = home.path.join("runtime");
-    unsafe { std::env::set_var("KCODE_RUNTIME_DIR", &runtime) };
+    unsafe { std::env::set_var("JCODE_RUNTIME_DIR", &runtime) };
     let swarm_dir = runtime.join("durable-state/swarm");
     std::fs::create_dir_all(&swarm_dir).unwrap();
     let snapshot_path = swarm_dir.join("swarm.json");

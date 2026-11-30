@@ -37,7 +37,7 @@ fn browser_tool_description_text() -> &'static str {
 /// Opt-in process-local control for direct-only benchmark arms. Normal sessions
 /// retain the default handoff policy unless the switch is explicitly set to 1.
 fn browser_handoff_disabled() -> bool {
-    std::env::var("KCODE_BROWSER_HANDOFF_DISABLED").is_ok_and(|value| value == "1")
+    std::env::var("JCODE_BROWSER_HANDOFF_DISABLED").is_ok_and(|value| value == "1")
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -401,7 +401,7 @@ impl Tool for BrowserTool {
         let params: BrowserInput = serde_json::from_value(input)?;
         if params.action == "handoff" && browser_handoff_disabled() {
             anyhow::bail!(
-                "Browser handoff is disabled by KCODE_BROWSER_HANDOFF_DISABLED=1. Use direct browser actions instead."
+                "Browser handoff is disabled by JCODE_BROWSER_HANDOFF_DISABLED=1. Use direct browser actions instead."
             );
         }
         let provider = resolve_provider(params.browser.as_deref())?;

@@ -465,7 +465,7 @@ fn glyph_safe_notice_shows_once_then_debounces() {
     let (title, body) = hint.unwrap().display_message.unwrap();
     assert_eq!(title, "Display");
     assert!(body.contains("quantizes colors"));
-    assert!(body.contains("KCODE_GLYPH_SAFE_MODE=off"));
+    assert!(body.contains("JCODE_GLYPH_SAFE_MODE=off"));
 
     // Subsequent launches: debounced, no repeat.
     let (hint2, changed2) = glyph_safe_notice_for(true, &mut state);

@@ -419,16 +419,16 @@ pub(super) fn toolchain_missing() -> bool {
 impl Toolchain {
     fn from_environment() -> Self {
         Self {
-            latex: std::env::var_os("KCODE_LATEX_COMMAND")
+            latex: std::env::var_os("JCODE_LATEX_COMMAND")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("latex")),
-            dvipng: std::env::var_os("KCODE_DVIPNG_COMMAND")
+            dvipng: std::env::var_os("JCODE_DVIPNG_COMMAND")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("dvipng")),
-            pdflatex: std::env::var_os("KCODE_PDFLATEX_COMMAND")
+            pdflatex: std::env::var_os("JCODE_PDFLATEX_COMMAND")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("pdflatex")),
-            pdftocairo: std::env::var_os("KCODE_PDFTOCAIRO_COMMAND")
+            pdftocairo: std::env::var_os("JCODE_PDFTOCAIRO_COMMAND")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("pdftocairo")),
         }

@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
-const CHILD_MARKER: &str = "KCODE_MCP_STDIO_TEST_CHILD";
+const CHILD_MARKER: &str = "JCODE_MCP_STDIO_TEST_CHILD";
 const TEST_NAME: &str = "real_stdio_collision_aliases_preserve_original_targets";
 const SERVERS: [(&str, [&str; 2]); 2] = [
     ("server-a", ["query-docs", "only-a"]),
@@ -87,8 +87,8 @@ fn real_stdio_collision_aliases_preserve_original_targets() {
         }
         let status = child
             .env(CHILD_MARKER, "1")
-            .env("KCODE_HOME", sandbox.path().join("kcode"))
-            .env("KCODE_RUNTIME_DIR", sandbox.path().join("runtime"))
+            .env("JCODE_HOME", sandbox.path().join("kcode"))
+            .env("JCODE_RUNTIME_DIR", sandbox.path().join("runtime"))
             .current_dir(sandbox.path())
             .args(["--exact", TEST_NAME, "--nocapture"])
             .status()
