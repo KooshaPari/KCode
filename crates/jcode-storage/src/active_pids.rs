@@ -73,7 +73,7 @@ pub fn boot_epoch_secs() -> Option<i64> {
         // `kern.boottime` is a `struct timeval` that is stable for the whole boot.
         let mut boottime: libc::timeval = unsafe { std::mem::zeroed() };
         let mut len = std::mem::size_of::<libc::timeval>();
-        let name = std::ffi::CStr::from_bytes_with_nul(b"kern.boottime\0").ok()?;
+        let name = c"kern.boottime";
         let rc = unsafe {
             libc::sysctlbyname(
                 name.as_ptr(),
