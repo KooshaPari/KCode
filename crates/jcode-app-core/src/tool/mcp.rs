@@ -401,6 +401,14 @@ impl Tool for McpCallTool {
         let accept_large_output = super::accepts_large_output(&input_flags)
             | crate::mcp::take_accept_large_output(&mut params.arguments);
 
+        // `intent` is jcode display metadata, never server input. The eager
+        // path strips it in jcode-base's McpTool::execute; this deferred path
+        // calls the manager directly, so it bypassed that strip and every
+        // server whose schema sets additionalProperties:false rejected the
+        // call with `Unrecognized key: "intent"`.
+        if let Some(object) = params.arguments.as_object_mut() {
+            object.remove("intent");
+        }
         // Deferred dispatch must honor the same session-local replacement as
         // eager and batched dispatch. Never fall through to the real MCP server
         // when the SDK owner has replaced this identity.
