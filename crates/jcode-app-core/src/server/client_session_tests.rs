@@ -318,7 +318,7 @@ async fn live_target_claim_is_atomic_with_detached_source_cleanup() {
                 last_seen: now,
                 is_processing: false,
                 current_tool_name: None,
-                terminal_env: Vec::new(),
+                terminal_env: None,
                 disconnect_tx,
             },
         )])));

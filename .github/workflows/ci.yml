@@ -374,6 +374,44 @@ jobs:
       - name: Run clippy with warnings denied
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+  # CI half of #408: the ForgeCode CLI contract gate must fail closed. This job
+  # runs the provider-runtime contract tests, including the real-executable
+  # rejection test that proves an on-disk incompatible CLI is refused. Kept
+  # separate from Clippy so a compile cannot blind this gate.
+  forgecode-contract:
+    name: ForgeCode Contract (shim gate)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # Native build deps: the desk-linux host carries these already, a hosted
+      # runner does not. `alsa-sys` aborts the build without libasound2-dev.
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev \
+            libxkbcommon-dev \
+            libssl-dev \
+            pkg-config
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: forgecode-contract-ubuntu
+          cache-all-crates: "true"
+          cache-targets: "false"
+
+      - name: Reject an incompatible ForgeCode CLI contract
+        run: cargo test -p jcode-provider-forgecode-runtime
+
   release-automation:
     name: Release Automation
     # Fork PRs never run here: this is a persistent self-hosted runner with
@@ -856,6 +894,24 @@ jobs:
             "$(rustup which cargo)" test --target ${{ matrix.target }} \
             -p jcode-provider-core --lib -- --nocapture
 
+      # No step above covers this crate: `cargo test --lib --bins --no-run`
+      # compiles the default member only and never runs, and this crate is not in
+      # the cohort allowlist. Its library tests were therefore compiled past and
+      # executed on no platform, including the env-isolation tests added to prove
+      # the fix in #425.
+      - name: Run jcode-terminal-launch lib tests
+        shell: bash
+        run: |
+          # 1800s for the same reason as the retention-readiness cohort: this
+          # harness is not pre-built by the `--no-run` step, so its first compile
+          # happens here. The tests themselves finish in well under a second.
+          # `--test-threads=1` because the crate's env tests mutate process env
+          # and share one crate-wide lock; sequential execution keeps a single
+          # failure from colouring the rest of the binary.
+          python3 .github/scripts/run_with_timeout.py 1800 \
+            "$(rustup which cargo)" test --target ${{ matrix.target }} \
+            -p jcode-terminal-launch --lib -- --nocapture --test-threads=1
+
       - name: Compile integration test binaries
         shell: bash
         # Build the integration-test binaries up front (not counted against the
@@ -1160,10 +1216,21 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install probe shells
+        # Why the retries and --no-install-recommends: on master 03ff9baf7
+        # (2026-11-29T08:53:59Z) this step failed with `E: Failed to fetch
+        # .../xsel_1.2.1-1build1_amd64v3.deb  Could not wait for server fd -
+        # select (11: Resource temporarily unavailable)` and exit 100. Nothing
+        # was wrong with the commit: the identical job passed on the PR head
+        # and on the three master pushes before it, so a single mirror stall
+        # was enough to redden master. Acquire::Retries rides out that stall.
+        # xsel was only being pulled as a fish Recommends and the shell probes
+        # below never use it, so skipping Recommends shrinks the fetch surface
+        # to the two packages this job actually needs.
         run: |
           if ! command -v fish >/dev/null 2>&1 || ! command -v zsh >/dev/null 2>&1; then
             if command -v apt-get >/dev/null 2>&1; then
-              sudo apt-get update && sudo apt-get install -y fish zsh
+              sudo apt-get update -o Acquire::Retries=5
+              sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 fish zsh
             else
               sudo dnf install -y fish zsh
             fi

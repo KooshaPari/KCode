@@ -2,11 +2,12 @@ use clap::{Parser, Subcommand, ValueEnum};
 
 use super::provider_init::ProviderChoice;
 
+mod cloud_view;
 mod google;
 mod provider_auth;
 mod session;
-#[allow(unused_imports)]
-pub(crate) use google::{GoogleAccessTierArg, GoogleLoginArgs};
+pub(crate) use cloud_view::CloudSessionViewFormat;
+pub(crate) use google::GoogleLoginArgs;
 pub(crate) use provider_auth::ProviderAuthArg;
 pub(crate) use session::SessionCommand;
 
@@ -23,6 +24,10 @@ pub(crate) enum TranscriptModeArg {
 #[command(version = jcode_build_meta::version())]
 #[command(about = "kcode: A coding agent using Claude Max or ChatGPT Pro subscriptions")]
 pub(crate) struct Args {
+    /// Store root for this process (sets KCODE_HOME before startup)
+    #[arg(long, global = true, alias = "data-dir", value_name = "PATH")]
+    pub(crate) home: Option<String>,
+
     /// Initial provider to use (jcode, claude, openai, openai-api, openrouter, azure, opencode, opencode-go, zai, 302ai, baseten, conifer, cortecs, comtegra, deepseek, fpt, firmware, huggingface, moonshotai, nebius, scaleway, stackit, groq, mistral, perplexity, togetherai, deepinfra, xai, grok-build, nvidia-nim, lmstudio, ollama, chutes, cerebras, alibaba-coding-plan, openai-compatible, cursor, copilot, gemini, antigravity, google, or auto-detect). Interactive sessions can switch providers with /model.
     #[arg(short, long, default_value = "auto", global = true)]
     pub(crate) provider: ProviderChoice,
@@ -67,8 +72,8 @@ pub(crate) struct Args {
     #[arg(long, global = true)]
     pub(crate) herdr: bool,
 
-    /// Agent kind for HERDR reporting (jcode, forge, forgecode)
-    #[arg(long, global = true, default_value = "jcode")]
+    /// Agent kind for HC/HERDR reporting: the OSC 7501 app= identity; must name this binary
+    #[arg(long, global = true, default_value = "kcode")]
     pub(crate) herdr_kind: String,
 
     /// Agent operating mode: execute (default), manager (coordinate only), researcher (read-only)
@@ -1010,23 +1015,6 @@ pub(crate) struct JadeCloudOptions {
     pub(crate) helper: Option<String>,
 }
 
-#[derive(ValueEnum, Debug, Clone, Copy)]
-pub(crate) enum CloudSessionViewFormat {
-    Summary,
-    Json,
-    Html,
-}
-
-impl CloudSessionViewFormat {
-    pub(crate) fn as_arg(self) -> &'static str {
-        match self {
-            Self::Summary => "summary",
-            Self::Json => "json",
-            Self::Html => "html",
-        }
-    }
-}
-
 #[derive(Subcommand, Debug)]
 pub(crate) enum RestartCommand {
     /// Save a reboot snapshot of currently active jcode windows
@@ -1034,6 +1022,8 @@ pub(crate) enum RestartCommand {
         /// Restore this reboot snapshot automatically the next time plain `jcode` starts
         #[arg(long)]
         auto_restore: bool,
+        #[arg(long, help = "Replace an armed auto-restore snapshot")]
+        replace_armed: bool,
     },
     /// Restore the most recently saved reboot snapshot
     Restore,

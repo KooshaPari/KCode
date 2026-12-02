@@ -12,6 +12,10 @@ use std::process::{Command, Stdio};
 pub struct TerminalCommand {
     pub program: PathBuf,
     pub args: Vec<String>,
+    /// The jcode executable this command ultimately runs when `program` has
+    /// been rewritten to an env wrapper such as `env KCODE_HOME=...`. Spawn
+    /// metadata must name this original binary, not the wrapper (#424).
+    pub metadata_program: Option<PathBuf>,
     pub title: Option<String>,
     pub fresh_spawn: bool,
     /// What this spawn is for (e.g. "resume", "selfdev", "swarm-agent").
@@ -30,6 +34,11 @@ pub struct TerminalCommand {
     /// and are also exported under a `KCODE_CLIENT_*` prefix so spawn/focus
     /// hooks can target the terminal the user is actually attached to (#405).
     pub client_terminal_env: Vec<(String, String)>,
+    /// Whether `client_terminal_env` is an attached snapshot rather than "no
+    /// snapshot". Attached is authoritative even when empty, in which case
+    /// every known key is removed from the child instead of inheriting the
+    /// server's value (#425).
+    pub client_terminal_env_attached: bool,
 }
 
 impl TerminalCommand {
@@ -37,12 +46,14 @@ impl TerminalCommand {
         Self {
             program: program.into(),
             args,
+            metadata_program: None,
             title: None,
             fresh_spawn: false,
             kind: None,
             session_id: None,
             extra_env: Vec::new(),
             client_terminal_env: Vec::new(),
+            client_terminal_env_attached: false,
         }
     }
 
@@ -53,6 +64,13 @@ impl TerminalCommand {
 
     pub fn fresh_spawn(mut self) -> Self {
         self.fresh_spawn = true;
+        self
+    }
+
+    /// Override the program reported as `KCODE_SPAWN_PROGRAM` without changing
+    /// the argv actually executed (#424).
+    pub fn metadata_program(mut self, program: impl Into<PathBuf>) -> Self {
+        self.metadata_program = Some(program.into());
         self
     }
 
@@ -76,100 +94,19 @@ impl TerminalCommand {
     /// requesting client is attached to instead of the server's stale env.
     pub fn client_terminal_env(mut self, env: Vec<(String, String)>) -> Self {
         self.client_terminal_env = env;
+        self.client_terminal_env_attached = true;
         self
     }
 }
 
-/// Terminal/window-manager environment variables that identify *which*
-/// terminal, multiplexer, or display a client is attached to.
-///
-/// The jcode server process is long-lived and captures these at *its* startup,
-/// so once a client connects from a different terminal/tmux/zellij session the
-/// server's copies are stale. Spawn and focus hooks executed by the server then
-/// target the wrong terminal (see issue #405). To fix this, clients snapshot
-/// these vars from their own environment and send them to the server, which
-/// re-exports them to spawn/focus hooks so the hook places windows in the
-/// terminal the user is actually looking at.
-///
-/// This intentionally covers terminal multiplexers (tmux, screen, zellij),
-/// terminal emulators (kitty, wezterm, ghostty, iTerm, ...), and the display
-/// server (X11 `DISPLAY`, Wayland `WAYLAND_DISPLAY`) so window placement and
-/// routing all follow the connecting client.
-pub const CLIENT_TERMINAL_ENV_VARS: &[&str] = &[
-    // Terminal multiplexers
-    "ZELLIJ",
-    "ZELLIJ_SESSION_NAME",
-    "ZELLIJ_PANE_ID",
-    "TMUX",
-    "TMUX_PANE",
-    "STY",
-    // herdr terminal multiplexer (https://herdr.dev), see issue #405
-    "HERDR_ENV",
-    "HERDR_SOCKET_PATH",
-    "HERDR_PANE_ID",
-    "HERDR_TAB_ID",
-    "HERDR_WORKSPACE_ID",
-    "HERDR_BIN_PATH",
-    "HERDR_SESSION",
-    "HERDR_AGENT",
-    // Terminal emulators
-    "TERM",
-    "TERM_PROGRAM",
-    "TERM_PROGRAM_VERSION",
-    "COLORTERM",
-    "KITTY_PID",
-    "KITTY_WINDOW_ID",
-    "KITTY_LISTEN_ON",
-    "WEZTERM_PANE",
-    "WEZTERM_EXECUTABLE",
-    "WEZTERM_UNIX_SOCKET",
-    "ALACRITTY_WINDOW_ID",
-    "ALACRITTY_SOCKET",
-    "GHOSTTY_RESOURCES_DIR",
-    "GHOSTTY_BIN_DIR",
-    "ITERM_SESSION_ID",
-    "WINDOWID",
-    "HANDTERM_SESSION",
-    "HANDTERM_PID",
-    "WT_SESSION",
-    "WT_PROFILE_ID",
-    // Display / window manager
-    "DISPLAY",
-    "WAYLAND_DISPLAY",
-];
+mod spawn_metadata;
 
-/// Snapshot the current process's terminal-identifying env vars (see
-/// [`CLIENT_TERMINAL_ENV_VARS`]). Only vars that are actually set are included,
-/// so the map is empty when nothing identifies the terminal.
-pub fn snapshot_client_terminal_env() -> Vec<(String, String)> {
-    CLIENT_TERMINAL_ENV_VARS
-        .iter()
-        .filter_map(|&key| {
-            std::env::var(key)
-                .ok()
-                .map(|value| (key.to_string(), value))
-        })
-        .collect()
-}
-
-/// Replace inherited terminal identity with an authoritative client snapshot.
-///
-/// Removing every known key first is important for a shared server: an empty
-/// client snapshot must not leak the pane that happened to start the server.
-/// Aliases let integrations explicitly distinguish client values from other
-/// process environment while native names preserve existing hook behavior.
-pub fn apply_client_terminal_env(cmd: &mut Command, env: &[(String, String)]) {
-    for key in CLIENT_TERMINAL_ENV_VARS {
-        cmd.env_remove(key);
-        cmd.env_remove(format!("KCODE_CLIENT_{key}"));
-    }
-    for (key, value) in env {
-        if CLIENT_TERMINAL_ENV_VARS.contains(&key.as_str()) {
-            cmd.env(key, value);
-            cmd.env(format!("KCODE_CLIENT_{key}"), value);
-        }
-    }
-}
+#[cfg(test)]
+use spawn_metadata::spawn_metadata_env;
+pub use spawn_metadata::{
+    CLIENT_TERMINAL_ENV_VARS, apply_client_terminal_env, snapshot_client_terminal_env,
+};
+use spawn_metadata::{apply_client_terminal_env_for_spawn, apply_spawn_metadata};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpawnAttempt {
@@ -566,57 +503,6 @@ pub fn expand_home(program: &str) -> PathBuf {
     PathBuf::from(program)
 }
 
-/// The `KCODE_SPAWN_*` metadata env exported to spawn hooks and to terminals
-/// launched by the built-in fallback:
-///
-/// - `KCODE_SPAWN_KIND`: why this spawn happened ("resume", "selfdev",
-///   "swarm-agent", ...), when known.
-/// - `KCODE_SPAWN_SESSION_ID`: the jcode session the window will run.
-/// - `KCODE_SPAWN_TITLE`: the suggested window/tab title.
-/// - `KCODE_SPAWN_CWD`: the working directory for the session.
-/// - `KCODE_SPAWN_PROGRAM`: path of the jcode binary to execute.
-/// - `KCODE_SPAWN_COMMAND`: the full command line, shell-escaped, for hooks
-///   (like tmux) that take a single shell-command string.
-///
-/// `TerminalCommand::extra_env` entries (e.g. `KCODE_SPAWN_SWARM_ID`,
-/// `KCODE_SPAWN_COORDINATOR_SESSION_ID`) are appended last and win collisions.
-fn spawn_metadata_env(command: &TerminalCommand, cwd: &Path) -> Vec<(String, String)> {
-    let mut env: Vec<(String, String)> = Vec::new();
-    if let Some(kind) = &command.kind {
-        env.push(("KCODE_SPAWN_KIND".to_string(), kind.clone()));
-    }
-    if let Some(session_id) = &command.session_id {
-        env.push(("KCODE_SPAWN_SESSION_ID".to_string(), session_id.clone()));
-    }
-    if let Some(title) = &command.title {
-        env.push(("KCODE_SPAWN_TITLE".to_string(), title.clone()));
-    }
-    env.push((
-        "KCODE_SPAWN_CWD".to_string(),
-        cwd.to_string_lossy().into_owned(),
-    ));
-    env.push((
-        "KCODE_SPAWN_PROGRAM".to_string(),
-        command.program.to_string_lossy().into_owned(),
-    ));
-    env.push((
-        "KCODE_SPAWN_COMMAND".to_string(),
-        shell_command(&command_parts(command)),
-    ));
-    // Re-export the requesting client's terminal env so spawn/focus hooks use
-    // the client's terminal, not the server's stale startup env (#405). Each
-    // var is exported both under its native name (overriding the inherited
-    // value the spawned process/hook would otherwise see) and under a
-    // `KCODE_CLIENT_<NAME>` alias so hooks can explicitly distinguish the
-    // client's terminal from the server's.
-    for (key, value) in &command.client_terminal_env {
-        env.push((key.clone(), value.clone()));
-        env.push((format!("KCODE_CLIENT_{key}"), value.clone()));
-    }
-    env.extend(command.extra_env.iter().cloned());
-    env
-}
-
 /// Build the process invocation for an external spawn hook.
 ///
 /// The hook command is parsed shell-style, then the target program and its
@@ -647,9 +533,7 @@ pub fn build_hook_spawn_command(
     if command.fresh_spawn {
         cmd.env("KCODE_FRESH_SPAWN", "1");
     }
-    for (key, value) in spawn_metadata_env(command, cwd) {
-        cmd.env(key, value);
-    }
+    apply_spawn_metadata(&mut cmd, command, cwd);
     Ok(cmd)
 }
 
@@ -668,7 +552,8 @@ fn build_spawn_command(term: &str, command: &TerminalCommand, cwd: &Path) -> Opt
         #[cfg(unix)]
         "herdr" => {
             let program_line = shell_command(&command_parts(command));
-            if let Some(hc) = herdr_runtime::hc_run_command(command, cwd) {
+            if let Some(mut hc) = herdr_runtime::hc_run_command(command, cwd) {
+                apply_client_terminal_env_for_spawn(&mut hc, command);
                 return Some(hc);
             }
             cmd = herdr_runtime::legacy_herdr_spawn(command, cwd, &program_line);
@@ -806,9 +691,7 @@ fn build_spawn_command(term: &str, command: &TerminalCommand, cwd: &Path) -> Opt
     // inside (shells, multiplexers) can also see why the window was opened.
     // Note: terminals launched indirectly (macOS `open`/`osascript` paths) do
     // not inherit this env, matching the existing KCODE_FRESH_SPAWN caveat.
-    for (key, value) in spawn_metadata_env(command, cwd) {
-        cmd.env(key, value);
-    }
+    apply_spawn_metadata(&mut cmd, command, cwd);
 
     Some(cmd)
 }
@@ -834,7 +717,7 @@ fn windows_command_line(args: &[String]) -> String {
         .join(" ")
 }
 
-fn command_parts(command: &TerminalCommand) -> Vec<String> {
+pub(crate) fn command_parts(command: &TerminalCommand) -> Vec<String> {
     std::iter::once(command.program.to_string_lossy().into_owned())
         .chain(command.args.iter().cloned())
         .collect()
@@ -913,15 +796,19 @@ fn macos_terminal_applescript(command: &TerminalCommand, cwd: &Path) -> String {
     format!("tell application \"Terminal\"\n    activate\n    do script \"{escaped}\"\nend tell")
 }
 
+#[cfg(all(test, unix))]
+#[path = "client_env_unset_tests.rs"]
+mod client_env_unset_tests;
+#[cfg(all(test, unix))]
+pub(crate) mod test_env_lock;
 #[cfg(test)]
 #[path = "windows_portable_tests.rs"]
 mod windows_portable_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    #[cfg(unix)]
+    use crate::test_env_lock;
 
     #[test]
     fn client_terminal_env_replaces_inherited_identity_and_exports_aliases() {
@@ -1002,11 +889,10 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn snapshot_client_terminal_env_captures_set_vars_only() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        unsafe {
-            std::env::set_var("ZELLIJ_SESSION_NAME", "snapshot-test");
-            std::env::remove_var("TMUX");
-        }
+        let _guard = test_env_lock::acquire();
+        let baseline =
+            test_env_lock::EnvBaseline::clear(&["TMUX", "ZELLIJ_SESSION_NAME", "HERDR_ENV"]);
+        baseline.set("ZELLIJ_SESSION_NAME", "snapshot-test");
         let snapshot = snapshot_client_terminal_env();
         assert!(
             snapshot
@@ -1014,34 +900,25 @@ mod tests {
                 .any(|(k, v)| k == "ZELLIJ_SESSION_NAME" && v == "snapshot-test")
         );
         assert!(!snapshot.iter().any(|(k, _)| k == "TMUX"));
-        unsafe {
-            std::env::remove_var("ZELLIJ_SESSION_NAME");
-        }
     }
 
     #[test]
     #[cfg(unix)]
     fn detected_resume_terminal_recognizes_ghostty_env() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        unsafe {
-            std::env::remove_var("HANDTERM_SESSION");
-            std::env::remove_var("HANDTERM_PID");
-            std::env::remove_var("KITTY_PID");
-            std::env::remove_var("WEZTERM_EXECUTABLE");
-            std::env::remove_var("WEZTERM_PANE");
-            std::env::remove_var("ALACRITTY_WINDOW_ID");
-            std::env::set_var("GHOSTTY_RESOURCES_DIR", "/tmp/ghostty");
-        }
-        #[cfg(target_os = "macos")]
+        let _guard = test_env_lock::acquire();
+        let baseline = test_env_lock::EnvBaseline::clear(test_env_lock::TERMINAL_DETECTION_KEYS);
+        baseline.set("GHOSTTY_RESOURCES_DIR", "/tmp/ghostty");
+        // The GHOSTTY_RESOURCES_DIR branch is not macOS-only: it lives in the
+        // shared `#[cfg(unix)]` detector, and the baseline above clears every
+        // ambient TERM_PROGRAM/multiplexer key, so the assertion is
+        // deterministic and must execute on Linux too (not just macOS).
         assert_eq!(detected_resume_terminal().as_deref(), Some("ghostty"));
-        unsafe {
-            std::env::remove_var("GHOSTTY_RESOURCES_DIR");
-        }
     }
 
     #[test]
     #[cfg(unix)]
     fn tmux_client_context_is_preferred_over_terminal_emulator() {
+        let _guard = test_env_lock::acquire();
         let client_env = vec![
             (
                 "TMUX".to_string(),
@@ -1059,6 +936,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn inner_multiplexers_are_preferred_over_outer_tmux() {
+        let _guard = test_env_lock::acquire();
         for (marker, value, expected) in [
             ("ZELLIJ", "0", "zellij"),
             ("STY", "1234.pts-1.host", "screen"),
@@ -1078,6 +956,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn term_program_detects_supported_emulators_cross_platform() {
+        let _guard = test_env_lock::acquire();
         for (value, expected) in [
             ("ghostty", "ghostty"),
             ("kitty", "kitty"),
@@ -1095,6 +974,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn explicit_terminal_override_stays_ahead_of_tmux() {
+        let _guard = test_env_lock::acquire();
         let client_env = vec![
             (
                 "TMUX".to_string(),
@@ -1111,6 +991,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn authoritative_non_tmux_client_context_ignores_server_tmux() {
+        let _guard = test_env_lock::acquire();
         let client_env = vec![("TERM".to_string(), "xterm-256color".to_string())];
 
         let candidates = resume_terminal_candidates_with_client_env(&client_env, None);
@@ -1120,6 +1001,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn tmux_context_without_current_pane_uses_emulator_fallbacks() {
+        let _guard = test_env_lock::acquire();
         let client_env = vec![
             (
                 "TMUX".to_string(),
@@ -1136,6 +1018,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn herdr_context_is_preferred_over_outer_emulator_and_tmux() {
+        let _guard = test_env_lock::acquire();
         let client_env = vec![
             ("HERDR_ENV".to_string(), "1".to_string()),
             ("HERDR_PANE_ID".to_string(), "w2:p7".to_string()),
@@ -1152,11 +1035,8 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn missing_tmux_binary_falls_back_to_detected_emulator() {
-        let _guard = ENV_LOCK.lock().unwrap();
-        let previous_terminal = std::env::var_os("KCODE_TERMINAL");
-        unsafe {
-            std::env::remove_var("KCODE_TERMINAL");
-        }
+        let _guard = test_env_lock::acquire();
+        let _baseline = test_env_lock::EnvBaseline::clear(test_env_lock::TERMINAL_DETECTION_KEYS);
         let command =
             TerminalCommand::new("/usr/local/bin/jcode", vec![]).client_terminal_env(vec![
                 (
@@ -1179,10 +1059,6 @@ mod tests {
                 }
             });
 
-        match previous_terminal {
-            Some(value) => unsafe { std::env::set_var("KCODE_TERMINAL", value) },
-            None => unsafe { std::env::remove_var("KCODE_TERMINAL") },
-        }
         assert!(matches!(result, Ok(true)));
         assert_eq!(attempts, vec!["tmux", "kitty"]);
     }
@@ -1340,6 +1216,8 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn herdr_spawn_adapter_executes_split_then_run_with_quoted_values() {
+        // `std::env::temp_dir()` reads TMPDIR from the process environment.
+        let _guard = test_env_lock::acquire();
         use std::os::unix::fs::PermissionsExt;
 
         let dir = std::env::temp_dir().join(format!(
@@ -1407,6 +1285,7 @@ mod tests {
     #[test]
     #[cfg(not(unix))]
     fn windows_candidates_end_with_cmd_fallback() {
+        let _guard = crate::test_env_lock::acquire();
         let candidates = resume_terminal_candidates();
         assert!(candidates.contains(&"alacritty".to_string()));
         assert!(candidates.contains(&"wt".to_string()));
@@ -1501,6 +1380,8 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn macos_ghostty_wrapper_falls_back_when_applescript_fails() {
+        // `std::env::temp_dir()` reads TMPDIR from the process environment.
+        let _guard = test_env_lock::acquire();
         use std::os::unix::fs::PermissionsExt;
 
         let dir = std::env::temp_dir().join(format!(
@@ -1551,6 +1432,10 @@ mod tests {
     // surfaces as "No terminal found. Resume manually:".
     #[test]
     fn no_terminal_available_returns_ok_false() {
+        // The candidate list this drains is built from ambient env
+        // (`KCODE_TERMINAL` and the terminal-detection variables), so this
+        // observer must hold the same crate-wide lock the mutating tests take.
+        let _guard = crate::test_env_lock::acquire();
         let command = TerminalCommand::new(
             std::path::PathBuf::from("/usr/local/bin/jcode"),
             vec!["--resume".to_string(), "abc-123".to_string()],
@@ -1655,6 +1540,38 @@ mod tests {
             Some("swarm-1")
         );
         assert_eq!(env_value(&cmd, "KCODE_FRESH_SPAWN").as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn spawn_metadata_program_can_name_original_executable_behind_env_wrapper() {
+        let command = TerminalCommand::new(
+            std::path::PathBuf::from("env"),
+            vec![
+                "KCODE_HOME=/tmp/custom-kcode-home".to_string(),
+                "/usr/local/bin/kcode".to_string(),
+                "--resume".to_string(),
+                "ses_abc".to_string(),
+            ],
+        )
+        .metadata_program("/usr/local/bin/kcode");
+
+        let cmd = build_hook_spawn_command("tmux-hook", &command, Path::new("/work/dir"))
+            .expect("hook command should build");
+
+        assert_eq!(
+            env_value(&cmd, "KCODE_SPAWN_PROGRAM").as_deref(),
+            Some("/usr/local/bin/kcode"),
+            "spawn metadata must name the jcode executable, not the env wrapper"
+        );
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.iter()
+                .any(|a| a == "KCODE_HOME=/tmp/custom-kcode-home"),
+            "the executed argv must still carry the env forwarding prefix"
+        );
     }
 
     #[test]
