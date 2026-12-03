@@ -56,18 +56,7 @@ impl Tool for McpTool {
         } else {
             input
         };
-        // `intent` is a jcode-injected display-only parameter (see
-        // ensure_intent_in_schema). Strip it before forwarding unless the
-        // MCP server's own schema declares an `intent` property.
-        let server_declares_intent = self
-            .tool_def
-            .input_schema
-            .get("properties")
-            .and_then(|p| p.as_object())
-            .is_some_and(|p| p.contains_key("intent"));
-        if !server_declares_intent && let Some(object) = input.as_object_mut() {
-            object.remove("intent");
-        }
+        strip_injected_intent(&mut input, Some(&self.tool_def.input_schema));
         // The escape hatch is jcode's, not the server's: read it, never forward it.
         let accept_large_output = take_accept_large_output(&mut input);
         let manager = self.manager.read().await;
@@ -135,6 +124,23 @@ pub fn take_accept_large_output(input: &mut Value) -> bool {
         Some(Value::Bool(accepted)) => accepted,
         Some(Value::String(raw)) => raw.trim().eq_ignore_ascii_case("true"),
         _ => false,
+    }
+}
+
+/// Remove jcode's injected, display-only `intent` from MCP arguments.
+///
+/// `intent` is display metadata added by `ensure_intent_in_schema`, never
+/// server input, so it is stripped unless the server's own schema declares an
+/// `intent` property. Every dispatch path must call this: a path that skips it
+/// forwards an unknown key to servers whose schema sets
+/// `additionalProperties: false`, and every call is rejected.
+pub fn strip_injected_intent(input: &mut Value, input_schema: Option<&Value>) {
+    let server_declares_intent = input_schema
+        .and_then(|schema| schema.get("properties"))
+        .and_then(|properties| properties.as_object())
+        .is_some_and(|properties| properties.contains_key("intent"));
+    if !server_declares_intent && let Some(object) = input.as_object_mut() {
+        object.remove("intent");
     }
 }
 
@@ -291,7 +297,7 @@ pub fn create_mcp_tools_from_cached_many(
 
 #[cfg(test)]
 mod tests {
-    use super::{dispatch_name, dispatch_names};
+    use super::{dispatch_name, dispatch_names, strip_injected_intent};
     use crate::mcp::protocol::McpToolDef;
     use serde_json::json;
 
@@ -384,6 +390,28 @@ mod tests {
         for name in &names {
             assert!(is_provider_safe(name), "{name:?}");
         }
+    }
+
+    #[test]
+    fn injected_intent_is_stripped_unless_the_server_declares_it() {
+        let strict = json!({"type": "object", "properties": {}});
+        let mut args = json!({"intent": "why", "path": "a"});
+        strip_injected_intent(&mut args, Some(&strict));
+        assert_eq!(args, json!({"path": "a"}));
+
+        let declaring = json!({"type": "object", "properties": {"intent": {"type": "string"}}});
+        let mut args = json!({"intent": "kept", "path": "a"});
+        strip_injected_intent(&mut args, Some(&declaring));
+        assert_eq!(args, json!({"intent": "kept", "path": "a"}));
+
+        // No schema known: the key was injected by jcode, so it is not server input.
+        let mut args = json!({"intent": "why"});
+        strip_injected_intent(&mut args, None);
+        assert_eq!(args, json!({}));
+
+        let mut args = json!([1, 2]);
+        strip_injected_intent(&mut args, Some(&strict));
+        assert_eq!(args, json!([1, 2]));
     }
 
     #[test]
