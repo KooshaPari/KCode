@@ -322,7 +322,6 @@ fn ancestor_pids() -> Vec<u32> {
 ///
 /// Not detected: a column scrolled out of view on the shown workspace. Niri
 /// 26.04 leaves `tile_pos_in_workspace_view` null, so that case reads Visible.
-#[cfg(unix)]
 fn parse_niri(
     windows: &serde_json::Value,
     workspaces: &serde_json::Value,
