@@ -113,6 +113,83 @@ fn tool_use_input_is_hidden_by_default_and_searchable_when_requested() {
 }
 
 #[test]
+fn tool_intents_are_searchable_by_default_without_raw_arguments() {
+    with_temp_home(|home| {
+        save_test_session(
+            "todo-intent-session",
+            vec![(
+                Role::Assistant,
+                vec![ContentBlock::ToolUse {
+                    id: "todo-1".to_string(),
+                    name: "todo".to_string(),
+                    input: json!({
+                        "intent": "Investigate marmalade synchronization",
+                        "plan": {"user_intention": "hiddenrawneedle"}
+                    }),
+                    thought_signature: None,
+                }],
+            )],
+        );
+        let options = SearchOptions::for_test("current-session");
+        let results = run_search(home, "marmalade synchronization", &options);
+        assert_eq!(results.len(), 1);
+        assert!(results[0].snippet.contains("marmalade"));
+        assert!(!results[0].snippet.contains("hiddenrawneedle"));
+        assert!(run_search(home, "hiddenrawneedle", &options).is_empty());
+    });
+}
+
+#[test]
+fn todo_task_names_and_descriptions_are_searchable_by_default() {
+    with_temp_home(|home| {
+        let inputs = [
+            json!({"phases": [{"lanes": [{"items": [{"name": "plannameprobe", "description": "plandescriptionprobe", "priority": "hiddenpriorityprobe"}]}]}]}),
+            json!({"add": [{"name": "addnameprobe", "description": "adddescriptionprobe"}]}),
+            json!({"update": [{"name": "updatenameprobe", "rename_to": "renamednameprobe", "description": "updatedescriptionprobe"}]}),
+        ];
+        save_test_session(
+            "todo-tasks-session",
+            inputs
+                .into_iter()
+                .enumerate()
+                .map(|(i, input)| {
+                    (
+                        Role::Assistant,
+                        vec![ContentBlock::ToolUse {
+                            id: format!("todo-{i}"),
+                            name: "todo".to_string(),
+                            input,
+                            thought_signature: None,
+                        }],
+                    )
+                })
+                .collect(),
+        );
+        let options = SearchOptions::for_test("current-session");
+        for query in [
+            "plannameprobe",
+            "plandescriptionprobe",
+            "addnameprobe",
+            "adddescriptionprobe",
+            "updatenameprobe",
+            "renamednameprobe",
+            "updatedescriptionprobe",
+        ] {
+            let results = run_search(home, query, &options);
+            assert_eq!(results.len(), 1, "expected default match for {query}");
+            assert!(results[0].snippet.contains(query));
+        }
+        assert!(run_search(home, "hiddenpriorityprobe", &options).is_empty());
+        let mut raw_options = options;
+        raw_options.include_tools = true;
+        assert_eq!(
+            run_search(home, "hiddenpriorityprobe", &raw_options).len(),
+            1
+        );
+    });
+}
+
+#[test]
 fn journal_entries_are_searchable() {
     with_temp_home(|home| {
         let mut session = Session::create_with_id("journal-session".to_string(), None, None);
@@ -303,6 +380,63 @@ fn metadata_is_searchable_and_returned_with_locator() {
         assert_eq!(results[0].kind, SearchResultKind::Metadata);
         assert_eq!(results[0].message_index, None);
         assert!(results[0].snippet.contains("Save label: project-pegasus"));
+    });
+}
+
+#[test]
+fn session_search_prefers_todo_plan_title_over_prompt_title() {
+    with_temp_home(|home| {
+        let mut session = save_test_session(
+            "todo-title-session",
+            vec![(
+                Role::User,
+                vec![text("tel lme baotu os architecutre unique-needle-xyz")],
+            )],
+        );
+        session.save().expect("save session");
+        assert!(
+            session
+                .title
+                .as_deref()
+                .is_some_and(|t| t.contains("tel lme baotu")),
+            "expected prompt fallback title"
+        );
+
+        let plan = crate::todo::TodoPlan {
+            title: Some("Bootstrap rust-kernel Repository".to_string()),
+            user_intention: Some("Scaffold a Rust framekernel".to_string()),
+            ..Default::default()
+        };
+        crate::todo::save_plan(&session.id, &plan).expect("save todo plan");
+
+        let options = SearchOptions::for_test("current-session");
+        let results = run_search(home, "unique-needle-xyz", &options);
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            results[0].title.as_deref(),
+            Some("Bootstrap rust-kernel Repository")
+        );
+
+        // Metadata hits should render the todo plan title as Title:.
+        let meta_results = run_search(home, "todo-title-session", &options);
+        assert!(
+            meta_results
+                .iter()
+                .any(|r| r.kind == SearchResultKind::Metadata
+                    && r.title.as_deref() == Some("Bootstrap rust-kernel Repository")
+                    && r.snippet
+                        .contains("Title: Bootstrap rust-kernel Repository")),
+            "expected todo plan title in metadata snippet"
+        );
+
+        // Explicit custom_title still takes precedence over todo plan title.
+        session.custom_title = Some("Explicit Custom Name".to_string());
+        session.save().expect("save custom title");
+        let custom_results = run_search(home, "unique-needle-xyz", &options);
+        assert_eq!(
+            custom_results[0].title.as_deref(),
+            Some("Explicit Custom Name")
+        );
     });
 }
 

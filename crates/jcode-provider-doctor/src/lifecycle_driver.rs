@@ -181,6 +181,8 @@ impl PickerSnapshot {
     }
 }
 
+#[path = "lifecycle_driver_result_assertions.rs"]
+mod result_assertions;
 pub(crate) struct AuthLifecycleDriver {
     sandbox: AuthTestSandbox,
 }
@@ -343,6 +345,65 @@ pub(crate) use crate::live_provider_probes::{
 #[cfg(test)]
 mod lifecycle_tests_provider_matrix;
 
+    #[test]
+    fn borrowed_lifecycle_evidence_matches_legacy_and_retains_sources() {
+        let mut source = "fixture-only auth source 🦀".to_string();
+        let mut location = Some("sandbox/credentials".to_string());
+        let mut picker = PickerSnapshot {
+            selected_model: Some("future-model".to_string()),
+            provider_entries: vec!["future-model".to_string(), "alternate".to_string()],
+            switch_target: None,
+            switch_request: Some("fixture:alternate".to_string()),
+            switch_route_provider: None,
+            switch_route_api_method: None,
+        };
+        let legacy = serde_json::json!({
+            "source": source.clone(),
+            "credential_location": location.clone(),
+            "selected_model": picker.selected_model.clone(),
+            "provider_entries": picker.provider_entries.clone(),
+            "switch_request": picker.switch_request.clone(),
+            "switch_route_api_method": picker.switch_route_api_method.clone(),
+        });
+        let evidence = serde_json::json!({
+            "source": source,
+            "credential_location": location,
+            "selected_model": picker.selected_model,
+            "provider_entries": picker.provider_entries,
+            "switch_request": picker.switch_request,
+            "switch_route_api_method": picker.switch_route_api_method,
+        });
+        assert_eq!(evidence, legacy);
+        assert_eq!(
+            serde_json::to_vec(&evidence).unwrap(),
+            serde_json::to_vec(&legacy).unwrap()
+        );
+        assert_eq!(source, legacy["source"]);
+        assert_eq!(location.as_deref(), legacy["credential_location"].as_str());
+        assert_eq!(picker.provider_entries.len(), 2);
+        source.clear();
+        location = None;
+        picker.provider_entries.clear();
+        picker.selected_model = None;
+        picker.switch_request = None;
+        picker.switch_route_api_method = Some("changed".to_string());
+        assert!(source.is_empty() && location.is_none() && picker.provider_entries.is_empty());
+        assert_eq!(evidence, legacy);
+    }
+
+    /// True when an OpenAI-compatible profile id is intentionally remapped onto a
+    /// native runtime (e.g. `anthropic-api` -> `claude-api`, `openai-api`) instead
+    /// of the generic `openai-compatible:<id>` route. Such profiles exist so
+    /// `provider-doctor` can drive the native Anthropic/OpenAI API-key surfaces,
+    /// but they fail the generic openai-compatible lifecycle contracts by design,
+    /// so the generic matrices skip them.
+    fn is_native_routed_compat_profile(
+        profile: &jcode_base::provider_catalog::OpenAiCompatibleProfile,
+    ) -> bool {
+        jcode_base::auth::lifecycle::normalized_auth_provider_id(Some(profile.id))
+            .is_some_and(|canonical| canonical != profile.id)
+    }
+
 #[cfg(test)]
 mod lifecycle_tests_failure_contracts;
 
@@ -354,3 +415,9 @@ mod lifecycle_tests_live_smoke;
 
 #[cfg(test)]
 pub(crate) mod lifecycle_tests_live_helpers;
+
+#[cfg(test)]
+mod lifecycle_tests_live_cerebras;
+
+#[cfg(test)]
+mod lifecycle_tests_live_smoke;

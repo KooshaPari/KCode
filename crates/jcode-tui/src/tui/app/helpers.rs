@@ -1,9 +1,19 @@
 #![cfg_attr(test, allow(clippy::items_after_test_module))]
 
 mod clipboard_helper;
+pub(super) use super::clipboard_copy::*;
+mod git_line_cache;
+#[cfg_attr(test, allow(dead_code))]
+mod git_watch;
 pub(crate) mod model_names;
 
 use crate::todo::TodoItem;
+#[path = "helpers_environment.rs"]
+mod environment;
+pub(super) use environment::clipboard_image;
+use environment::gather_ambient_info_inner;
+pub(crate) use environment::gather_git_info_in;
+
 use crate::tui::info_widget::{AmbientWidgetData, GitInfo};
 use crate::tui::session_picker::ResumeTarget;
 use crossterm::event::{KeyCode, KeyModifiers};
@@ -20,6 +30,63 @@ static AMBIENT_INFO_CACHE: Mutex<Option<AmbientInfoCacheEntry>> = Mutex::new(Non
 /// edits) instead of waiting out the TTL with a stale branch/dirty count.
 type GitInfoCacheEntry = (std::time::Instant, Option<GitInfo>, bool);
 static GIT_INFO_CACHE: Mutex<Option<GitInfoCacheEntry>> = Mutex::new(None);
+static GIT_LINE_CACHE: std::sync::LazyLock<Mutex<git_line_cache::GitLineCache>> =
+    std::sync::LazyLock::new(|| Mutex::new(git_line_cache::GitLineCache::default()));
+/// Cheap `.git` metadata stamp from the last full probe, plus when that probe
+/// ran. While the stamp is unchanged, TTL expiry only re-stats a few files
+/// instead of spawning six git processes every 5s per client.
+static GIT_PROBE_STAMP: Mutex<Option<(std::time::Instant, GitStamp)>> = Mutex::new(None);
+
+/// Full probes still run this often with an unchanged stamp, because editor
+/// writes to tracked files do not touch `.git` until something stages them.
+#[cfg(not(test))]
+const GIT_FULL_PROBE_INTERVAL: Duration = Duration::from_secs(60);
+
+type GitStamp = Vec<(std::path::PathBuf, Option<(std::time::SystemTime, u64)>)>;
+
+/// mtimes of the files that change on commit, checkout, stage, fetch, and
+/// branch updates. `None` when the git dir cannot be resolved cheaply.
+fn git_stamp(repo_root: &std::path::Path) -> Option<GitStamp> {
+    let git_dir = repo_root.join(".git");
+    if !git_dir.is_dir() {
+        return None;
+    }
+    let mut paths = vec![
+        git_dir.join("HEAD"),
+        git_dir.join("index"),
+        git_dir.join("FETCH_HEAD"),
+        git_dir.join("packed-refs"),
+    ];
+    if let Ok(head) = std::fs::read_to_string(git_dir.join("HEAD"))
+        && let Some(reference) = head.trim().strip_prefix("ref: ")
+    {
+        paths.push(git_dir.join(reference));
+        if let Some(branch) = reference.strip_prefix("refs/heads/") {
+            paths.push(git_dir.join("refs/remotes/origin").join(branch));
+        }
+    }
+    Some(
+        paths
+            .into_iter()
+            .map(|path| {
+                let meta = match std::fs::metadata(&path).and_then(|m| Ok((m.modified()?, m.len())))
+                {
+                    Ok(meta) => Some(meta),
+                    Err(error) => {
+                        if error.kind() != std::io::ErrorKind::NotFound {
+                            crate::logging::debug(&format!(
+                                "Git metadata probe failed for {}: {error}",
+                                path.display()
+                            ));
+                        }
+                        None
+                    }
+                };
+                (path, meta)
+            })
+            .collect(),
+    )
+}
 
 /// Stale-while-revalidate cache for per-session todos plus their goal-level
 /// assessments (closed feedback loop etc.). Module-level so the app can force a
@@ -64,6 +131,7 @@ pub(crate) fn backdated_now(amount: Duration) -> std::time::Instant {
 /// immediately rather than after the 5s TTL. Stale-while-revalidate still
 /// applies: the next read returns the last value and kicks a background refresh.
 pub(crate) fn invalidate_git_info_cache() {
+    crate::tui::cloud_git::refresh_soon();
     if let Ok(mut guard) = GIT_INFO_CACHE.lock()
         && let Some((ts, _cached, refreshing)) = guard.as_mut()
     {
@@ -72,6 +140,9 @@ pub(crate) fn invalidate_git_info_cache() {
         // returning the last-known value (no flicker to empty).
         *ts = backdated_now(Duration::from_secs(3600));
         *refreshing = false;
+    }
+    if let Ok(mut stamp) = GIT_PROBE_STAMP.lock() {
+        *stamp = None;
     }
 }
 
@@ -118,7 +189,7 @@ pub(crate) fn invalidate_ambient_info_cache() {
 /// Open a file/URL with the system opener, unless suppressed.
 ///
 /// Every TUI-initiated `open::that_detached` must go through here: it honors
-/// NO_BROWSER/KCODE_NO_BROWSER and refuses to open anything from test binaries
+/// NO_BROWSER/JCODE_NO_BROWSER and refuses to open anything from test binaries
 /// (`browser_suppressed` detects the test harness), so `cargo test` runs never
 /// pop browser windows, image viewers, or OAuth pages on the developer's
 /// desktop.
@@ -135,7 +206,7 @@ pub(crate) fn open_path_or_url_detached(
     }
     if crate::auth::browser_suppressed(false) {
         return Err(std::io::Error::other(
-            "opening files/URLs is suppressed (NO_BROWSER/KCODE_NO_BROWSER or test harness)",
+            "opening files/URLs is suppressed (NO_BROWSER/JCODE_NO_BROWSER or test harness)",
         ));
     }
     open::that_detached(target)
@@ -188,7 +259,7 @@ pub(super) fn launch_client_executable() -> PathBuf {
     crate::build::client_update_candidate(jcode_selfdev_types::client_selfdev_requested())
         .map(|(path, _label)| path)
         .or_else(|| std::env::current_exe().ok())
-        .unwrap_or_else(|| PathBuf::from("kcode"))
+        .unwrap_or_else(|| PathBuf::from("jcode"))
 }
 
 pub(super) fn partition_queued_messages(
@@ -232,7 +303,7 @@ pub(super) fn ctrl_bracket_fallback_to_esc(_code: &mut KeyCode, _modifiers: &mut
 
 /// Debug command file path
 pub(super) fn debug_cmd_path() -> PathBuf {
-    if let Ok(path) = std::env::var("KCODE_DEBUG_CMD_PATH") {
+    if let Ok(path) = std::env::var("JCODE_DEBUG_CMD_PATH") {
         return PathBuf::from(path);
     }
     std::env::temp_dir().join("jcode_debug_cmd")
@@ -240,7 +311,7 @@ pub(super) fn debug_cmd_path() -> PathBuf {
 
 /// Debug response file path
 pub(super) fn debug_response_path() -> PathBuf {
-    if let Ok(path) = std::env::var("KCODE_DEBUG_RESPONSE_PATH") {
+    if let Ok(path) = std::env::var("JCODE_DEBUG_RESPONSE_PATH") {
         return PathBuf::from(path);
     }
     std::env::temp_dir().join("jcode_debug_response")
@@ -248,25 +319,13 @@ pub(super) fn debug_response_path() -> PathBuf {
 
 #[path = "helpers_rate_limit_parse.rs"]
 mod rate_limit_parse;
-pub(super) use rate_limit_parse::parse_rate_limit_error;
+pub(super) use rate_limit_parse::{MAX_TURN_HOLD_SECS, parse_rate_limit_error};
 
 pub(super) fn is_context_limit_error(error: &str) -> bool {
     if crate::provider::openai_request::is_openai_encrypted_content_too_large_error(error) {
         return true;
     }
-    let lower = error.to_lowercase();
-    lower.contains("context length")
-        || lower.contains("context window")
-        || lower.contains("maximum context")
-        || lower.contains("max context")
-        || lower.contains("token limit")
-        || lower.contains("too many tokens")
-        || lower.contains("prompt is too long")
-        || lower.contains("input is too long")
-        || lower.contains("request too large")
-        || lower.contains("length limit")
-        || lower.contains("maximum tokens")
-        || (lower.contains("exceeded") && lower.contains("tokens"))
+    crate::compaction::is_context_limit_error(error)
 }
 
 /// Whether `error` is a provider HTTP 413 "request too large" / payload-size
@@ -378,16 +437,234 @@ pub(crate) fn stop_capturing_clipboard_for_tests() {
     }
 }
 
-// Re-exported so existing `helpers::` paths stay valid.
-pub(super) use super::clipboard_copy::*;
+/// True when this process is running inside an SSH session, i.e. the user's
+/// machine (and clipboard) is elsewhere. In that case the *local* clipboard
+/// belongs to the server, and the only path to the user's clipboard is an
+/// OSC 52 sequence emitted through the terminal (and forwarded by the SSH
+/// client to the client-side terminal emulator).
+#[cfg_attr(test, allow(dead_code))]
+fn is_remote_ssh_session() -> bool {
+    std::env::var("SSH_CONNECTION").is_ok() || std::env::var("SSH_TTY").is_ok()
+}
 
-/// Copy text to clipboard: native/OSC 52 on Windows and macOS; elsewhere
-/// wl-copy, then xclip/xsel (which keep owning the selection), then arboard,
-/// then OSC 52 for SSH / Docker / tmux.
-pub(super) fn copy_to_clipboard(text: &str) -> ClipboardCopy {
-    // Tests never touch the OS clipboard: the Linux path spawns `wl-copy`, which
-    // forks a server that does not exit. The OS paths are cfg'd out rather than
-    // skipped so the test build carries no unreachable tail past this return.
+/// Runs the session-appropriate copy chain and reports its outcome.
+///
+/// The *order* is the contract (it is what the original bug violated):
+///
+/// - **Remote (SSH) session**: OSC 52 runs first, because it is the only path
+///   to the user's (client-side) clipboard, and the native server-side
+///   clipboard (NSPasteboard / Win32) would otherwise succeed headless and
+///   short-circuit the chain. The local clipboard is then also filled so
+///   paste inside jcode keeps working. If OSC 52 is unavailable (e.g. stdout
+///   is not a TTY), the local clipboard is still the fallback.
+/// - **Local session**: the native clipboard is authoritative and OSC 52 only
+///   runs if it fails (a working native clipboard must not emit terminal
+///   escape sequences).
+///
+/// The writers are closures so the order can be unit-tested with stubs,
+/// without touching any real clipboard.
+fn run_copy_chain(
+    remote: bool,
+    mut osc52: impl FnMut() -> bool,
+    mut local: impl FnMut() -> bool,
+) -> bool {
+    if remote {
+        if osc52() {
+            // Keep the local clipboard in sync so paste inside jcode
+            // (which reads the server-side clipboard) keeps working.
+            let _ = local();
+            return true;
+        }
+        // OSC 52 did not go through (e.g. stdout is not a TTY): still try the
+        // local clipboard rather than failing outright.
+        return local();
+    }
+    if local() {
+        return true;
+    }
+    osc52()
+}
+
+#[cfg(test)]
+mod copy_chain_tests {
+    use super::run_copy_chain;
+    use std::cell::RefCell;
+
+    /// Records the order in which the clipboard writers are invoked, so the
+    /// ordering contract of [`run_copy_chain`] is pinned by tests: a
+    /// regression that writes the server-side clipboard before OSC 52 in an
+    /// SSH session (the original bug) fails here.
+    struct OrderLog(RefCell<Vec<&'static str>>);
+
+    impl OrderLog {
+        fn writer(&self, label: &'static str, succeeds: bool) -> impl FnMut() -> bool + '_ {
+            let log = &self.0;
+            move || {
+                log.borrow_mut().push(label);
+                succeeds
+            }
+        }
+
+        fn events(&self) -> Vec<&'static str> {
+            self.0.borrow().clone()
+        }
+    }
+
+    #[test]
+    fn ssh_session_writes_osc52_first_then_local() {
+        let log = OrderLog(RefCell::new(Vec::new()));
+        assert!(run_copy_chain(
+            true,
+            log.writer("osc52", true),
+            log.writer("local", true),
+        ));
+        assert_eq!(log.events(), ["osc52", "local"]);
+    }
+
+    #[test]
+    fn ssh_session_still_writes_local_when_osc52_fails() {
+        let log = OrderLog(RefCell::new(Vec::new()));
+        assert!(run_copy_chain(
+            true,
+            log.writer("osc52", false),
+            log.writer("local", true),
+        ));
+        assert_eq!(log.events(), ["osc52", "local"]);
+    }
+
+    #[test]
+    fn ssh_session_reports_failure_when_both_writers_fail() {
+        let log = OrderLog(RefCell::new(Vec::new()));
+        assert!(!run_copy_chain(
+            true,
+            log.writer("osc52", false),
+            log.writer("local", false),
+        ));
+        assert_eq!(log.events(), ["osc52", "local"]);
+    }
+
+    #[test]
+    fn local_session_prefers_native_clipboard_and_skips_osc52() {
+        let log = OrderLog(RefCell::new(Vec::new()));
+        assert!(run_copy_chain(
+            false,
+            log.writer("osc52", true),
+            log.writer("local", true),
+        ));
+        // A working native clipboard must not emit terminal escape sequences.
+        assert_eq!(log.events(), ["local"]);
+    }
+
+    #[test]
+    fn local_session_falls_back_to_osc52_when_native_fails() {
+        let log = OrderLog(RefCell::new(Vec::new()));
+        assert!(run_copy_chain(
+            false,
+            log.writer("osc52", true),
+            log.writer("local", false),
+        ));
+        assert_eq!(log.events(), ["local", "osc52"]);
+    }
+
+    #[test]
+    fn local_session_reports_failure_when_both_writers_fail() {
+        let log = OrderLog(RefCell::new(Vec::new()));
+        assert!(!run_copy_chain(
+            false,
+            log.writer("osc52", false),
+            log.writer("local", false),
+        ));
+        assert_eq!(log.events(), ["local", "osc52"]);
+    }
+}
+
+/// Fill the *local* (server-side) clipboard using the platform-native chain.
+///
+/// - Windows: Win32 via arboard, which is authoritative there (issue #497).
+/// - macOS: NSPasteboard via arboard, with pbcopy as a belt-and-braces
+///   fallback (Terminal.app ignores OSC 52, so the native path must win
+///   locally).
+/// - Linux: wl-copy (Wayland), then xclip/xsel (X11, which fork and keep
+///   owning the selection unlike arboard, whose X11 backend reverts the
+///   selection on drop - issue #684), then arboard.
+#[cfg(not(test))]
+fn copy_to_local_clipboard(text: &str) -> bool {
+    #[cfg(windows)]
+    {
+        arboard::Clipboard::new()
+            .and_then(|mut cb| cb.set_text(text.to_string()))
+            .is_ok()
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        copy_to_local_macos_clipboard(text)
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        if matches!(clipboard_helper::copy_via_clipboard_helper("wl-copy", &[], text), clipboard_helper::HelperOutcome::Accepted) {
+            return true;
+        }
+        if matches!(clipboard_helper::copy_via_clipboard_helper("xclip", &["-selection", "clipboard"], text), clipboard_helper::HelperOutcome::Accepted)
+        {
+            return true;
+        }
+        if matches!(clipboard_helper::copy_via_clipboard_helper("xsel", &["--clipboard", "--input"], text), clipboard_helper::HelperOutcome::Accepted) {
+            return true;
+        }
+        arboard::Clipboard::new()
+            .and_then(|mut cb| cb.set_text(text.to_string()))
+            .is_ok()
+    }
+}
+
+#[cfg(all(not(test), target_os = "macos"))]
+fn copy_to_local_macos_clipboard(text: &str) -> bool {
+    if arboard::Clipboard::new()
+        .and_then(|mut cb| cb.set_text(text.to_string()))
+        .is_ok()
+    {
+        return true;
+    }
+    if let Ok(mut child) = std::process::Command::new("pbcopy")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        use std::io::Write;
+        if let Some(stdin) = child.stdin.as_mut()
+            && stdin.write_all(text.as_bytes()).is_ok()
+        {
+            drop(child.stdin.take());
+            if child.wait().map(|s| s.success()).unwrap_or(false) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Copy text to clipboard.
+///
+/// The ordering contract lives in [`run_copy_chain`]: in a remote (SSH)
+/// session OSC 52 is emitted first, because the platform-native clipboards
+/// succeed even headless and would otherwise short-circuit the only path to
+/// the user's own clipboard; the local clipboard is then also filled so
+/// paste inside jcode keeps working. In a local session the native clipboard
+/// is authoritative and OSC 52 is the final fallback (see
+/// [`copy_to_local_clipboard`] for the per-platform native chain).
+pub(crate) fn copy_to_clipboard(text: &str) -> ClipboardCopy {
+    // Under test, never touch the OS clipboard. Beyond making results identical
+    // on a desktop and a headless runner, the Linux path below spawns `wl-copy`,
+    // which forks a clipboard server that does not exit; waiting on it hangs the
+    // test binary indefinitely. Tests that assert copied text call
+    // `capture_clipboard_for_tests` first and then read the sink; tests that
+    // only assert "a copy happened" get a truthy result either way.
+    //
+    // The OS paths are cfg'd out (not merely skipped) so the test build does
+    // not carry an unreachable tail after this block's `return`.
     #[cfg(test)]
     {
         if let Ok(mut sink) = TEST_CLIPBOARD.lock() {
@@ -404,106 +681,16 @@ pub(super) fn copy_to_clipboard(text: &str) -> ClipboardCopy {
 
     #[cfg(not(test))]
     {
-        // On Windows, the native clipboard API must run before OSC 52. Writing an
-        // OSC 52 sequence to stdout "succeeds" even when the console (conhost,
-        // older Windows Terminal) silently ignores it, which reported "Copied"
-        // while leaving the clipboard empty (issue #497). arboard talks to the
-        // Win32 clipboard directly and is authoritative there.
-        #[cfg(windows)]
-        {
-            if arboard::Clipboard::new()
-                .and_then(|mut cb| cb.set_text(text.to_string()))
-                .is_ok()
-            {
-                return ClipboardCopy::copied();
-            }
-            return ClipboardCopy::from(copy_to_clipboard_osc52(text));
-        }
-
-        // Same class of bug on macOS: Apple Terminal (Terminal.app) silently
-        // ignores OSC 52, yet writing the sequence to stdout "succeeds", so we
-        // reported "Copied" while leaving the clipboard untouched. NSPasteboard
-        // via arboard (with pbcopy as a belt-and-braces fallback) is authoritative
-        // for local sessions; OSC 52 remains as the final remote-session fallback.
-        #[cfg(target_os = "macos")]
-        {
-            if arboard::Clipboard::new()
-                .and_then(|mut cb| cb.set_text(text.to_string()))
-                .is_ok()
-            {
-                return ClipboardCopy::copied();
-            }
-            if let Ok(mut child) = std::process::Command::new("pbcopy")
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-            {
-                use std::io::Write;
-                if let Some(stdin) = child.stdin.as_mut()
-                    && stdin.write_all(text.as_bytes()).is_ok()
-                {
-                    drop(child.stdin.take());
-                    if child.wait().map(|s| s.success()).unwrap_or(false) {
-                        return ClipboardCopy::copied();
-                    }
-                }
-            }
-            ClipboardCopy::from(copy_to_clipboard_osc52(text))
-        }
-
-        // Linux has the same failure class (issue #504, Kali/X11): wl-copy fails
-        // outside Wayland, and many terminals (xterm, older VTE) silently ignore
-        // OSC 52 while the stdout write still "succeeds", so the arboard fallback
-        // never ran. Prefer native clipboards when a display is available:
-        // wl-copy (Wayland), then xclip/xsel (X11, which keep owning the
-        // selection), then arboard, and only then OSC 52 for genuinely
-        // headless/remote sessions (SSH, Docker, tmux) where the native paths
-        // fail fast for lack of a display server.
-        #[cfg(not(any(windows, target_os = "macos")))]
-        {
-            // X11: prefer xclip/xsel over arboard. arboard's X11 backend sets
-            // the selection on a connection it owns and then closes it when the
-            // `Clipboard` is dropped, so the selection owner disappears and the
-            // clipboard silently reverts (issue #684) even though `set_text`
-            // returned Ok. xclip and xsel fork a background process that keeps
-            // owning the selection until a paste, which is what users expect.
-            let fallback = || {
-                for (program, args) in [
-                    ("wl-copy", &[][..]),
-                    ("xclip", &["-selection", "clipboard"][..]),
-                    ("xsel", &["--clipboard", "--input"][..]),
-                ] {
-                    let outcome = clipboard_helper::copy_via_clipboard_helper(program, args, text);
-                    match outcome {
-                        clipboard_helper::HelperOutcome::Accepted => {
-                            return ClipboardCopy::copied();
-                        }
-                        // Running: it may or may not own the selection. Stop
-                        // the chain rather than race a second owner.
-                        clipboard_helper::HelperOutcome::Unconfirmed(watch) => {
-                            return ClipboardCopy::unconfirmed(watch);
-                        }
-                        clipboard_helper::HelperOutcome::Failed => {}
-                    }
-                }
-                if arboard::Clipboard::new()
-                    .and_then(|mut cb| cb.set_text(text.to_string()))
-                    .is_ok()
-                {
-                    return ClipboardCopy::copied();
-                }
-                ClipboardCopy::from(copy_to_clipboard_osc52(text))
-            };
-            fallback()
-        }
+        let copy = run_copy_chain(
+            is_remote_ssh_session(),
+            || copy_to_clipboard_osc52(text),
+            || copy_to_local_clipboard(text),
+        );
+        ClipboardCopy::from(copy)
     }
 }
 
-/// Copy to clipboard using the OSC 52 terminal escape sequence. This asks the
-/// terminal emulator to set the system clipboard without needing a local
-/// display server, making it work over SSH, inside Docker, and under tmux
-/// (with `set -g set-clipboard on`). Returns false if stdout is not a TTY.
+/// Copy text to the clipboard using the OSC 52 terminal escape sequence.
 #[cfg_attr(test, allow(dead_code))]
 fn copy_to_clipboard_osc52(text: &str) -> bool {
     use base64::Engine as _;
@@ -528,7 +715,7 @@ pub(crate) fn effort_display_label(effort: &str) -> &str {
 fn effort_display_label_with_root<'a>(effort: &'a str, root: Option<&str>) -> &'a str {
     macro_rules! swarm_label {
         ($mode:literal, $detail:literal) => {
-            match root.unwrap_or("max") {
+            match root.unwrap_or("low") {
                 "none" => concat!($mode, " (None + ", $detail, ") [Beta]"),
                 "minimal" => concat!($mode, " (Minimal + ", $detail, ") [Beta]"),
                 "low" => concat!($mode, " (Low + ", $detail, ") [Beta]"),
@@ -540,8 +727,7 @@ fn effort_display_label_with_root<'a>(effort: &'a str, root: Option<&str>) -> &'
         };
     }
     match effort {
-        "swarm" => swarm_label!("Swarm", "light fan-out"),
-        "swarm-deep" => swarm_label!("Swarm Deep", "task graph"),
+        "swarm" => swarm_label!("Swarm", "parallel agents"),
         "max" => "Max",
         "xhigh" => "xHigh",
         "high" => "High",
@@ -617,11 +803,14 @@ pub(super) fn fast_mode_success_message(
     let status = if enabled { "on" } else { "off" };
     if applies_next_request {
         format!(
-            "✓ Fast mode {} ({})\nApplies to the next request/turn. The current in-flight request keeps its existing tier.",
+            "✓ Fast mode configured {} ({})\nRequested for the next provider request, including later in this turn. The current in-flight request is unchanged. Provider acceptance is not yet confirmed.",
             status, label
         )
     } else {
-        format!("✓ Fast mode {} ({})", status, label)
+        format!(
+            "✓ Fast mode configured {} ({})\nRequested for the next provider request. Provider acceptance is not yet confirmed.",
+            status, label
+        )
     }
 }
 
@@ -664,6 +853,36 @@ pub(super) fn fast_mode_default_message(default_enabled: bool, default_label: &s
     )
 }
 
+/// Suffix for "Switched to model" notices: auth method plus the masked
+/// account email (e.g. `j***y@gmail.com`) when the route uses OAuth, so the
+/// account is recognizable without exposing the full address on screen.
+pub(crate) fn switched_model_account_suffix(
+    auth_label: Option<&str>,
+    oauth_email: Option<&str>,
+) -> String {
+    let email = oauth_email
+        .map(str::trim)
+        .filter(|email| !email.is_empty())
+        .map(mask_email);
+    match (auth_label, email) {
+        (Some(label), Some(email)) => format!(" (via {label} · {email})"),
+        (Some(label), None) => format!(" (via {label})"),
+        (None, Some(email)) => format!(" ({email})"),
+        (None, None) => String::new(),
+    }
+}
+
+/// Notice after switching the active saved account. The switch rebinds this
+/// session and becomes the default for new sessions, but other sessions that
+/// are already running keep the credentials they loaded.
+#[cfg(test)]
+pub(super) fn account_switch_notice(provider: &str, label: &str) -> String {
+    format!(
+        "Switched {provider} account to `{label}` for this session and new sessions. \
+         Other running sessions keep their current account until they reload."
+    )
+}
+
 pub(super) fn mask_email(email: &str) -> String {
     let trimmed = email.trim();
     let Some((local, domain)) = trimmed.split_once('@') else {
@@ -690,6 +909,11 @@ pub(super) fn mask_email(email: &str) -> String {
 /// Spawn a new terminal window that resumes a jcode session.
 /// Returns Ok(true) if a terminal was successfully launched, Ok(false) if no terminal found.
 fn resume_invocation_args(session_id: &str, socket: Option<&str>) -> Vec<String> {
+    if let Some(lease) = crate::storage::read_session_lease(session_id)
+        && let Some(host) = lease.away_host
+    {
+        return remote_resume_invocation_args(session_id, &host, lease.repo_root.as_deref());
+    }
     let mut args = vec![
         "--fresh-spawn".to_string(),
         "--resume".to_string(),
@@ -700,6 +924,81 @@ fn resume_invocation_args(session_id: &str, socket: Option<&str>) -> Vec<String>
         args.push(socket.to_string());
     }
     args
+}
+
+fn remote_resume_invocation_args(
+    session_id: &str,
+    host: &str,
+    working_dir: Option<&str>,
+) -> Vec<String> {
+    let mut args = vec!["--fresh-spawn".into(), "--ssh".into(), host.into()];
+    if let Ok(binary) = std::env::var("JCODE_CLOUD_REMOTE_BINARY") {
+        args.extend(["--ssh-binary".into(), binary]);
+    }
+    if let Some(dir) = working_dir {
+        args.extend(["--remote-working-dir".into(), dir.into()]);
+    }
+    args.extend(["--resume".into(), session_id.into()]);
+    args
+}
+
+/// Arguments that attach a second client to a session on the SSH host this
+/// client is already displaying. Everything is passed explicitly because the
+/// window may be opened by the companion, which does not share our env.
+pub(super) fn ssh_child_invocation_args(session_id: &str) -> Vec<String> {
+    let host = crate::tui::ssh_remote_host().unwrap_or_default();
+    let mut args = vec!["--fresh-spawn".to_string(), "--ssh".to_string(), host];
+    for (flag, variable) in [
+        ("--ssh-binary", "JCODE_SSH_BINARY"),
+        ("--ssh-server-socket", "JCODE_SSH_SERVER_SOCKET"),
+        ("--remote-working-dir", "JCODE_SSH_WORKING_DIR"),
+    ] {
+        if let Ok(value) = std::env::var(variable)
+            && !value.trim().is_empty()
+        {
+            args.extend([flag.to_string(), value]);
+        }
+    }
+    args.extend(["--resume".to_string(), session_id.to_string()]);
+    if jcode_selfdev_types::client_selfdev_requested() {
+        args.push("self-dev".to_string());
+    }
+    args
+}
+
+pub(super) fn ssh_child_manual_command(session_id: &str) -> String {
+    command_display(
+        Path::new("jcode"),
+        &ssh_child_invocation_args(session_id)[1..],
+    )
+}
+
+/// Open another SSH client on `session_id` in a new terminal window.
+pub(super) fn spawn_ssh_child_in_new_terminal(session_id: &str) -> anyhow::Result<bool> {
+    if cfg!(test) {
+        // Never launch real terminal windows from unit tests.
+        return Ok(false);
+    }
+    let cwd = std::env::var_os("JCODE_SSH_LOCAL_WORKING_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let host = crate::tui::ssh_remote_host().unwrap_or_default();
+    let mut command = crate::terminal_launch::TerminalCommand::new(
+        launch_client_executable(),
+        ssh_child_invocation_args(session_id),
+    )
+    .title(format!("jcode SSH {host}"))
+    // Attaching must not replay a cloud handoff from this client's env.
+    .spawn_env("JCODE_CLOUD_CONTINUE_MESSAGE", "")
+    .spawn_env("JCODE_CLOUD_HANDOFF_PREVIEW_SESSION", "");
+    if std::env::var("JCODE_SSH_LOCAL_IS_SOURCE").as_deref() != Ok("1") {
+        // Our cached client cwd is inherited by the child. It was never
+        // authorized as a migration source, so it must not become one there.
+        command = command.spawn_env("JCODE_SSH_LOCAL_INHERITED", "1");
+    }
+    crate::terminal_launch::spawn_command_in_new_terminal(&command, &cwd)
 }
 
 fn command_display(program: &Path, args: &[String]) -> String {
@@ -734,7 +1033,7 @@ pub(super) fn build_resume_command(
             let exe = launch_client_executable();
             let imported_id = crate::import::imported_codex_session_id(session_id);
             let args = resume_invocation_args(&imported_id, socket);
-            let title = format!("◉ Codex {}", jcode_core::util::truncate_str(session_id, 8));
+            let title = format!("🧠 Codex {}", jcode_core::util::truncate_str(session_id, 8));
             (exe, args, title)
         }
         ResumeTarget::PiSession { session_path } => {
@@ -787,8 +1086,14 @@ fn spawn_command_in_new_terminal(
         // tests is the libtest harness and would pop up a broken window.
         return Ok(false);
     }
-    let command = crate::terminal_launch::TerminalCommand::new(program, args.to_vec())
+    let mut command = crate::terminal_launch::TerminalCommand::new(program, args.to_vec())
         .title(title.to_string());
+    if args.iter().any(|arg| arg == "--ssh") {
+        // Resuming is an attachment, never a request to start another turn.
+        command = command
+            .spawn_env("JCODE_CLOUD_CONTINUE_MESSAGE", "")
+            .spawn_env("JCODE_CLOUD_HANDOFF_PREVIEW_SESSION", "");
+    }
     crate::terminal_launch::spawn_command_in_new_terminal(&command, cwd)
 }
 
@@ -825,7 +1130,7 @@ pub(super) fn spawn_fresh_session_in_new_terminal(cwd: &Path) -> anyhow::Result<
         // Never launch real terminal windows from unit tests.
         return Ok(false);
     }
-    let socket = std::env::var("KCODE_SOCKET").ok();
+    let socket = std::env::var("JCODE_SOCKET").ok();
     let command = build_fresh_session_command(socket.as_deref());
     crate::terminal_launch::spawn_command_in_new_terminal(&command, cwd)
 }
@@ -838,9 +1143,9 @@ fn resumed_window_title(session_id: &str) -> String {
     let fallback_label = if let Some(server_info) =
         crate::registry::find_server_by_socket_sync(&crate::server::socket_path())
     {
-        crate::process_title::remote_window_label(&server_info.name, &session_label)
+        format!("jcode/{} {}", server_info.name, session_label)
     } else {
-        crate::process_title::window_label(&session_label)
+        format!("jcode {}", session_label)
     };
     crate::process_title::terminal_window_title(
         icon,
@@ -871,122 +1176,6 @@ pub(super) fn spawn_in_new_terminal(
 #[cfg(test)]
 #[path = "helpers_tests.rs"]
 mod helpers_tests;
-
-/// Try to get an image from the system clipboard.
-///
-/// Returns `Some((media_type, base64_data))` if an image is available.
-/// Uses `wl-paste` on Wayland, `osascript` on macOS, falls back to `arboard::get_image()`.
-pub(super) fn clipboard_image() -> Option<(String, String)> {
-    use base64::Engine;
-
-    // Try wl-paste first (native Wayland - better image format support)
-    if std::env::var("WAYLAND_DISPLAY").is_ok()
-        && let Ok(output) = std::process::Command::new("wl-paste")
-            .arg("--list-types")
-            .output()
-    {
-        let types = String::from_utf8_lossy(&output.stdout);
-        crate::logging::info(&format!(
-            "clipboard_image: wl-paste types: {:?}",
-            types.trim()
-        ));
-        let (mime, wl_type) = if types.lines().any(|t| t.trim() == "image/png") {
-            ("image/png", "image/png")
-        } else if types.lines().any(|t| t.trim() == "image/jpeg") {
-            ("image/jpeg", "image/jpeg")
-        } else if types.lines().any(|t| t.trim() == "image/webp") {
-            ("image/webp", "image/webp")
-        } else if types.lines().any(|t| t.trim() == "image/gif") {
-            ("image/gif", "image/gif")
-        } else {
-            ("", "")
-        };
-
-        if !mime.is_empty()
-            && let Ok(img_output) = std::process::Command::new("wl-paste")
-                .args(["--type", wl_type, "--no-newline"])
-                .output()
-            && img_output.status.success()
-            && !img_output.stdout.is_empty()
-        {
-            let b64 = base64::engine::general_purpose::STANDARD.encode(&img_output.stdout);
-            return Some((mime.to_string(), b64));
-        }
-
-        // Fallback: check text/html for <img> tags (Discord copies HTML with image URLs)
-        if types.lines().any(|t| t.trim() == "text/html")
-            && let Ok(html_output) = std::process::Command::new("wl-paste")
-                .args(["--type", "text/html"])
-                .output()
-            && html_output.status.success()
-            && !html_output.stdout.is_empty()
-        {
-            let html = String::from_utf8_lossy(&html_output.stdout);
-            crate::logging::info(&format!(
-                "clipboard_image: checking HTML for img tags ({} bytes)",
-                html.len()
-            ));
-            if let Some(url) = extract_image_url(&html) {
-                crate::logging::info(&format!(
-                    "clipboard_image: found image URL in HTML: {}",
-                    jcode_core::util::truncate_str(&url, 80)
-                ));
-                if let Some(result) = download_image_url(&url) {
-                    return Some(result);
-                }
-            }
-        }
-    }
-
-    // macOS: use osascript to check clipboard for images and save as PNG via temp file
-    #[cfg(target_os = "macos")]
-    {
-        let temp_path = std::env::temp_dir().join("jcode_clipboard.png");
-        let script = format!(
-            r#"use framework \"AppKit\"
-            set pb to current application's NSPasteboard's generalPasteboard()
-            set imgClasses to current application's NSArray's arrayWithObject:(current application's NSImage)
-            if (pb's canReadObjectForClasses:imgClasses options:(missing value)) then
-                set imgList to pb's readObjectsForClasses:imgClasses options:(missing value)
-                set img to item 1 of imgList
-                set tiffData to img's TIFFRepresentation()
-                set bitmapRep to current application's NSBitmapImageRep's imageRepWithData:tiffData
-                set pngData to bitmapRep's representationUsingType:(current application's NSBitmapImageFileTypePNG) properties:(missing value)
-                pngData's writeToFile:\"{}\" atomically:true
-                return \"ok\"
-            else
-                return \"none\"
-            end if"#,
-            temp_path.to_string_lossy()
-        );
-        if let Ok(output) = std::process::Command::new("osascript")
-            .args(["-l", "AppleScript", "-e", &script])
-            .output()
-        {
-            let result = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if result == "ok"
-                && let Ok(data) = std::fs::read(&temp_path)
-            {
-                let _ = std::fs::remove_file(&temp_path);
-                if !data.is_empty() {
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(&data);
-                    return Some(("image/png".to_string(), b64));
-                }
-            }
-        }
-    }
-
-    // Fallback: arboard (works on X11/XWayland and macOS via NSPasteboard)
-    if let Ok(mut clipboard) = arboard::Clipboard::new()
-        && let Ok(img) = clipboard.get_image()
-        && let Some(png_data) = encode_rgba_as_png(img.width, img.height, &img.bytes)
-    {
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&png_data);
-        return Some(("image/png".to_string(), b64));
-    }
-
-    None
-}
 
 pub(super) fn copy_image_to_clipboard(media_type: &str, base64_data: &str) -> bool {
     use base64::Engine;
@@ -1141,7 +1330,6 @@ pub(super) fn gather_git_info() -> Option<GitInfo> {
     if crate::tui::is_ssh_remote() {
         return None;
     }
-    use std::time::Instant;
 
     const TTL: Duration = Duration::from_secs(5);
 
@@ -1174,32 +1362,125 @@ pub(super) fn gather_git_info() -> Option<GitInfo> {
                 if *refreshing {
                     return cached.clone();
                 }
+                // The inotify watcher refreshes on change. Nothing to poll.
+                if git_watch::is_healthy() {
+                    *ts = std::time::Instant::now();
+                    return cached.clone();
+                }
+                // Nothing in .git moved and the last full probe is recent:
+                // extend the entry without spawning any git process.
+                if let Some(root) = cached.as_ref().and_then(|info| info.repo_root.as_deref())
+                    && let Ok(stamp_guard) = GIT_PROBE_STAMP.lock()
+                    && let Some((probed_at, stamp)) = stamp_guard.as_ref()
+                    && probed_at.elapsed() < GIT_FULL_PROBE_INTERVAL
+                    && git_stamp(root).as_ref() == Some(stamp)
+                {
+                    *ts = std::time::Instant::now();
+                    return cached.clone();
+                }
                 let stale = cached.clone();
                 *refreshing = true;
-                std::thread::spawn(|| {
-                    let result = gather_git_info_inner();
-                    if let Ok(mut guard) = GIT_INFO_CACHE.lock() {
-                        *guard = Some((Instant::now(), result, false));
-                    }
-                });
+                spawn_git_info_refresh();
                 return stale;
             }
 
             *guard = Some((backdated_now(TTL + Duration::from_secs(1)), None, true));
-            std::thread::spawn(|| {
-                let result = gather_git_info_inner();
-                if let Ok(mut guard) = GIT_INFO_CACHE.lock() {
-                    *guard = Some((Instant::now(), result, false));
-                }
-            });
+            spawn_git_info_refresh();
         }
         None
     }
 }
 
+/// Run the git probe on a background thread and store the result. When the
+/// value changed, wake the UI loop: the probe finishes between frames, and an
+/// idle client otherwise kept showing the stale (or, at startup, empty) branch
+/// and dirty counts until some unrelated event happened to redraw.
+#[cfg(not(test))]
+fn spawn_git_info_refresh() {
+    std::thread::spawn(|| {
+        run_git_info_refresh();
+    });
+}
+
+/// Watcher callback: probe now, on the watcher thread (it is already
+/// debounced and off the render path).
+#[cfg(not(test))]
+fn git_watch_changed() {
+    if let Ok(mut guard) = GIT_INFO_CACHE.lock()
+        && let Some((_, _, refreshing)) = guard.as_mut()
+    {
+        *refreshing = true;
+    }
+    run_git_info_refresh();
+}
+
+#[cfg(not(test))]
+fn run_git_info_refresh() {
+    {
+        let result = gather_git_info_inner();
+        if let Some(root) = result.as_ref().and_then(|info| info.repo_root.as_deref()) {
+            git_watch::ensure_started(root, git_watch_changed);
+        }
+        if let Ok(mut stamp) = GIT_PROBE_STAMP.lock() {
+            *stamp = result
+                .as_ref()
+                .and_then(|info| info.repo_root.as_deref())
+                .and_then(git_stamp)
+                .map(|s| (std::time::Instant::now(), s));
+        }
+        let changed = if let Ok(mut guard) = GIT_INFO_CACHE.lock() {
+            let changed = guard
+                .as_ref()
+                .is_none_or(|(_, cached, _)| *cached != result);
+            *guard = Some((std::time::Instant::now(), result, false));
+            changed
+        } else {
+            false
+        };
+        if changed {
+            crate::bus::Bus::global().publish(crate::bus::BusEvent::GitInfoRefreshed);
+        }
+    }
+}
+
+/// Start the git probe and give it up to `budget` to land before returning.
+///
+/// Called once just before the first frame. The probe usually finishes in a
+/// couple of tens of milliseconds, so a short bounded wait lets the very first
+/// frame already show the branch, dirty counts, and commits instead of
+/// painting without them and growing a git section ~100ms later. If git is
+/// slow (huge repo, cold cache, network filesystem) the wait times out and the
+/// result arrives through the normal `GitInfoRefreshed` wake.
+pub(crate) fn prime_git_info(budget: Duration) {
+    #[cfg(not(test))]
+    {
+        if crate::tui::is_ssh_remote() {
+            return;
+        }
+        let _ = gather_git_info();
+        let deadline = std::time::Instant::now() + budget;
+        loop {
+            let pending = match GIT_INFO_CACHE.lock() {
+                Ok(guard) => guard.as_ref().is_some_and(|(_, _, refreshing)| *refreshing),
+                Err(error) => {
+                    crate::logging::warn(&format!("Git warmup cache lock poisoned: {error}"));
+                    false
+                }
+            };
+            if !pending || std::time::Instant::now() >= deadline {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    #[cfg(test)]
+    let _ = budget;
+}
+
 /// Fetch a session's todos plus its goal-level assessments through the same
-/// stale-while-revalidate cache, so the info widget can render goal metadata
+/// stale-while-revalidate cache for consumers that need goal metadata
 /// (closed feedback loop and objectives) without extra disk reads per frame.
+#[cfg(test)]
 pub(super) fn gather_todos_and_goals_for_session(
     session_id: Option<&str>,
 ) -> (Vec<TodoItem>, Vec<crate::todo::TodoGoal>) {
@@ -1311,7 +1592,7 @@ pub(super) fn gather_ambient_info(ambient_enabled: bool) -> Option<AmbientWidget
 ///
 /// Under `cfg(test)` there is no render loop to serve, and the background
 /// refresh is exactly what makes the suite parallel-unsafe: it re-reads the
-/// queue under whatever `KCODE_HOME` is current when the thread runs, not when
+/// queue under whatever `JCODE_HOME` is current when the thread runs, not when
 /// it was queued, so an in-flight refresh can overwrite the cleared process
 /// cache with data loaded from another test's temp home (upstream #596). The
 /// synchronous tests read via `gather_ambient_info_inner` directly, so keeping
@@ -1333,73 +1614,6 @@ fn spawn_ambient_info_refresh(ambient_enabled: bool) {
             }
         });
     }
-}
-
-fn gather_ambient_info_inner(ambient_enabled: bool) -> Option<AmbientWidgetData> {
-    let state = crate::ambient::AmbientState::load().unwrap_or_default();
-    let manager = crate::ambient::AmbientManager::new().ok();
-    let queue_items: Vec<_> = manager
-        .as_ref()
-        .map(|m| m.queue().items().to_vec())
-        .unwrap_or_default();
-    let queue_count = queue_items.len();
-    let next_queue_item = queue_items.iter().min_by_key(|item| item.scheduled_for);
-    let reminder_items: Vec<_> = queue_items
-        .iter()
-        .filter(|item| item.target.is_direct_delivery())
-        .collect();
-    let reminder_count = reminder_items.len();
-    let next_reminder_item = reminder_items
-        .iter()
-        .min_by_key(|item| item.scheduled_for)
-        .copied();
-
-    if !ambient_enabled && reminder_count == 0 {
-        return None;
-    }
-
-    let last_run_ago = state.last_run.map(|t| {
-        let ago = chrono::Utc::now() - t;
-        if ago.num_hours() > 0 {
-            format!("{}h ago", ago.num_hours())
-        } else {
-            format!("{}m ago", ago.num_minutes().max(0))
-        }
-    });
-    let next_wake = match &state.status {
-        crate::ambient::AmbientStatus::Scheduled { next_wake } => {
-            Some(format_countdown_until(*next_wake))
-        }
-        _ => None,
-    };
-
-    let next_queue_preview = next_queue_item.map(|item| {
-        item.task_description
-            .as_deref()
-            .unwrap_or(&item.context)
-            .to_string()
-    });
-    let next_reminder_preview = next_reminder_item.map(|item| {
-        item.task_description
-            .as_deref()
-            .unwrap_or(&item.context)
-            .to_string()
-    });
-
-    Some(AmbientWidgetData {
-        show_widget: ambient_enabled || reminder_count > 1,
-        status: state.status,
-        queue_count,
-        next_queue_preview,
-        reminder_count,
-        next_reminder_preview,
-        last_run_ago,
-        last_summary: state.last_summary,
-        next_wake,
-        next_reminder_wake: next_reminder_item
-            .map(|item| format_countdown_until(item.scheduled_for)),
-        budget_percent: None,
-    })
 }
 
 #[cfg(test)]
@@ -1439,176 +1653,6 @@ pub(crate) fn gather_git_info_inner() -> Option<GitInfo> {
     gather_git_info_in(None)
 }
 
-/// Git status for `dir` (or the process working directory when `None`).
-pub(crate) fn gather_git_info_in(dir: Option<&std::path::Path>) -> Option<GitInfo> {
-    let git = || {
-        let mut cmd = std::process::Command::new("git");
-        if let Some(dir) = dir {
-            cmd.current_dir(dir);
-        }
-        cmd
-    };
-
-    let in_repo = git()
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .output()
-        .ok()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-
-    if !in_repo {
-        return None;
-    }
-
-    let branch = git()
-        .args(["branch", "--show-current"])
-        .output()
-        .ok()
-        .and_then(|o| {
-            if o.status.success() {
-                let b = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                if b.is_empty() { None } else { Some(b) }
-            } else {
-                None
-            }
-        })
-        .unwrap_or_else(|| "HEAD".to_string());
-
-    let mut modified = 0;
-    let mut staged = 0;
-    let mut untracked = 0;
-    let mut all_files: Vec<crate::tui::info_widget::DirtyFile> = Vec::new();
-
-    let repo_root = git()
-        .args(["rev-parse", "--show-toplevel"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| std::path::PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
-
-    if let Ok(output) = git()
-        .args(["status", "--porcelain", "--untracked-files=all"])
-        .output()
-        && output.status.success()
-    {
-        let status = String::from_utf8_lossy(&output.stdout);
-        for line in status.lines() {
-            if line.len() < 3 {
-                continue;
-            }
-            let index_status = line.as_bytes()[0];
-            let worktree_status = line.as_bytes()[1];
-            let file_path = line[3..].to_string();
-
-            if index_status == b'?' {
-                untracked += 1;
-            } else {
-                if index_status != b' ' && index_status != b'?' {
-                    staged += 1;
-                }
-                if worktree_status != b' ' && worktree_status != b'?' {
-                    modified += 1;
-                }
-            }
-
-            all_files.push(crate::tui::info_widget::DirtyFile::new(
-                porcelain_status_letter(index_status, worktree_status),
-                file_path,
-            ));
-        }
-    }
-
-    // Line counts: tracked files from one numstat against HEAD (staged plus
-    // unstaged), untracked files by counting their lines.
-    let numstat = git()
-        .args(["diff", "--numstat", "HEAD"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| parse_numstat(&String::from_utf8_lossy(&o.stdout)))
-        .unwrap_or_default();
-    let mut added_total = 0usize;
-    let mut removed_total = 0usize;
-    for file in &mut all_files {
-        let key = file
-            .path
-            .rsplit(" -> ")
-            .next()
-            .unwrap_or(&file.path)
-            .trim_matches('"');
-        let abs = repo_root.as_ref().map(|root| root.join(key));
-        if file.status == '?' {
-            file.added = abs.as_deref().and_then(count_text_lines);
-            file.removed = file.added.map(|_| 0);
-        } else if let Some(&(a, r)) = numstat.get(key) {
-            file.added = a;
-            file.removed = r;
-        }
-        added_total += file.added.unwrap_or(0);
-        removed_total += file.removed.unwrap_or(0);
-        file.modified_at = abs
-            .as_deref()
-            .and_then(|p| std::fs::symlink_metadata(p).ok())
-            .and_then(|m| m.modified().ok());
-    }
-    // Newest first, so the file being worked on stays visible under the cap.
-    // Deleted files have no mtime and sort last.
-    all_files.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
-    let dirty_total = all_files.len();
-    all_files.truncate(10);
-    let dirty_files = all_files;
-
-    let (ahead, behind) = git()
-        .args(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
-        .output()
-        .ok()
-        .and_then(|o| {
-            if o.status.success() {
-                let text = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                let parts: Vec<&str> = text.split('\t').collect();
-                if parts.len() == 2 {
-                    let a = parts[0].parse::<usize>().unwrap_or(0);
-                    let b = parts[1].parse::<usize>().unwrap_or(0);
-                    Some((a, b))
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        })
-        .unwrap_or((0, 0));
-
-    let recent_commits = git()
-        .args([
-            "log",
-            "-n",
-            "8",
-            "--shortstat",
-            "--format=%x1e%h%x1f%ct%x1f%s",
-        ])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| parse_recent_commits(&String::from_utf8_lossy(&o.stdout), ahead))
-        .unwrap_or_default();
-
-    Some(GitInfo {
-        branch,
-        modified,
-        staged,
-        untracked,
-        ahead,
-        behind,
-        dirty_files,
-        dirty_total,
-        added_total,
-        removed_total,
-        repo_root,
-        recent_commits,
-    })
-}
-
 /// Parse `git log --shortstat --format=%x1e%h%x1f%ct%x1f%s`. The first
 /// `ahead` commits are the ones not yet on the upstream.
 pub(crate) fn parse_recent_commits(
@@ -1622,7 +1666,13 @@ pub(crate) fn parse_recent_commits(
             let mut lines = record.lines();
             let mut fields = lines.next()?.splitn(3, '\x1f');
             let hash = fields.next()?.trim().to_string();
-            let timestamp = fields.next()?.trim().parse().ok()?;
+            let timestamp = match fields.next()?.trim().parse() {
+                Ok(timestamp) => timestamp,
+                Err(error) => {
+                    crate::logging::debug(&format!("Cannot parse git commit timestamp: {error}"));
+                    return None;
+                }
+            };
             let subject = fields.next().unwrap_or("").trim().to_string();
             let (mut added, mut removed) = (None, None);
             // " 3 files changed, 12 insertions(+), 4 deletions(-)"
@@ -1674,26 +1724,6 @@ pub(crate) fn parse_numstat(
     out
 }
 
-/// Line count of a small text file, for untracked files. Large or binary
-/// files return `None` so the widget shows no count rather than a bogus one.
-fn count_text_lines(path: &std::path::Path) -> Option<usize> {
-    const MAX_BYTES: u64 = 2 * 1024 * 1024;
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_BYTES {
-        return None;
-    }
-    let bytes = std::fs::read(path).ok()?;
-    if bytes.contains(&0) {
-        return None;
-    }
-    let lines = bytes.iter().filter(|&&b| b == b'\n').count();
-    Some(if bytes.last().is_some_and(|&b| b != b'\n') {
-        lines + 1
-    } else {
-        lines
-    })
-}
-
 /// Collapse a porcelain `XY` pair into the single letter the Changes widget
 /// shows. Conflicts win, then the worktree side (what the user is editing),
 /// then the index side.
@@ -1711,5 +1741,26 @@ pub(crate) fn porcelain_status_letter(index: u8, worktree: u8) -> char {
         b'D' => 'D',
         b'R' | b'C' => 'R',
         _ => 'M',
+    }
+}
+
+#[cfg(test)]
+#[path = "helpers/account_notice_tests.rs"]
+mod account_notice_tests;
+
+#[cfg(test)]
+mod git_stamp_tests {
+    #[test]
+    fn stamp_changes_when_head_ref_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = dir.path().join(".git");
+        std::fs::create_dir_all(git.join("refs/heads")).unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(git.join("refs/heads/main"), "a\n").unwrap();
+        let before = super::git_stamp(dir.path()).unwrap();
+        assert_eq!(super::git_stamp(dir.path()).unwrap(), before);
+        std::fs::write(git.join("refs/heads/main"), "bb\n").unwrap();
+        assert_ne!(super::git_stamp(dir.path()).unwrap(), before);
+        assert!(super::git_stamp(&dir.path().join("missing")).is_none());
     }
 }

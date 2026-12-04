@@ -13,7 +13,7 @@
 //! - re-exports of the pure catalog/cache types from
 //!   `jcode-provider-openrouter`.
 
-use super::STANDARD_OPENROUTER_API_BASE as DEFAULT_API_BASE;
+const DEFAULT_API_BASE: &str = "https://openrouter.ai/api/v1";
 use crate::provider_catalog::{
     OPENAI_COMPAT_PROFILE, is_safe_env_file_name, is_safe_env_key_name,
     load_api_key_from_env_or_config, normalize_api_base, openai_compatible_profiles,
@@ -90,7 +90,7 @@ pub fn has_openrouter_credentials() -> bool {
 pub fn get_api_key() -> Option<String> {
     let key_name = configured_api_key_name();
     let env_file = configured_env_file_name();
-    load_api_key_from_env_or_config(&key_name, &env_file)
+    crate::provider_catalog::load_runtime_api_key(&key_name, &env_file)
 }
 
 const DEFAULT_API_KEY_NAME: &str = "OPENROUTER_API_KEY";

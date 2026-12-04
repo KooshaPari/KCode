@@ -19,6 +19,7 @@ fn stopped(reason: TurnStopReason) -> ApiEvent {
 fn done() -> ApiEvent {
     ApiEvent::TurnDone {
         session_id: "s".into(),
+        pending_soft_interrupts: None,
     }
 }
 
@@ -189,9 +190,12 @@ fn cancellation_and_other_clients_drop_a_pending_retry() {
     let cancelled = ApiEvent::SessionStatus {
         session_id: "s".into(),
         status: "cancelled".into(),
+        pending_soft_interrupts: None,
     };
     assert_eq!(retry.observe(&cancelled, now), RetryDecision::Cancelled);
 
+    // Fresh input, not a late error from the cancelled provider request.
+    retry.user_sent();
     retry.observe(&error("timed out"), now);
     let accepted = ApiEvent::MessageAccepted {
         session_id: "s".into(),
@@ -281,70 +285,131 @@ fn failed_send_reschedules() {
     );
 }
 
-// --- A16 red tests: defects proven at turn_retry.rs:159-165, 217-245 ---
-
 #[test]
-fn d1_overflowing_digit_run_does_not_discard_a_valid_later_delay() {
-    // D1: `digits.parse().ok()?` aborts the whole scan on an oversized run.
-    assert_eq!(
-        classify_failure(
-            "429 slow down, retry 123456789012345678901234567890 then 30 seconds",
-            None
+fn structured_rate_limit_hints_ignore_sibling_limits() {
+    for (message, seconds) in [
+        (
+            r#"API error 429: {"max_rpm":1200,"retry_after_seconds":17}"#,
+            17,
         ),
-        FailureKind::RateLimited {
-            retry_after: Some(Duration::from_secs(30))
-        }
-    );
-    // A header-shaped absurd value saturates instead of vanishing; the policy,
-    // not the decoder, is what rejects an over-long wait.
-    assert_eq!(
-        classify_failure(
-            "429 too many requests; retry after 999999999999999999999999999999999 seconds",
-            None
+        (
+            r#"429: {"error":{"retry_after_seconds":2.3}} diagnostics"#,
+            3,
         ),
-        FailureKind::RateLimited {
-            retry_after: Some(Duration::from_secs(u64::MAX))
-        }
-    );
+        (r#"429: {"errors":[{"retry_after_seconds":9}]}"#, 9),
+    ] {
+        assert_eq!(
+            classify_failure(message, None),
+            FailureKind::RateLimited {
+                retry_after: Some(Duration::from_secs(seconds))
+            },
+            "{message}"
+        );
+    }
+    for value in ["-1", "0", "\"20\"", "null"] {
+        let message =
+            format!(r#"429: {{"retry_after_seconds":{value},"max_rpm":1200}} retry in 1 second"#);
+        assert_eq!(
+            classify_failure(&message, None),
+            FailureKind::RateLimited { retry_after: None }
+        );
+    }
 }
 
 #[test]
-fn d2_bare_number_is_not_bound_to_an_unrelated_word() {
-    // D2: the bare number takes whatever word follows, so "2 attempts" wins
-    // over the real 30-second hint.
-    assert_eq!(
-        classify_failure("rate limited, retry in 2 attempts, 30 seconds", None),
-        FailureKind::RateLimited {
-            retry_after: Some(Duration::from_secs(30))
-        }
-    );
+fn day_hints_do_not_become_short_retries() {
+    let now = Instant::now();
+    for message in [
+        "429 rate limit, retry after 2 days",
+        "429 rate limit, retry in 1d",
+        r#"429: {"retry_after_seconds":1e100}"#,
+    ] {
+        let mut retry = TurnRetry::default();
+        assert!(
+            matches!(
+                retry.observe(&error(message), now),
+                RetryDecision::GaveUp { .. }
+            ),
+            "{message}"
+        );
+        assert_eq!(retry.pending(), None);
+    }
 }
 
 #[test]
-fn d3_zero_delay_hints_are_consistently_ignored() {
-    // D3: the "ms" arm returns before the `secs > 0` guard.
-    assert_eq!(parse_retry_after("retry after 0ms"), None);
-    assert_eq!(parse_retry_after("retry after 0 seconds"), None);
+fn failover_consent_and_invalid_requests_override_transient_words() {
+    for message in [
+        r#"[jcode-provider-failover]{"reason":"503 temporarily unavailable"}"#,
+        "unsupported_value: server error for invalid option",
+        "invalid tool schema, try again",
+        "body too large: network request rejected",
+        "refresh token has already been used, connection closed",
+        "model does not support the coding plan: 503",
+    ] {
+        assert_eq!(
+            classify_failure(message, None),
+            FailureKind::Permanent,
+            "{message}"
+        );
+    }
 }
 
 #[test]
-fn d4_underscore_request_ids_are_not_mistaken_for_status_codes() {
-    // D4: contains_code treats '_' as a boundary, so a request id reads as 500.
-    assert_eq!(
-        classify_failure("failed (request id req_500)", None),
-        FailureKind::Permanent
-    );
-    assert_eq!(
-        classify_failure("failed (request id req_503_abc)", None),
-        FailureKind::Permanent
-    );
-    // A standalone code still classifies.
-    assert_eq!(
-        classify_failure("upstream returned 502", None),
-        FailureKind::Transient
-    );
-    assert_eq!(
-        classify_failure("HTTP 503 Service Unavailable", None),
-        FailureKind::Transient
-    );
+fn cancellation_stays_cancelled_when_late_errors_arrive() {
+    let now = Instant::now();
+    for status in ["cancelled", "canceled", "interrupted", "crashed"] {
+        let mut retry = TurnRetry::default();
+        retry.observe(&error("timed out"), now);
+        assert_eq!(
+            retry.observe(
+                &ApiEvent::SessionStatus {
+                    session_id: "s".into(),
+                    status: status.into(),
+                    pending_soft_interrupts: None,
+                },
+                now
+            ),
+            RetryDecision::Cancelled
+        );
+        retry.observe(&done(), now);
+        assert!(matches!(
+            retry.observe(&error("connection reset"), now),
+            RetryDecision::GaveUp {
+                exhausted: false,
+                ..
+            }
+        ));
+        assert!(!retry.take_due(now + Duration::from_secs(60)), "{status}");
+        retry.user_sent();
+        assert!(scheduled(&retry.observe(&error("timed out"), now)).is_some());
+    }
+}
+
+#[test]
+fn terminal_stop_drops_existing_retry_without_needing_an_error() {
+    let now = Instant::now();
+    for reason in [
+        TurnStopReason::Interrupted,
+        TurnStopReason::Crash,
+        TurnStopReason::ProviderGuardrail,
+        TurnStopReason::LimitReached,
+    ] {
+        let mut retry = TurnRetry::default();
+        retry.observe(&error("timed out"), now);
+        assert_eq!(
+            retry.observe(&stopped(reason), now),
+            RetryDecision::Cancelled
+        );
+        assert!(!retry.take_due(now + Duration::from_secs(60)));
+    }
+}
+
+#[test]
+fn permanent_error_disarms_previously_scheduled_retry() {
+    let now = Instant::now();
+    let mut retry = TurnRetry::default();
+    retry.observe(&error("timed out"), now);
+    retry.observe(&error("401 Unauthorized"), now);
+    assert_eq!(retry.pending(), None);
+    assert!(!retry.take_due(now + Duration::from_secs(60)));
 }

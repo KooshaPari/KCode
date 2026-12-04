@@ -179,6 +179,34 @@ fn salvage_glued_journal_entries(line: &str, mut apply: impl FnMut(SessionJourna
 /// line preserves the rest of the transcript; per-entry `meta` snapshots make
 /// later entries self-sufficient for metadata, and appended messages after a
 /// gap are far better than losing the whole tail.
+/// Snapshot files at or above this size journal metadata-only changes
+/// instead of rewriting the whole transcript.
+const METADATA_SNAPSHOT_MAX_BYTES: u64 = 1024 * 1024;
+
+/// Apply the metadata from the newest journal entry without deserializing
+/// any appended messages.
+fn apply_latest_journal_meta(session: &mut Session, journal_path: &Path) {
+    #[derive(serde::Deserialize)]
+    struct MetaOnly {
+        meta: super::journal::SessionJournalMeta,
+    }
+    let Ok(file) = std::fs::File::open(journal_path) else {
+        return;
+    };
+    for line in BufReader::new(file).lines() {
+        let Ok(line) = line else { break };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Ok(entry) = serde_json::from_str::<MetaOnly>(trimmed) {
+            // Compatibility fields can retain an earlier entry's value, so
+            // applying only the last metadata record loses that state.
+            session.apply_journal_meta(entry.meta);
+        }
+    }
+}
+
 fn replay_journal_lines(
     journal_path: &Path,
     mut apply: impl FnMut(SessionJournalEntry),
@@ -238,7 +266,7 @@ impl Session {
     /// Replace every stored inline image with a text note, after a provider
     /// deterministically rejected an image (#1712). Persisted on next save.
     pub fn strip_all_images(&mut self) -> usize {
-        let mut contents: Vec<&mut Vec<crate::message::ContentBlock>> =
+        let mut contents: Vec<&mut crate::message::SharedContent> =
             self.messages.iter_mut().map(|m| &mut m.content).collect();
         let stripped = jcode_compaction_core::strip_all_images_in_contents(&mut contents);
         if stripped > 0 {
@@ -324,6 +352,7 @@ impl Session {
             );
         }
         self.guard_snapshot_shrink(snapshot_path, journal_path);
+        self.trim_env_snapshots();
         storage::write_json_fast(snapshot_path, self)?;
         if journal_path.exists() {
             let _ = std::fs::remove_file(journal_path);
@@ -375,10 +404,25 @@ impl Session {
         let journal_entries = replay_stats.entries;
         let journal_ms = journal_start.elapsed().as_millis();
         let finalize_start = Instant::now();
+        session.refresh_agent_model_overrides()?;
         session.backfill_prompt_title();
         session.reset_persist_state(path.exists());
         session.reset_provider_messages_cache();
         session.mark_memory_profile_dirty();
+        // Sessions written before tool screenshots were bounded (#1680) can
+        // hold hundreds of MB of old inline images. Decay them now so the next
+        // save rewrites a compact snapshot.
+        let decayed_tool_images = session.decay_old_tool_images();
+        if decayed_tool_images > 0 {
+            crate::logging::event_info(
+                "SESSION_PERSISTENCE",
+                vec![
+                    ("phase", "tool_images_decayed_on_load".to_string()),
+                    ("session_id", session.id.clone()),
+                    ("images", decayed_tool_images.to_string()),
+                ],
+            );
+        }
         if replay_stats.is_corrupt() {
             session.schedule_checkpoint_after_corrupt_journal(&journal_path);
         }
@@ -446,7 +490,37 @@ impl Session {
 
     pub fn load(session_id: &str) -> Result<Self> {
         let path = session_path(session_id)?;
-        Self::load_from_path(&path)
+        let mut session = Self::load_from_path(&path)?;
+        session.refresh_agent_model_overrides()?;
+        Ok(session)
+    }
+
+    /// Like [`Self::load`], but uses the copy parsed in the background at
+    /// server startup when it still matches disk (see `session::prewarm`).
+    /// Only for resume, which consumes the copy exactly once.
+    pub fn load_for_resume(session_id: &str) -> Result<Self> {
+        if let Some(mut session) = super::prewarm::take(session_id) {
+            session.refresh_agent_model_overrides()?;
+            crate::logging::info(&format!(
+                "[TIMING] session_load: session={session_id}, source=prewarm, messages={}",
+                session.messages.len()
+            ));
+            return Ok(session);
+        }
+        match Self::load(session_id) {
+            Ok(session) => Ok(session),
+            Err(error) if !super::session_exists(session_id) => {
+                if let Some(session) = super::reload_handoff::load_reload_handoff(session_id)? {
+                    crate::logging::info(&format!(
+                        "[TIMING] session_load: session={session_id}, source=reload_handoff, messages={}",
+                        session.messages.len()
+                    ));
+                    return Ok(session);
+                }
+                Err(error)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Load only the metadata needed for remote-client startup.
@@ -459,9 +533,26 @@ impl Session {
         // `from_slice` over the whole file is several times faster than
         // `from_reader` (which pulls bytes one at a time through io::Read) on
         // multi-MB sessions, and resume reads this on the first-frame path.
-        let bytes = std::fs::read(&path)?;
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(session) =
+                    super::reload_handoff::load_reload_handoff_startup_stub(session_id)?
+                {
+                    return Ok(session);
+                }
+                return Err(error.into());
+            }
+            Err(error) => return Err(error.into()),
+        };
         let stub: SessionStartupStub = serde_json::from_slice(&bytes)?;
-        Ok(Self::session_from_startup_stub(stub))
+        let mut session = Self::session_from_startup_stub(stub);
+        // Metadata changes on large sessions are journaled instead of forcing
+        // a full snapshot rewrite, so the journal holds the latest metadata.
+        apply_latest_journal_meta(&mut session, &session_journal_path_from_snapshot(&path));
+        session.reset_persist_state(true);
+        session.refresh_agent_model_overrides()?;
+        Ok(session)
     }
 
     pub fn load_for_remote_startup(session_id: &str) -> Result<Self> {
@@ -475,6 +566,7 @@ impl Session {
         let snapshot_ms = snapshot_start.elapsed().as_millis();
         let mut session = Self::session_from_remote_startup_snapshot(snapshot);
         dedupe_messages_by_id(&mut session.messages);
+        session.refresh_agent_model_overrides()?;
         let journal_path = session_journal_path_from_snapshot(&path);
         let journal_bytes = file_len_or_zero(&journal_path);
         let journal_start = Instant::now();
@@ -491,6 +583,7 @@ impl Session {
         })?;
         let journal_ms = journal_start.elapsed().as_millis();
         let finalize_start = Instant::now();
+        session.refresh_agent_model_overrides()?;
         session.backfill_prompt_title();
         session.reset_persist_state(path.exists());
         session.reset_provider_messages_cache();
@@ -572,13 +665,28 @@ impl Session {
 
     fn save_inner(&mut self, force: bool) -> Result<()> {
         // Shutdown waits for this guard so it cannot exit mid-checkpoint.
+        let pre_start = Instant::now();
         let _save_guard = SAVES_IN_FLIGHT
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard_ms = pre_start.elapsed().as_millis();
+        self.refresh_agent_model_overrides()?;
+        let overrides_ms = pre_start.elapsed().as_millis() - guard_ms;
         // A session that migrated to another machine (or whose on-disk copy was
         // replaced by a newer returned transcript) must not be overwritten by
         // this stale in-memory copy.
-        if let Some(block) = self.migration_lease_block() {
+        let lease = self.migration_lease_block();
+        let pre_ms = pre_start.elapsed().as_millis();
+        if pre_ms >= 50 {
+            crate::logging::info(&format!(
+                "[TIMING] session save preamble: session={}, guard={}ms, overrides={}ms, lease={}ms",
+                self.id,
+                guard_ms,
+                overrides_ms,
+                pre_ms - guard_ms - overrides_ms
+            ));
+        }
+        if let Some(block) = lease {
             crate::logging::warn(&format!("Session {} not persisted: {}", self.id, block));
             return Ok(());
         }
@@ -641,11 +749,16 @@ impl Session {
         let snapshot_bytes_before = file_len_or_zero(&path);
         let journal_bytes_before = file_len_or_zero(&journal_path);
         let current_meta = self.journal_meta();
-        let metadata_needs_snapshot = self
-            .persist_state
-            .last_meta
-            .as_ref()
-            .is_some_and(|prev| metadata_requires_snapshot(prev, &current_meta));
+        // Every journal entry carries the full metadata and replay (and the
+        // startup stub) applies it, so a metadata change only needs a snapshot
+        // to keep small files self-contained. For large transcripts the full
+        // rewrite cost ~0.6s per resume of a 40MB session, so journal it.
+        let metadata_needs_snapshot = snapshot_bytes_before < METADATA_SNAPSHOT_MAX_BYTES
+            && self
+                .persist_state
+                .last_meta
+                .as_ref()
+                .is_some_and(|prev| metadata_requires_snapshot(prev, &current_meta));
         let vectors_need_snapshot = !self.persist_state.snapshot_exists
             || self.persist_state.messages_mode == PersistVectorMode::Full
             || self.persist_state.env_snapshots_mode == PersistVectorMode::Full
@@ -696,8 +809,24 @@ impl Session {
             )
         } else {
             let entry_build_start = Instant::now();
+            let mut entry_meta = current_meta.clone();
+            // A transcript-stripped stub never loaded the compaction state, so
+            // its `None` means "unknown", not "cleared". Writing it would erase
+            // the owner's summary on replay, and the next resume or split would
+            // see the full uncompacted transcript and emergency-compact it.
+            if self.persist_state.transcript_stripped
+                || (entry_meta.compaction.is_some()
+                    && self
+                        .persist_state
+                        .last_meta
+                        .as_ref()
+                        .is_some_and(|prev| prev.compaction == entry_meta.compaction))
+            {
+                entry_meta.compaction = None;
+                entry_meta.compaction_unchanged = true;
+            }
             let entry = SessionJournalEntry {
-                meta: current_meta.clone(),
+                meta: entry_meta,
                 append_messages: self.messages[self.persist_state.messages_len..].to_vec(),
                 append_env_snapshots: self.env_snapshots[self.persist_state.env_snapshots_len..]
                     .to_vec(),
@@ -819,6 +948,8 @@ impl Session {
             fields.push(("error", crate::util::format_error_chain(error)));
             crate::logging::event_warn("SESSION_PERSISTENCE", fields);
         } else {
+            super::reload_handoff::remove_reload_handoff(&self.id);
+            crate::mobile_sync::notify_session_persisted(&self.id);
             if let Err(error) = crate::recent_session_index::upsert_session(self) {
                 crate::logging::warn(&format!(
                     "Failed to update recent-session metadata for {}: {error}",

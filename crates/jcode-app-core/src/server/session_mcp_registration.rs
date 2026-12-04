@@ -6,14 +6,8 @@
 //! an owner that already registered its servers, while a session that exists
 //! only on disk has none at all.
 
-use std::collections::HashMap;
+use super::session_manager::SessionManager;
 use std::sync::Arc;
-
-use tokio::sync::{Mutex, RwLock};
-
-use crate::agent::Agent;
-
-type SessionAgents = Arc<RwLock<HashMap<String, Arc<Mutex<Agent>>>>>;
 
 /// What a target-aware subscribe must do about the target session's MCP servers.
 pub(super) struct TargetSessionMcp {
@@ -40,7 +34,7 @@ pub(super) struct TargetSessionMcp {
 /// `false`, and registered nothing: the session ran with no `mcp__*` tools,
 /// silently, while a freshly created session had them.
 pub(super) async fn resolve_target_session_mcp(
-    sessions: &SessionAgents,
+    sessions: &Arc<SessionManager>,
     target_session_id: &str,
 ) -> TargetSessionMcp {
     let exists_on_disk = crate::session::session_exists(target_session_id);

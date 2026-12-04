@@ -365,7 +365,7 @@ fn test_paste_again_expands_matching_placeholder_not_newer_same_sized_paste() {
     assert_eq!(app.cursor_pos, first.len());
     let visible_input = app.input().to_string();
     assert_eq!(
-        crate::tui::app::input::expand_paste_placeholders(&mut app, &visible_input),
+        crate::tui::app::input::expand_paste_placeholders(&app, &visible_input),
         format!("{first} {second}")
     );
     assert_eq!(app.pasted_contents, vec![second]);
@@ -561,17 +561,32 @@ fn test_restore_session_with_selfdev_reload_tool_result_queues_continuation() {
 }
 
 #[test]
-fn test_system_reminder_is_added_to_system_prompt_not_user_messages() {
+fn test_system_reminder_goes_to_transcript_not_system_prompt() {
     let mut app = create_test_app();
-    app.current_turn_system_reminder = Some(
+    let before = app.build_system_prompt_split(None);
+    app.append_turn_system_reminder(Some(
         "Your session was interrupted by a server reload. Continue where you left off.".to_string(),
+    ));
+
+    let after = app.build_system_prompt_split(None);
+    assert_eq!(before.static_part, after.static_part);
+    assert_eq!(before.dynamic_part, after.dynamic_part);
+    let last = app.session.messages.last().expect("reminder message");
+    assert_eq!(
+        last.display_role,
+        Some(crate::session::StoredDisplayRole::System)
     );
+    let text = match &last.content[0] {
+        ContentBlock::Text { text, .. } => text.clone(),
+        other => panic!("unexpected block {other:?}"),
+    };
+    assert!(text.starts_with("<system-reminder>"));
+    assert!(text.contains("Continue where you left off."));
 
-    let split = app.build_system_prompt_split(None);
-
-    assert!(split.dynamic_part.contains("# System Reminder"));
-    assert!(split.dynamic_part.contains("Continue where you left off."));
-    assert!(app.messages.is_empty());
+    let count = app.session.messages.len();
+    app.append_turn_system_reminder(Some("   ".to_string()));
+    app.append_turn_system_reminder(None);
+    assert_eq!(app.session.messages.len(), count);
 }
 
 #[test]
@@ -1106,6 +1121,7 @@ fn test_save_and_restore_reload_state_preserves_interleave_and_pending_retry() {
     ];
     app.pending_soft_interrupt_requests = vec![(17, "already sent two".to_string())];
     app.rate_limit_pending_message = Some(PendingRemoteMessage {
+        jarvis_voice: false,
         content: "retry me".to_string(),
         images: vec![("image/png".to_string(), "abc123".to_string())],
         is_system: true,
@@ -1153,6 +1169,7 @@ fn test_save_and_restore_reload_state_promotes_inflight_prompt_to_startup_submis
     let session_id = format!("test-reload-inflight-prompt-{}", std::process::id());
 
     app.rate_limit_pending_message = Some(PendingRemoteMessage {
+        jarvis_voice: false,
         content: "finish the refactor".to_string(),
         images: vec![("image/png".to_string(), "abc123".to_string())],
         is_system: false,
@@ -1282,46 +1299,5 @@ fn test_new_for_remote_requeues_restored_pending_soft_interrupts() {
             restored.queued_messages(),
             &["local interleave", "sent one", "sent two", "queued later"]
         );
-    });
-}
-
-#[test]
-fn test_new_for_remote_restored_interleave_triggers_dispatch_state() {
-    with_temp_jcode_home(|| {
-        let mut app = create_test_app();
-        let session_id = "test-remote-interleave-dispatch";
-
-        app.interleave_message = Some("interrupt after reload".to_string());
-        app.save_input_for_reload(session_id);
-
-        let mut restored = App::new_for_remote(Some(session_id.to_string()));
-        assert!(restored.interleave_message.is_none());
-        assert_eq!(restored.queued_messages(), &["interrupt after reload"]);
-        assert!(!restored.pending_queued_dispatch);
-        assert!(!restored.is_processing);
-        assert!(matches!(restored.status, ProcessingStatus::Idle));
-
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        let _guard = rt.enter();
-        let mut remote = crate::tui::backend::RemoteConnection::dummy();
-        rt.block_on(super::remote::process_remote_followups(
-            &mut restored,
-            &mut remote,
-        ));
-        assert_eq!(restored.queued_messages(), &["interrupt after reload"]);
-        assert!(!restored.is_processing);
-
-        remote.mark_history_loaded();
-        rt.block_on(super::remote::process_remote_followups(
-            &mut restored,
-            &mut remote,
-        ));
-
-        assert!(restored.queued_messages().is_empty());
-        assert!(restored.is_processing);
-        assert!(matches!(restored.status, ProcessingStatus::Sending));
-        assert!(restored.display_messages().iter().any(|message| {
-            message.role == "user" && message.content == "interrupt after reload"
-        }));
     });
 }

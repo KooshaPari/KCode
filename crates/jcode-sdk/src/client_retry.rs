@@ -81,45 +81,47 @@ impl JcodeClient {
                         output,
                         error,
                     }),
-                    ApiEvent::TokenUsage {
+                ApiEvent::TokenUsage {
+                    input,
+                    output,
+                    cache_read_input,
+                    cache_creation_input,
+                    effective_budget,
+                    ..
+                } => {
+                    result.usage = Some(Usage {
                         input,
                         output,
                         cache_read_input,
                         cache_creation_input,
-                        ..
-                    } => {
-                        result.usage = Some(Usage {
-                            input,
-                            output,
-                            cache_read_input,
-                            cache_creation_input,
-                        })
-                    }
-                    ApiEvent::PermissionRequest { request_id, .. } if options.auto_approve => {
-                        self.respond_to_permission(
-                            session_id,
-                            &request_id,
-                            PermissionDecision::Allow,
-                        )?;
-                    }
-                    ApiEvent::TurnStopped {
-                        reason, message, ..
-                    } => {
-                        result.stop_reason = Some(reason);
-                        result.stop_message = Some(message);
-                    }
-                    ApiEvent::TurnDone { .. } => {
-                        text_stream.finish(&mut result);
-                        if retry_at.is_some() {
-                            // The failed attempt closed; wait out the backoff and
-                            // resume the same session instead of reporting it.
-                            break;
-                        }
-                        return Ok(result);
-                    }
-                    _ => {}
+                        effective_budget,
+                    })
                 }
+                ApiEvent::PermissionRequest { request_id, .. } if options.auto_approve => {
+                    self.respond_to_permission(
+                        session_id,
+                        &request_id,
+                        PermissionDecision::Allow,
+                    )?;
+                }
+                ApiEvent::TurnStopped {
+                    reason, message, ..
+                } => {
+                    result.stop_reason = Some(reason);
+                    result.stop_message = Some(message);
+                }
+                ApiEvent::TurnDone { .. } => {
+                    text_stream.finish(&mut result);
+                    if retry_at.is_some() {
+                        // The failed attempt closed; wait out the backoff and
+                        // resume the same session instead of reporting it.
+                        break;
+                    }
+                    return Ok(result);
+                }
+                _ => {}
             }
+        }
             let Some(at) = retry_at else {
                 return Err(self.disconnect_error());
             };

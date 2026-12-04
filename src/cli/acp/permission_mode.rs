@@ -33,6 +33,8 @@ pub(crate) async fn apply_permission_mode(session: &Arc<DaemonSession>, value: &
                 // stands, and a host that wants one names a single (server,
                 // tool) pair through ConfigureTools itself.
                 allowed_mcp_tools: Vec::new(),
+                // A read-only session appends no instructions of its own.
+                system_prompt_append: None,
             },
         })
         .await?;

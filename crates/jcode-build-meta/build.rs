@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod build_inputs;
+
 // Build metadata generator for the jcode workspace.
 //
 // This is the single source of truth for the KCODE_* compile-time values that
@@ -213,6 +215,10 @@ fn main() {
     println!("cargo:rerun-if-env-changed=KCODE_BUILD_GIT_DATE");
     println!("cargo:rerun-if-env-changed=KCODE_BUILD_GIT_DIRTY");
     println!("cargo:rerun-if-env-changed=KCODE_BUILD_GIT_TAG");
+    let metadata_path = std::env::var_os("KCODE_BUILD_METADATA_FILE");
+    for directive in build_inputs::metadata_rerun_inputs(metadata_path.as_deref()) {
+        println!("{directive}");
+    }
 }
 
 /// Workspace root, derived from this crate's manifest dir (`crates/jcode-build-meta`).
@@ -334,7 +340,20 @@ fn resolve_build_semver(
     // turn invalidated `jcode-build-meta` and force-recompiled the entire crate
     // graph (base -> app-core -> tui -> cli). Deriving the value deterministically
     // keeps incremental rebuilds incremental.
-    let offset = commits_since_base_tag(base_version).unwrap_or(0);
+    let offset = commits_since_base_tag(base_version)
+        .or_else(|| {
+            let description = match std::env::var("KCODE_BUILD_GIT_TAG") {
+                Ok(description) => Some(description),
+                Err(std::env::VarError::NotPresent) => None,
+                Err(std::env::VarError::NotUnicode(_)) => {
+                    println!("cargo:warning=Ignoring non-Unicode KCODE_BUILD_GIT_TAG");
+                    None
+                }
+            }
+            .or_else(|| metadata_value("git_tag"))?;
+            build_inputs::base_tag_offset(&description, base_version)
+        })
+        .unwrap_or(0);
     let patch = base_version.2.saturating_add(offset);
     Ok(format!(
         "{}.{}.{}{}",

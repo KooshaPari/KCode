@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 /// KCode without losing its original display marker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoredDisplayRole {
+    /// Jarvis-authored user turn. Provenance affects presentation only, never
+    /// the conversation role, so it is a real user turn for accounting.
+    JarvisUser,
     System,
     BackgroundTask,
     /// Informational file-change marker authored by JCode. It is not a user
@@ -27,6 +30,7 @@ impl<'de> Deserialize<'de> for StoredDisplayRole {
     {
         let raw = String::deserialize(deserializer)?;
         Ok(match raw.as_str() {
+            "jarvis_user" => Self::JarvisUser,
             "system" => Self::System,
             "background_task" => Self::BackgroundTask,
             "file_activity" => Self::FileActivity,
@@ -41,6 +45,7 @@ impl Serialize for StoredDisplayRole {
         S: serde::Serializer,
     {
         match self {
+            Self::JarvisUser => serializer.serialize_str("jarvis_user"),
             Self::System => serializer.serialize_str("system"),
             Self::BackgroundTask => serializer.serialize_str("background_task"),
             Self::FileActivity => serializer.serialize_str("file_activity"),

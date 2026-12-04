@@ -115,7 +115,8 @@ async fn run_consolidation(provider: &Arc<dyn Provider>) -> anyhow::Result<()> {
         content: vec![ContentBlock::Text {
             text: full_user_message,
             cache_control: None,
-        }],
+        }]
+        .into(),
         timestamp: None,
         tool_duration_ms: None,
     };
