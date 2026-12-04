@@ -8,13 +8,10 @@ const GOOGLE_USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v1/userinfo
 pub const DEFAULT_PORT: u16 = 51121;
 const LOOPBACK_HOST: &str = "127.0.0.1";
 const REDIRECT_PATH: &str = "/oauth-callback";
-// OAuth credentials from Google's Antigravity desktop app.
-// These are for a desktop OAuth client where the client secret is safe to embed.
-// Env vars remain available as optional overrides.
-// gitleaks:allow - public desktop OAuth credentials, safe to embed
+// OAuth client ID from Google's Antigravity desktop app. The ID is public by
+// design; the client secret must come from the environment at runtime.
 const ANTIGRAVITY_CLIENT_ID: &str =
-    "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"; // gitleaks:allow
-const ANTIGRAVITY_CLIENT_SECRET: &str = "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"; // gitleaks:allow
+    "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
 const CLIENT_ID_ENV: &str = "JCODE_ANTIGRAVITY_CLIENT_ID";
 const CLIENT_SECRET_ENV: &str = "JCODE_ANTIGRAVITY_CLIENT_SECRET";
 const VERSION_ENV: &str = "JCODE_ANTIGRAVITY_VERSION";
@@ -47,7 +44,7 @@ fn antigravity_client_secret() -> String {
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| ANTIGRAVITY_CLIENT_SECRET.to_string())
+        .unwrap_or_default()
 }
 
 fn antigravity_version() -> String {
@@ -668,7 +665,7 @@ mod tests {
         crate::env::set_var(CLIENT_SECRET_ENV, "   ");
 
         assert_eq!(antigravity_client_id(), ANTIGRAVITY_CLIENT_ID);
-        assert_eq!(antigravity_client_secret(), ANTIGRAVITY_CLIENT_SECRET);
+        assert_eq!(antigravity_client_secret(), "");
 
         crate::env::remove_var(CLIENT_ID_ENV);
         crate::env::remove_var(CLIENT_SECRET_ENV);

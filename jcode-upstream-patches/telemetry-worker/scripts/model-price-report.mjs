@@ -27,7 +27,7 @@ export function buildModelPriceReport(observed, prices) {
     unpriced_reported_tokens: unpricedReportedTokens,
     matched_token_pct: reportedTokens ? 100 * (1 - unpricedReportedTokens / reportedTokens) : null,
     unpriced: [...missing.values()]
-      .map((item) => ({ ...item, providers: [...item.providers].sort() }))
+      .map((item) => ({ ...item, providers: [...item.providers].sort((a, b) => a.localeCompare(b)) }))
       .sort((a, b) => b.reported_tokens - a.reported_tokens || String(a.model).localeCompare(String(b.model))),
   };
 }

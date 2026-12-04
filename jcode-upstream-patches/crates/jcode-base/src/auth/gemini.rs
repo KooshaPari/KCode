@@ -7,13 +7,10 @@ const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v2/userinfo";
 pub const GEMINI_MANUAL_REDIRECT_URI: &str = "https://codeassist.google.com/authcode";
 pub const GEMINI_CLI_AUTH_SOURCE_ID: &str = "gemini_cli_oauth_creds";
-// OAuth credentials from Google's official Gemini CLI (@google/gemini-cli).
-// These are for a "Desktop app" OAuth type where the client secret is safe to embed.
-// See: https://developers.google.com/identity/protocols/oauth2#installed
-// gitleaks:allow - public desktop OAuth credentials, safe to embed
+// OAuth client ID from Google's official Gemini CLI (@google/gemini-cli).
+// The ID is public by design; the client secret must come from the environment.
 const GEMINI_CLIENT_ID: &str =
-    "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com"; // gitleaks:allow
-const GEMINI_CLIENT_SECRET: &str = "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"; // gitleaks:allow
+    "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com";
 // Env vars can override the hardcoded credentials if needed
 const GEMINI_CLIENT_ID_ENV: &str = "GEMINI_CLIENT_ID";
 const GEMINI_CLIENT_SECRET_ENV: &str = "GEMINI_CLIENT_SECRET";
@@ -100,7 +97,7 @@ fn gemini_client_id() -> String {
 }
 
 fn gemini_client_secret() -> String {
-    std::env::var(GEMINI_CLIENT_SECRET_ENV).unwrap_or_else(|_| GEMINI_CLIENT_SECRET.to_string())
+    std::env::var(GEMINI_CLIENT_SECRET_ENV).unwrap_or_default()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

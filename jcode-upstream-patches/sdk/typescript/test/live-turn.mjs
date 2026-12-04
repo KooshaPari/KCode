@@ -36,7 +36,7 @@ const turn = await client.run(session.session_id, "Reply with exactly: PONG42", 
   onEvent: (event) => kinds.add(event.ev),
 });
 console.log(`turn text: ${JSON.stringify(turn.text)}`);
-console.log(`turn events: ${[...kinds].sort().join(", ")}`);
+console.log(`turn events: ${[...kinds].sort((a, b) => a.localeCompare(b)).join(", ")}`);
 
 assert.ok(turn.text.includes("PONG42"), `unexpected reply: ${turn.text}`);
 assert.ok(kinds.has("message_accepted"), "no message_accepted acknowledgement");

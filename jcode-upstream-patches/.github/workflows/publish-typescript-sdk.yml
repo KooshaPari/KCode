@@ -71,9 +71,10 @@ jobs:
         working-directory: ${{ github.workspace }}
         env:
           GH_TOKEN: ${{ github.token }}
+          JCODE_RELEASE_TAG: ${{ inputs.jcode_release_tag }}
         run: |
           mkdir -p sdk-runtime-assets
-          gh release download "${{ inputs.jcode_release_tag }}" --dir sdk-runtime-assets \
+          gh release download "$JCODE_RELEASE_TAG" --dir sdk-runtime-assets \
             --pattern 'jcode-linux-x86_64.tar.gz' \
             --pattern 'jcode-linux-aarch64.tar.gz' \
             --pattern 'jcode-macos-x86_64.tar.gz' \
