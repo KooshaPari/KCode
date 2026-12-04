@@ -34,7 +34,7 @@ MAIN_SOCKET = f"/run/user/{os.getuid()}/jcode.sock"
 TAKEHOME_SOURCE = os.environ.get(
     "TAKEHOME_SOURCE", str(Path.home() / "original_performance_takehome")
 )
-BENCHMARK_DIR = "/tmp/takehome-benchmark"
+BENCHMARK_DIR = os.path.expanduser("~/CodeProjects/temp/takehome-benchmark")
 BASELINE = 147734
 
 

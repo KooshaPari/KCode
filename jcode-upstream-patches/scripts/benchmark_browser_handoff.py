@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import fcntl
+import html
 import json
 import os
 from pathlib import Path
@@ -90,7 +91,7 @@ class Fixture:
 <button>Search</button></form>'''
                     elif not post and step == 'results' and state['task'] == 'search':
                         state['search_valid'] = query == {'q': [state['values'][0]], 'category': [state['values'][1]]}
-                        body = (f'<h1>Results</h1><a href="{root}/item">{state["values"][0]} {state["values"][1]}</a>'
+                        body = (f'<h1>Results</h1><a href="{root}/item">{html.escape(state["values"][0])} {html.escape(state["values"][1])}</a>'
                                 if state['search_valid'] else '<h1>No matching results</h1>')
                     elif not post and step == 'item' and state['task'] == 'search' and state['search_valid']:
                         body = f'<h1>Item details</h1><a href="{root}/navigation">Specifications</a>'
@@ -632,7 +633,7 @@ def main():
                 'pairs_per_task_phase': args.trials, 'tasks': args.tasks, 'phase': args.phase, 'arm': args.arm, 'expected_handoff_provider': args.expected_handoff_provider, 'timing': 'run process start through process exit, daemon startup excluded'}
     (args.output / 'metadata.json').write_text(json.dumps(metadata, indent=2) + '\n')
     # Short private runtime path avoids Unix socket path limits. Do not alter shared daemon.
-    with tempfile.TemporaryDirectory(prefix='jbh-', dir=os.environ.get('JCODE_SCRATCH_DIR', '/tmp')) as directory:
+    with tempfile.TemporaryDirectory(prefix='jbh-', dir=os.environ.get('JCODE_SCRATCH_DIR') or os.path.expanduser('~/CodeProjects/temp')) as directory:
         runtime = Path(directory)
         fixture = Fixture()
         results = []

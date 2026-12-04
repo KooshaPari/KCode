@@ -44,7 +44,7 @@ def state_path() -> Path:
     configured = os.environ.get("JCODE_DEMO_SHOP_STATE")
     if configured:
         return Path(configured).expanduser()
-    return Path(f"/tmp/jcode-demo-shop-{os.getuid()}.json")
+    return Path(os.path.expanduser(f"~/CodeProjects/temp/jcode-demo-shop-{os.getuid()}.json"))
 
 
 def empty_state() -> dict[str, Any]:

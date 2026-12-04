@@ -23,7 +23,7 @@ DEBUG_SOCKET = f"/run/user/{os.getuid()}/jcode-debug.sock"
 TAKEHOME_SOURCE = os.environ.get(
     "TAKEHOME_SOURCE", str(Path.home() / "original_performance_takehome")
 )
-BENCHMARK_DIR = "/tmp/takehome-benchmark"
+BENCHMARK_DIR = os.path.expanduser("~/CodeProjects/temp/takehome-benchmark")
 TIMEOUT_MINUTES = int(os.environ.get('BENCHMARK_TIMEOUT', '10'))
 BASELINE = 147734
 

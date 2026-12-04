@@ -25,7 +25,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--burst", type=int, default=20)
     p.add_argument("--timeout", type=float, default=15.0)
     p.add_argument("--stagger-ms", type=float, default=0.0)
-    p.add_argument("--json-out", default="/tmp/jcode_remote_burst_profile.json")
+    p.add_argument("--json-out", default=os.path.expanduser("~/CodeProjects/temp/jcode_remote_burst_profile.json"))
     return p.parse_args()
 
 

@@ -9,14 +9,14 @@ from harbor.agents.base import BaseAgent
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
-IN_CONTAINER_HOME = "/tmp/jcode-home"
-IN_CONTAINER_RUNTIME = "/tmp/jcode-runtime"
-IN_CONTAINER_INPUT = "/tmp/jcode-input"
-IN_CONTAINER_OUTPUT = "/tmp/jcode-output"
+IN_CONTAINER_HOME = "/opt/jcode-harbor/home"
+IN_CONTAINER_RUNTIME = "/opt/jcode-harbor/runtime"
+IN_CONTAINER_INPUT = "/opt/jcode-harbor/input"
+IN_CONTAINER_OUTPUT = "/opt/jcode-harbor/output"
 IN_CONTAINER_BINARY = "/usr/local/bin/jcode"
 IN_CONTAINER_LIB_DIR = f"{IN_CONTAINER_RUNTIME}/lib"
 IN_CONTAINER_CA_BUNDLE = f"{IN_CONTAINER_HOME}/ca-certificates.crt"
-DEFAULT_BINARY_PATH = "/tmp/jcode-compat-dist/jcode-linux-x86_64.bin"
+DEFAULT_BINARY_PATH = os.path.expanduser("~/CodeProjects/temp/jcode-compat-dist/jcode-linux-x86_64.bin")
 DEFAULT_CLAUDE_AUTH_PATH = "~/.jcode/auth.json"
 DEFAULT_OPENROUTER_ENV_PATH = "~/.config/jcode/openrouter.env"
 DEFAULT_ANTHROPIC_ENV_PATH = "~/.config/jcode/anthropic.env"

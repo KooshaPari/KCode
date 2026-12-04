@@ -32,7 +32,7 @@ def main():
         code = sys.argv[2] if len(sys.argv) > 2 else input("Enter code: ").strip()
 
         # Load saved state
-        with open("/tmp/claude_oauth_state.json") as f:
+        with open(os.path.expanduser("~/CodeProjects/temp/claude_oauth_state.json")) as f:
             saved = json.load(f)
 
         # Exchange code for tokens
@@ -87,7 +87,7 @@ def main():
         }
         auth_url = f"{AUTHORIZE_URL}?{urllib.parse.urlencode(params)}"
 
-        with open("/tmp/claude_oauth_state.json", "w") as f:
+        with open(os.path.expanduser("~/CodeProjects/temp/claude_oauth_state.json"), "w") as f:
             json.dump({
                 "verifier": verifier,
                 "challenge": challenge,
@@ -96,7 +96,7 @@ def main():
             }, f)
 
         print(f"Auth URL: {auth_url}")
-        print(f"\nState saved to /tmp/claude_oauth_state.json")
+        print(f"\nState saved to ~/CodeProjects/temp/claude_oauth_state.json")
         print(f"Verifier: {verifier}")
 
 if __name__ == "__main__":

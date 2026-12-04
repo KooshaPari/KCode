@@ -68,7 +68,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--json-out",
-        default="/var/tmp/startup_visible_ready_results.json",
+        default=os.path.expanduser("~/CodeProjects/temp/startup_visible_ready_results.json"),
         help="where to write the JSON results",
     )
     return parser.parse_args()
