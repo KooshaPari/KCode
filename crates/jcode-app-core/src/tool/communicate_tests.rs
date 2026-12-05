@@ -635,6 +635,26 @@ async fn wait_for_member_presence(
     }
 }
 
+#[test]
+fn credential_login_fix_hint_maps_provider_names() {
+    assert_eq!(
+        super::credential_login_fix_hint(Some("anthropic")),
+        "`jcode login --provider claude`"
+    );
+    assert_eq!(
+        super::credential_login_fix_hint(Some("OpenAI")),
+        "`jcode login --provider openai`"
+    );
+    assert_eq!(
+        super::credential_login_fix_hint(Some("copilot")),
+        "`jcode login --provider copilot`"
+    );
+    assert_eq!(
+        super::credential_login_fix_hint(None),
+        "`jcode login --provider <provider>`"
+    );
+}
+
 include!("communicate_tests/input_format.rs");
 include!("communicate_tests/end_to_end.rs");
 include!("communicate_tests/assignment.rs");

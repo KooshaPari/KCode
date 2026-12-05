@@ -377,6 +377,21 @@ fn default_await_target_statuses() -> Vec<String> {
     default_comm_await_target_statuses()
 }
 
+/// The `jcode login` invocation most likely to fix a credential wave for
+/// `provider`, mapping provider names to their login provider keys.
+#[allow(dead_code)] // Restored fork helper; its run_plan caller is retired upstream.
+fn credential_login_fix_hint(provider: Option<&str>) -> String {
+    let lowered = provider.map(str::to_ascii_lowercase);
+    let target = match lowered.as_deref() {
+        Some("anthropic" | "claude") => "claude",
+        Some("openai" | "codex") => "openai",
+        Some("google" | "gemini") => "gemini",
+        Some(other) if !other.trim().is_empty() => other,
+        _ => "<provider>",
+    };
+    format!("`jcode login --provider {target}`")
+}
+
 fn non_blank(value: Option<String>) -> Option<String> {
     value.filter(|value| !value.trim().is_empty())
 }
