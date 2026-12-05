@@ -139,6 +139,10 @@ fn test_refactor_status_summarizes_current_todos() {
             &app.session.id,
             &[
                 crate::todo::TodoItem {
+                    lane_after: None,
+                    lane_owner: None,
+                    stage: None,
+                    details: None,
                     group: None,
                     id: "one".to_string(),
                     content: "Split giant module".to_string(),
@@ -146,11 +150,18 @@ fn test_refactor_status_summarizes_current_todos() {
                     priority: "high".to_string(),
                     blocked_by: Vec::new(),
                     assigned_to: None,
-                    confidence: Some(crate::todo::ConfidenceState::from_legacy_score(76)),
+                    confidence: Some(crate::todo::ConfidenceState::Plausible),
                     completion_confidence: None,
                     confidence_history: Vec::new(),
+                    waiting_reason: None,
+                    requires_user_auth: None,
+                    waiting_on: Vec::new(),
                 },
                 crate::todo::TodoItem {
+                    lane_after: None,
+                    lane_owner: None,
+                    stage: None,
+                    details: None,
                     group: None,
                     id: "two".to_string(),
                     content: "Run review subagent".to_string(),
@@ -161,6 +172,9 @@ fn test_refactor_status_summarizes_current_todos() {
                     confidence: None,
                     completion_confidence: None,
                     confidence_history: Vec::new(),
+                    waiting_reason: None,
+                    requires_user_auth: None,
+                    waiting_on: Vec::new(),
                 },
             ],
         )
@@ -193,6 +207,10 @@ fn test_refactor_resume_uses_saved_mode_and_current_todos() {
         crate::todo::save_todos(
             &app.session.id,
             &[crate::todo::TodoItem {
+                lane_after: None,
+                lane_owner: None,
+                stage: None,
+                details: None,
                 group: None,
                 id: "resume1".to_string(),
                 content: "Extract review prompt builder".to_string(),
@@ -203,6 +221,9 @@ fn test_refactor_resume_uses_saved_mode_and_current_todos() {
                 confidence: None,
                 completion_confidence: None,
                 confidence_history: Vec::new(),
+                waiting_reason: None,
+                requires_user_auth: None,
+                waiting_on: Vec::new(),
             }],
         )
         .expect("save todos");

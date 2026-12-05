@@ -1,4 +1,4 @@
-use super::{Session, SessionStatus, active_pids_dir, session_exists};
+use super::{Session, SessionStatus, active_pids_dir, session_exists, session_path};
 use crate::id::extract_session_name;
 use crate::message::{ContentBlock, Role};
 use crate::storage;
@@ -587,13 +587,12 @@ fn normalize_resume_lookup_text(text: &str) -> String {
         .to_lowercase()
 }
 
-fn session_matches_resume_title(session: &Session, normalized_query: &str) -> bool {
+fn resume_title_matches(title: Option<&str>, normalized_query: &str) -> bool {
     if normalized_query.is_empty() {
         return false;
     }
 
-    session
-        .display_title()
+    title
         .map(normalize_resume_lookup_text)
         .is_some_and(|title| title == normalized_query || title.contains(normalized_query))
 }
@@ -629,24 +628,22 @@ fn resolve_imported_snapshot_id(provider_id: &str) -> Option<String> {
 }
 
 /// Find a session by ID, memorable name, generated title, or custom rename.
-/// If the input doesn't load as a full session ID, scan recent session snapshots
-/// and return the newest matching short name/title.
+/// Existing exact snapshot IDs are resolved without reading their contents.
+/// The authoritative session load still validates snapshots and replays journals.
+/// Otherwise scan recent session snapshots for the newest matching name/title.
 /// Returns the full session ID if found.
 pub fn find_session_by_name_or_id(name_or_id: &str) -> Result<String> {
-    // Try loading directly first so stable imported IDs like `imported_codex_*`
-    // or other explicit session ids can be resumed without going through the
-    // short-name matcher.
-    match Session::load(name_or_id) {
-        Ok(_) => return Ok(name_or_id.to_string()),
-        Err(e) => {
-            if session_exists(name_or_id) {
-                anyhow::bail!(
-                    "Session '{}' exists but failed to load (possibly corrupt):\n  {}",
-                    name_or_id,
-                    e
-                );
-            }
-        }
+    // IDs are filename stems, never paths. Titles containing separators remain
+    // searchable, but cannot escape the sessions directory via exact lookup.
+    let is_stem = !name_or_id.is_empty()
+        && name_or_id != "."
+        && name_or_id != ".."
+        && !name_or_id.contains(['/', '\\', '\0']);
+    // Resolution is not validation. Reading a multi-MB snapshot here repeats
+    // startup metadata reads and server restore, and can trigger client-side
+    // backup recovery. Leave corruption detection to the authoritative load.
+    if is_stem && session_path(name_or_id)?.is_file() {
+        return Ok(name_or_id.to_string());
     }
 
     // A *bare* external provider id (e.g. an OpenCode `ses_...` or a Codex/Claude
@@ -654,7 +651,10 @@ pub fn find_session_by_name_or_id(name_or_id: &str) -> Result<String> {
     // `imported_<tool>_<id>` stem. Resolve to that snapshot before falling back to
     // re-importing from the external tool's storage, which fails outright once the
     // user has removed/reinstalled that tool (issue #336).
-    if let Some(imported_id) = resolve_imported_snapshot_id(name_or_id) {
+    if let Some(imported_id) = is_stem
+        .then(|| resolve_imported_snapshot_id(name_or_id))
+        .flatten()
+    {
         return Ok(imported_id);
     }
 
@@ -666,6 +666,46 @@ pub fn find_session_by_name_or_id(name_or_id: &str) -> Result<String> {
         anyhow::bail!("No session found matching '{}'", name_or_id);
     }
 
+    // Generated session filenames already contain their memorable name. Read
+    // metadata only for matching candidates, rather than parsing every transcript
+    // just to discover that its name does not match. Keep updated_at (including
+    // journal metadata) authoritative when the same name has been reused.
+    let sessions_dir = storage::jcode_dir()?.join("sessions");
+    if sessions_dir.exists() {
+        let mut newest: Option<(String, DateTime<Utc>)> = None;
+        for entry in std::fs::read_dir(&sessions_dir)? {
+            let path = entry?.path();
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if extract_session_name(stem).is_none_or(|name| name != name_or_id) {
+                continue;
+            }
+            if let Ok(session) = Session::load_startup_stub(stem).or_else(|_| Session::load(stem))
+                && newest
+                    .as_ref()
+                    .is_none_or(|(_, updated)| session.updated_at > *updated)
+            {
+                newest = Some((stem.to_string(), session.updated_at));
+            }
+        }
+        if let Some((id, _)) = newest {
+            return Ok(id);
+        }
+    }
+
+    find_session_by_metadata(name_or_id)
+}
+
+// Compatibility fallback for titles and legacy short names not encoded in IDs.
+fn find_session_by_metadata(name_or_id: &str) -> Result<String> {
+    find_session_by_metadata_impl(name_or_id, true)
+}
+
+fn find_session_by_metadata_impl(name_or_id: &str, use_cache: bool) -> Result<String> {
     // Otherwise, search for a session with matching short name or title.
     let sessions_dir = storage::jcode_dir()?.join("sessions");
     if !sessions_dir.exists() {
@@ -675,6 +715,7 @@ pub fn find_session_by_name_or_id(name_or_id: &str) -> Result<String> {
     let normalized_query = normalize_resume_lookup_text(name_or_id);
     let mut exact_matches: Vec<(String, chrono::DateTime<chrono::Utc>)> = Vec::new();
     let mut title_matches: Vec<(String, chrono::DateTime<chrono::Utc>)> = Vec::new();
+    let mut cache = use_cache.then(super::resume_cache::Cache::load);
 
     for entry in std::fs::read_dir(&sessions_dir)? {
         let entry = entry?;
@@ -689,21 +730,35 @@ pub fn find_session_by_name_or_id(name_or_id: &str) -> Result<String> {
 
         let short_name_matches =
             extract_session_name(stem).is_some_and(|short| short == name_or_id);
-        if short_name_matches {
-            if let Ok(session) = Session::load_startup_stub(stem).or_else(|_| Session::load(stem)) {
-                exact_matches.push((stem.to_string(), session.updated_at));
-            }
-            continue;
+        let (short_name, title, updated_at) =
+            match cache.as_mut().and_then(|cache| cache.get(stem, &path)) {
+                Some(entry) => (
+                    entry.short_name.clone(),
+                    entry.title.clone(),
+                    entry.updated_at,
+                ),
+                None => {
+                    let Ok(session) =
+                        Session::load_startup_stub(stem).or_else(|_| Session::load(stem))
+                    else {
+                        continue;
+                    };
+                    (
+                        session.short_name.clone(),
+                        session.display_title().map(str::to_owned),
+                        session.updated_at,
+                    )
+                }
+            };
+        if short_name_matches || short_name.as_deref() == Some(name_or_id) {
+            exact_matches.push((stem.to_string(), updated_at));
+        } else if resume_title_matches(title.as_deref(), &normalized_query) {
+            title_matches.push((stem.to_string(), updated_at));
         }
+    }
 
-        let Ok(session) = Session::load_startup_stub(stem).or_else(|_| Session::load(stem)) else {
-            continue;
-        };
-        if session.short_name.as_deref() == Some(name_or_id) {
-            exact_matches.push((stem.to_string(), session.updated_at));
-        } else if session_matches_resume_title(&session, &normalized_query) {
-            title_matches.push((stem.to_string(), session.updated_at));
-        }
+    if let Some(cache) = cache {
+        cache.finish();
     }
 
     // Count candidates while both match lists are independently borrowable.
@@ -781,403 +836,4 @@ pub fn find_session_by_name_or_id(name_or_id: &str) -> Result<String> {
 }
 
 #[cfg(test)]
-mod batch_crash_tests {
-    use super::*;
-
-    #[test]
-    fn test_crashed_sessions_info_struct() {
-        let info = CrashedSessionsInfo {
-            session_ids: vec!["session_test_1".to_string(), "session_test_2".to_string()],
-            display_names: vec!["fox".to_string(), "oak".to_string()],
-            most_recent_crash: Utc::now(),
-            omitted_crashed_count: 0,
-        };
-        assert_eq!(info.session_ids.len(), 2);
-        assert_eq!(info.display_names.len(), 2);
-        assert_eq!(info.display_names[0], "fox");
-    }
-
-    #[test]
-    fn idle_dead_pid_without_streaming_marker_is_not_a_crash() {
-        // Upstream #988 extended to the PID detector: a dead owner PID with
-        // no leftover streaming marker means the session was idle — ordinary
-        // close, not crash. Daemon restarts must not stamp idle sessions.
-        let _guard = crate::storage::lock_test_env();
-        let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
-
-        let dir = storage::streaming_pids_dir().expect("streaming dir");
-        std::fs::create_dir_all(&dir).expect("marker dir");
-        assert!(
-            !had_streaming_marker("session_idle_1"),
-            "no marker file means idle"
-        );
-
-        crate::env::remove_var("KCODE_HOME");
-    }
-
-    #[test]
-    fn leftover_streaming_marker_means_interrupted() {
-        // A marker file left behind (StreamingGuard clears it on every
-        // orderly exit) proves the owner died mid-turn — genuine crash.
-        let _guard = crate::storage::lock_test_env();
-        let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
-
-        let dir = storage::streaming_pids_dir().expect("streaming dir");
-        std::fs::create_dir_all(&dir).expect("marker dir");
-        std::fs::write(dir.join("session_midturn_1"), "999999").expect("marker");
-        assert!(
-            had_streaming_marker("session_midturn_1"),
-            "leftover marker means interrupted"
-        );
-        assert!(
-            !had_streaming_marker("session_other_1"),
-            "other sessions unaffected"
-        );
-
-        crate::env::remove_var("KCODE_HOME");
-    }
-
-    #[test]
-    fn find_session_by_name_or_id_matches_custom_title() {
-        let _guard = crate::storage::lock_test_env();
-        let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
-
-        let session_id = "session_renamecli_1770000000000";
-        let mut session = Session::create_with_id(
-            session_id.to_string(),
-            None,
-            Some("Generated planning title".to_string()),
-        );
-        session.status = SessionStatus::Closed;
-        session.rename_title(Some("RenameTest".to_string()));
-        session.save().expect("save renamed session");
-
-        assert_eq!(
-            find_session_by_name_or_id("renametest").expect("resolve custom title"),
-            session_id
-        );
-        assert_eq!(
-            find_session_by_name_or_id("Rename").expect("resolve title fragment"),
-            session_id
-        );
-
-        crate::env::remove_var("KCODE_HOME");
-    }
-
-    #[test]
-    fn find_session_by_name_or_id_accepts_imported_session_ids() -> anyhow::Result<()> {
-        let _guard = crate::storage::lock_test_env();
-        let temp = crate::test_temp::tempdir()?;
-        crate::env::set_var("KCODE_HOME", temp.path());
-
-        let imported_id = "imported_codex_test_resume";
-        let mut session =
-            Session::create_with_id(imported_id.to_string(), None, Some("Imported".to_string()));
-        session.status = SessionStatus::Closed;
-        session.save()?;
-
-        let resolved = find_session_by_name_or_id(imported_id)?;
-        assert_eq!(resolved, imported_id);
-
-        crate::env::remove_var("KCODE_HOME");
-        Ok(())
-    }
-
-    /// Regression test for issue #336: resuming a *bare* external provider id
-    /// (e.g. an OpenCode `ses_...`) must resolve to its already-imported local
-    /// snapshot even when the external tool's storage has been removed, instead
-    /// of hard-failing with "No session found matching 'ses_...'".
-    #[test]
-    fn find_session_by_name_or_id_resolves_bare_opencode_id_to_imported_snapshot()
-    -> anyhow::Result<()> {
-        let _guard = crate::storage::lock_test_env();
-        let temp = crate::test_temp::tempdir()?;
-        crate::env::set_var("KCODE_HOME", temp.path());
-
-        let provider_id = "ses_2c72f8f4cffee6Qh7GId7D81Se";
-        let imported_id = crate::import::imported_opencode_session_id(provider_id);
-        let mut session = Session::create_with_id(
-            imported_id.clone(),
-            None,
-            Some("Analyzing /provider routing".to_string()),
-        );
-        session.status = SessionStatus::Closed;
-        session.provider_session_id = Some(provider_id.to_string());
-        session.provider_key = Some("opencode".to_string());
-        session.save()?;
-
-        // No external OpenCode store exists under KCODE_HOME/external, so the only
-        // way to resolve the bare id is via the local imported snapshot.
-        let resolved = find_session_by_name_or_id(provider_id)?;
-        assert_eq!(resolved, imported_id);
-
-        crate::env::remove_var("KCODE_HOME");
-        Ok(())
-    }
-
-    /// A bare provider id that has *no* imported snapshot on disk must still fail
-    /// (so the caller can fall back to external re-import or surface an error).
-    #[test]
-    fn find_session_by_name_or_id_bare_id_without_snapshot_still_errors() -> anyhow::Result<()> {
-        let _guard = crate::storage::lock_test_env();
-        let temp = crate::test_temp::tempdir()?;
-        crate::env::set_var("KCODE_HOME", temp.path());
-        std::fs::create_dir_all(temp.path().join("sessions"))?;
-
-        let err = find_session_by_name_or_id("ses_does_not_exist_anywhere");
-        assert!(err.is_err(), "expected unknown bare id to error");
-
-        crate::env::remove_var("KCODE_HOME");
-        Ok(())
-    }
-
-    #[test]
-    fn find_session_by_name_or_id_unique_name_resolves_unchanged() {
-        let _guard = crate::storage::lock_test_env();
-        let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
-
-        let session_id = "session_uniquename_1770000000000";
-        let mut session = Session::create_with_id(
-            session_id.to_string(),
-            None,
-            Some("Unique name title".to_string()),
-        );
-        session.status = SessionStatus::Closed;
-        session.save().expect("save session");
-
-        assert_eq!(
-            find_session_by_name_or_id("uniquename").expect("resolve unique name"),
-            session_id
-        );
-
-        crate::env::remove_var("KCODE_HOME");
-    }
-
-    #[test]
-    fn find_session_by_name_or_id_skips_claimed_newest() {
-        let _guard = crate::storage::lock_test_env();
-        let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
-
-        let older_id = "session_sharedname_1770000000000";
-        let newer_id = "session_sharedname_1770000000001";
-        let mut older =
-            Session::create_with_id(older_id.to_string(), None, Some("Shared title".to_string()));
-        older.status = SessionStatus::Closed;
-        older.save().expect("save older");
-        let mut newer =
-            Session::create_with_id(newer_id.to_string(), None, Some("Shared title".to_string()));
-        newer.status = SessionStatus::Closed;
-        newer.save().expect("save newer");
-
-        // Make the binding directory and claim the newer session with a live pid.
-        let binding_dir = temp.path().join("client_sessions");
-        std::fs::create_dir_all(&binding_dir).expect("binding dir");
-        let live_pid = std::process::id();
-        std::fs::write(binding_dir.join(live_pid.to_string()), newer_id).expect("write binding");
-
-        assert_eq!(
-            find_session_by_name_or_id("sharedname").expect("resolve unclaimed"),
-            older_id
-        );
-
-        crate::env::remove_var("KCODE_HOME");
-    }
-
-    #[test]
-    fn find_session_by_name_or_id_all_claimed_returns_newest() {
-        let _guard = crate::storage::lock_test_env();
-        let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
-
-        let older_id = "session_allclaimed_1770000000000";
-        let newer_id = "session_allclaimed_1770000000001";
-        let mut older = Session::create_with_id(
-            older_id.to_string(),
-            None,
-            Some("All claimed title".to_string()),
-        );
-        older.status = SessionStatus::Closed;
-        older.save().expect("save older");
-        let mut newer = Session::create_with_id(
-            newer_id.to_string(),
-            None,
-            Some("All claimed title".to_string()),
-        );
-        newer.status = SessionStatus::Closed;
-        newer.save().expect("save newer");
-
-        let binding_dir = temp.path().join("client_sessions");
-        std::fs::create_dir_all(&binding_dir).expect("binding dir");
-        let live_pid = std::process::id();
-        let other_live_pid = (1u32..=10_000u32)
-            .find(|p| *p != live_pid && super::is_pid_running(*p))
-            .expect("find another live pid");
-        std::fs::write(binding_dir.join(live_pid.to_string()), older_id)
-            .expect("write older binding");
-        std::fs::write(binding_dir.join(other_live_pid.to_string()), newer_id)
-            .expect("write newer binding");
-
-        assert_eq!(
-            find_session_by_name_or_id("allclaimed").expect("resolve claimed"),
-            newer_id
-        );
-
-        crate::env::remove_var("KCODE_HOME");
-    }
-
-    #[test]
-    fn find_session_by_name_or_id_no_binding_dir_returns_newest() {
-        let _guard = crate::storage::lock_test_env();
-        let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
-
-        let older_id = "session_nobind_1770000000000";
-        let newer_id = "session_nobind_1770000000001";
-        let mut older = Session::create_with_id(
-            older_id.to_string(),
-            None,
-            Some("No binding title".to_string()),
-        );
-        older.status = SessionStatus::Closed;
-        older.save().expect("save older");
-        let mut newer = Session::create_with_id(
-            newer_id.to_string(),
-            None,
-            Some("No binding title".to_string()),
-        );
-        newer.status = SessionStatus::Closed;
-        newer.save().expect("save newer");
-
-        assert_eq!(
-            find_session_by_name_or_id("nobind").expect("resolve newest"),
-            newer_id
-        );
-
-        crate::env::remove_var("KCODE_HOME");
-    }
-
-    #[test]
-    fn find_session_by_name_or_id_dead_claim_does_not_block_newer() {
-        let _guard = crate::storage::lock_test_env();
-        let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
-
-        let older_id = "session_deadclaim_1770000000000";
-        let newer_id = "session_deadclaim_1770000000001";
-        let mut older = Session::create_with_id(
-            older_id.to_string(),
-            None,
-            Some("Dead claim title".to_string()),
-        );
-        older.status = SessionStatus::Closed;
-        older.save().expect("save older");
-        let mut newer = Session::create_with_id(
-            newer_id.to_string(),
-            None,
-            Some("Dead claim title".to_string()),
-        );
-        newer.status = SessionStatus::Closed;
-        newer.save().expect("save newer");
-
-        let dead_pid: u32 = 999_999_999;
-        assert!(
-            !super::is_pid_running(dead_pid),
-            "test requires pid {dead_pid} to be dead"
-        );
-        let binding_dir = temp.path().join("client_sessions");
-        std::fs::create_dir_all(&binding_dir).expect("binding dir");
-        std::fs::write(binding_dir.join(dead_pid.to_string()), newer_id)
-            .expect("write dead binding");
-
-        assert_eq!(
-            find_session_by_name_or_id("deadclaim").expect("resolve despite dead claim"),
-            newer_id
-        );
-
-        crate::env::remove_var("KCODE_HOME");
-    }
-
-    #[test]
-    fn find_session_by_name_or_id_live_claim_blocks_newer() {
-        let _guard = crate::storage::lock_test_env();
-        let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
-
-        let older_id = "session_liveclaim_1770000000000";
-        let newer_id = "session_liveclaim_1770000000001";
-        let mut older = Session::create_with_id(
-            older_id.to_string(),
-            None,
-            Some("Live claim title".to_string()),
-        );
-        older.status = SessionStatus::Closed;
-        older.save().expect("save older");
-        let mut newer = Session::create_with_id(
-            newer_id.to_string(),
-            None,
-            Some("Live claim title".to_string()),
-        );
-        newer.status = SessionStatus::Closed;
-        newer.save().expect("save newer");
-
-        let live_pid = std::process::id();
-        let binding_dir = temp.path().join("client_sessions");
-        std::fs::create_dir_all(&binding_dir).expect("binding dir");
-        std::fs::write(binding_dir.join(live_pid.to_string()), newer_id)
-            .expect("write live binding");
-
-        assert_eq!(
-            find_session_by_name_or_id("liveclaim").expect("resolve around live claim"),
-            older_id
-        );
-
-        crate::env::remove_var("KCODE_HOME");
-    }
-
-    #[test]
-    fn find_session_by_name_or_id_all_live_claimed_returns_newest() {
-        let _guard = crate::storage::lock_test_env();
-        let temp = crate::test_temp::tempdir().expect("tempdir");
-        crate::env::set_var("KCODE_HOME", temp.path());
-
-        let older_id = "session_alllive_1770000000000";
-        let newer_id = "session_alllive_1770000000001";
-        let mut older = Session::create_with_id(
-            older_id.to_string(),
-            None,
-            Some("All live title".to_string()),
-        );
-        older.status = SessionStatus::Closed;
-        older.save().expect("save older");
-        let mut newer = Session::create_with_id(
-            newer_id.to_string(),
-            None,
-            Some("All live title".to_string()),
-        );
-        newer.status = SessionStatus::Closed;
-        newer.save().expect("save newer");
-
-        let live_pid = std::process::id();
-        let other_live_pid = (1u32..=10_000u32)
-            .find(|p| *p != live_pid && super::is_pid_running(*p))
-            .expect("find another live pid");
-        let binding_dir = temp.path().join("client_sessions");
-        std::fs::create_dir_all(&binding_dir).expect("binding dir");
-        std::fs::write(binding_dir.join(live_pid.to_string()), older_id)
-            .expect("write older live binding");
-        std::fs::write(binding_dir.join(other_live_pid.to_string()), newer_id)
-            .expect("write newer live binding");
-
-        assert_eq!(
-            find_session_by_name_or_id("alllive").expect("resolve all live claimed"),
-            newer_id
-        );
-
-        crate::env::remove_var("KCODE_HOME");
-    }
-}
+mod batch_crash_tests;

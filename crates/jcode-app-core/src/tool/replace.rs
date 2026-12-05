@@ -243,6 +243,8 @@ impl Tool for ReplaceTool {
                         plural_es(change.count)
                     )),
                     detail: None,
+                    added: super::edit_stats::line_delta(&change.before, &change.after).0,
+                    removed: super::edit_stats::line_delta(&change.before, &change.after).1,
                 }));
             }
             config_watch.finish(&mut body);

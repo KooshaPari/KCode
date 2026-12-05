@@ -23,7 +23,7 @@ pub struct Worktree {
 }
 
 fn git(working_dir: &str, args: &[&str]) -> Result<Vec<u8>> {
-    let output = Command::new("git")
+    let output = crate::process::no_console_window(&mut Command::new("git"))
         .current_dir(working_dir)
         .args(args)
         .output()
@@ -158,11 +158,7 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
-    /// Fixture-only Git invocation. Shadows the production `git` above so tests
-    /// never inherit host Git configuration: a global `core.hooksPath` ledger
-    /// hook would otherwise reject commits made inside throwaway fixture repos.
-    /// Production call sites keep using the module-level `git` and are
-    /// unaffected.
+    /// Fixture-only Git invocation that never inherits host Git configuration.
     fn git(working_dir: &str, args: &[&str]) -> Result<Vec<u8>> {
         let output = Command::new("git")
             .current_dir(working_dir)

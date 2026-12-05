@@ -100,6 +100,7 @@ fn reset_global_auth_state() {
 fn tracked_env_vars() -> Vec<String> {
     let mut keys = [
         "KCODE_HOME",
+        "KCODE_EXPERIMENTAL_MUSE_SUBSCRIPTION",
         "XDG_CONFIG_HOME",
         "KCODE_OPENROUTER_API_BASE",
         "KCODE_OPENROUTER_API_KEY_NAME",

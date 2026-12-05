@@ -52,6 +52,10 @@ pub const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(5 * 60);
 /// connection closed" is a credential failure, not a network drop.
 pub fn classify_failure(message: &str, retry_after: Option<Duration>) -> FailureKind {
     let lower = message.to_ascii_lowercase();
+    // A failover offer requires consent even if its embedded reason is transient.
+    if lower.trim_start().starts_with("[jcode-provider-failover]") {
+        return FailureKind::Permanent;
+    }
     if PERMANENT_MARKERS
         .iter()
         .any(|marker| lower.contains(marker))
@@ -102,6 +106,11 @@ const PERMANENT_MARKERS: &[&str] = &[
     "token expired",
     "no refresh token",
     "credentials have been revoked",
+    "refresh token has been revoked",
+    "refresh token was rejected",
+    "refresh token is rejected",
+    "refresh token has already been used",
+    "refresh token is no longer valid",
     "re-authenticate",
     "please log in again",
     "run /login",
@@ -137,6 +146,15 @@ const PERMANENT_MARKERS: &[&str] = &[
     "unsupported parameter",
     "invalid parameter",
     "invalid schema",
+    "invalid tool",
+    "unsupported_value",
+    "unsupported image",
+    "unsupported file",
+    "file too large",
+    "body too large",
+    "input too large",
+    "does not support the coding plan",
+    "coding plan feature",
     "invalid image",
     "image too large",
     // Policy.
@@ -165,8 +183,7 @@ fn contains_code(text: &str, code: &str) -> bool {
 }
 
 /// A status code only counts when it is a standalone token. `_` is a word
-/// character here, not a separator: `req_500` and `req_503_abc` are request
-/// ids, not statuses, and must not be read as a transient provider error.
+/// character here, so `req_500` is a request id, not a transient status.
 fn is_code_boundary(c: Option<char>) -> bool {
     !c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
 }
@@ -220,32 +237,21 @@ const TRANSIENT_MARKERS: &[&str] = &[
     "try again",
 ];
 
-/// Words that denote a duration. A bare number only binds to one of these; any
-/// other following word (`2 attempts`) does not make the number a delay hint.
-fn is_time_unit(word: &str) -> bool {
-    matches!(
-        word,
-        "ms" | "millisecond"
-            | "milliseconds"
-            | "s"
-            | "sec"
-            | "secs"
-            | "second"
-            | "seconds"
-            | "m"
-            | "min"
-            | "mins"
-            | "minute"
-            | "minutes"
-            | "h"
-            | "hr"
-            | "hrs"
-            | "hour"
-            | "hours"
-    )
-}
-
 fn parse_retry_after(lower: &str) -> Option<Duration> {
+    // Match the exact JSON field, never a sibling such as max_rpm.
+    if lower.contains("\"retry_after_seconds\"") {
+        return lower.match_indices('{').take(8).find_map(|(idx, _)| {
+            // Text before the JSON body can contain a stray brace. A candidate
+            // that does not parse is skipped so the next one is tried.
+            match serde_json::Deserializer::from_str(&lower[idx..])
+                .into_iter::<serde_json::Value>()
+                .next()?
+            {
+                Ok(value) => structured_retry_after(&value),
+                Err(_) => None,
+            }
+        });
+    }
     let tail = &lower[lower.find("retry")?..];
     let mut words = tail.split_whitespace().take(8).peekable();
     while let Some(word) = words.next() {
@@ -253,39 +259,41 @@ fn parse_retry_after(lower: &str) -> Option<Duration> {
         if digits.is_empty() {
             continue;
         }
-        let attached = word[digits.len()..].trim_matches(|c: char| !c.is_ascii_alphabetic());
-        // A number with no unit glued to it is only a delay when the very next
-        // word is a time unit. Otherwise it belongs to an unrelated phrase
-        // (`retry in 2 attempts`) and we keep scanning for a real hint.
-        let unit = if attached.is_empty() {
-            let next = words
+        let value: u64 = digits.parse().ok()?;
+        let unit = match word[digits.len()..].trim_matches(|c: char| !c.is_ascii_alphabetic()) {
+            "" => words
                 .peek()
-                .map(|next| next.trim_matches(|c: char| !c.is_ascii_alphabetic()))
-                .unwrap_or("");
-            if !is_time_unit(next) {
-                continue;
-            }
-            next.to_string()
-        } else if is_time_unit(attached) {
-            attached.to_string()
-        } else {
-            continue;
+                .map(|next| {
+                    next.trim_matches(|c: char| !c.is_ascii_alphabetic())
+                        .to_string()
+                })
+                .unwrap_or_default(),
+            unit => unit.to_string(),
         };
-        // An overflowing run is still an explicit hint when it carries a unit.
-        // Saturate so the retry policy, not the decoder, rejects the wait; a
-        // bare overflowing run was already skipped above as a non-hint.
-        let value = digits.parse::<u64>().unwrap_or(u64::MAX);
         let secs = match unit.as_str() {
-            "ms" | "millisecond" | "milliseconds" => {
-                return (value > 0).then(|| Duration::from_millis(value));
-            }
+            "ms" | "milliseconds" => return Some(Duration::from_millis(value)),
             "m" | "min" | "mins" | "minute" | "minutes" => value.saturating_mul(60),
-            "h" | "hr" | "hrs" | "hour" | "hours" => value.saturating_mul(3600),
-            _ => value,
+            "h" | "hr" | "hour" | "hours" => value.saturating_mul(3600),
+            "d" | "day" | "days" => value.saturating_mul(86400),
+            "" | "s" | "sec" | "secs" | "second" | "seconds" => value,
+            _ => return None,
         };
         return (secs > 0).then(|| Duration::from_secs(secs));
     }
     None
+}
+
+fn structured_retry_after(value: &serde_json::Value) -> Option<Duration> {
+    match value {
+        serde_json::Value::Object(map) => map
+            .get("retry_after_seconds")
+            .and_then(serde_json::Value::as_f64)
+            .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+            .map(|seconds| Duration::from_secs(seconds.ceil() as u64))
+            .or_else(|| map.values().find_map(structured_retry_after)),
+        serde_json::Value::Array(items) => items.iter().find_map(structured_retry_after),
+        _ => None,
+    }
 }
 
 /// Longest a retry waits for the failed turn's closing TurnDone.
@@ -359,6 +367,9 @@ pub struct TurnRetry {
     awaiting_close: bool,
     /// The last terminal stop for the running turn, which explains its error.
     stop: Option<TurnStopReason>,
+    /// Cancellation is sticky until fresh input is accepted. Late errors from
+    /// the interrupted provider request must not resurrect a cancelled turn.
+    suppressed: bool,
 }
 
 impl TurnRetry {
@@ -386,6 +397,7 @@ impl TurnRetry {
     /// The user sent new input. Its request gets a fresh retry budget, and
     /// any retry for the old one is dropped.
     pub fn user_sent(&mut self) -> RetryDecision {
+        self.suppressed = false;
         self.attempts = 0;
         self.stop = None;
         self.awaiting_close = false;
@@ -394,7 +406,9 @@ impl TurnRetry {
 
     /// The user cancelled, cleared, or rewound the session.
     pub fn user_cancelled(&mut self) -> RetryDecision {
-        self.user_sent()
+        let decision = self.user_sent();
+        self.suppressed = true;
+        decision
     }
 
     /// Returns true once, when a scheduled retry is due. The caller should
@@ -423,6 +437,16 @@ impl TurnRetry {
         match event {
             ApiEvent::TurnStopped { reason, .. } => {
                 self.stop = Some(*reason);
+                if matches!(
+                    reason,
+                    TurnStopReason::Interrupted
+                        | TurnStopReason::Crash
+                        | TurnStopReason::ProviderGuardrail
+                        | TurnStopReason::LimitReached
+                ) {
+                    self.suppressed = true;
+                    return self.cancel_pending();
+                }
                 RetryDecision::None
             }
             // A completed turn proves the session works again. The API
@@ -440,12 +464,18 @@ impl TurnRetry {
                 RetryDecision::None
             }
             ApiEvent::SessionStatus { status, .. }
-                if matches!(status.as_str(), "cancelled" | "canceled") =>
+                if matches!(
+                    status.as_str(),
+                    "cancelled" | "canceled" | "interrupted" | "crashed"
+                ) =>
             {
                 self.user_cancelled()
             }
             // Another client (or the server) started work in this session.
-            ApiEvent::MessageAccepted { .. } if self.due.is_some() => self.cancel_pending(),
+            ApiEvent::MessageAccepted { .. } => {
+                self.suppressed = false;
+                self.cancel_pending()
+            }
             ApiEvent::Error { code, message } => self.observe_error(*code, message, now),
             _ => RetryDecision::None,
         }
@@ -453,6 +483,12 @@ impl TurnRetry {
 
     fn observe_error(&mut self, code: ErrorCode, message: &str, now: Instant) -> RetryDecision {
         let stop = self.stop.take();
+        if self.suppressed {
+            return RetryDecision::GaveUp {
+                attempts: self.attempts,
+                exhausted: false,
+            };
+        }
         // Only failed model turns are retried. Request-level errors (unknown
         // session, invalid request) are answered to the caller, not streamed
         // as turn failures, and a busy rejection is handled by steering.
@@ -475,18 +511,24 @@ impl TurnRetry {
         }
         let kind = classify_failure(message, None);
         if kind == FailureKind::Permanent {
+            self.due = None;
+            self.awaiting_close = false;
             return RetryDecision::GaveUp {
                 attempts: self.attempts,
                 exhausted: false,
             };
         }
         if self.attempts >= self.policy.max_attempts {
+            self.due = None;
+            self.awaiting_close = false;
             return RetryDecision::GaveUp {
                 attempts: self.attempts,
                 exhausted: true,
             };
         }
         let Some(delay) = self.policy.delay(self.attempts + 1, kind) else {
+            self.due = None;
+            self.awaiting_close = false;
             return RetryDecision::GaveUp {
                 attempts: self.attempts,
                 exhausted: false,

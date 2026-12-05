@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::git_status::get_git_info;
 #[cfg(test)]
 pub(crate) use crate::git_status::get_git_info_cached;
 pub use crate::git_status::is_inside_git_work_tree;
@@ -118,6 +117,9 @@ pub const SWARM_DEEP_EFFORT: &str = "swarm-deep";
 /// [`SWARM_EFFORT`]. Instructs the agent to lean on the swarm tooling.
 pub const SWARM_EFFORT_DIRECTIVE: &str = "# Swarm Effort\n\nSwarm orchestration is enabled. Your root reasoning effort is configured independently from worker effort. For any non-trivial task, decompose the work and use the `swarm` tool to spawn and coordinate parallel agents (spawn workers with concrete prompts, assign tasks, and collect their reports) instead of doing everything yourself in one thread. Prefer parallelizing independent subtasks across swarm members, and use a coordinator/plan when the work has multiple stages. Only skip the swarm for trivial, single-step requests.";
 
+/// Appended to each user message while swarm mode is active.
+pub const SWARM_USER_MESSAGE_REMINDER: &str = "Use swarms to get things done in parallel.";
+
 /// System-prompt directive injected when the active reasoning effort is
 /// [`SWARM_DEEP_EFFORT`]. Instructs the agent to run the comprehensive DAG-first
 /// task-graph workflow.
@@ -188,29 +190,29 @@ pub fn classify_effort(effort: &str) -> EffortKind {
 /// True when an effort rung is a swarm orchestration mode (light or deep) rather
 /// than a plain reasoning level. Convenience wrapper over [`classify_effort`].
 pub fn is_swarm_mode_effort(effort: &str) -> bool {
-    classify_effort(effort).is_swarm_mode()
+    is_swarm_effort(effort)
 }
 
-/// Append the appropriate swarm directive to a split prompt's dynamic part when
-/// the active reasoning effort is a swarm sentinel. The deep sentinel injects the
-/// DAG-first task-graph directive; the light sentinel injects the fan-out
-/// directive. No-op otherwise.
-pub fn append_swarm_effort_directive(split: &mut SplitSystemPrompt, effort: Option<&str>) {
-    let directive = match effort {
-        Some(effort) if is_deep_swarm_effort(effort) => SWARM_DEEP_EFFORT_DIRECTIVE,
-        Some(effort) if is_swarm_effort(effort) => SWARM_EFFORT_DIRECTIVE,
-        _ => return,
-    };
-    if !split.dynamic_part.is_empty() {
-        split.dynamic_part.push_str("\n\n");
+/// Append the swarm reminder to a user message when swarm mode is active.
+
+/// Append the swarm reminder to a user message when swarm mode is active.
+/// No-op otherwise, and idempotent.
+pub fn with_swarm_user_message_reminder(message: &str, effort: Option<&str>) -> String {
+    if !effort.is_some_and(is_swarm_effort) || message.contains(SWARM_USER_MESSAGE_REMINDER) {
+        return message.to_string();
     }
-    split.dynamic_part.push_str(directive);
+    if message.trim().is_empty() {
+        return SWARM_USER_MESSAGE_REMINDER.to_string();
+    }
+    format!("{}\n\n{}", message.trim_end(), SWARM_USER_MESSAGE_REMINDER)
 }
+
 /// Mission-continuation template (embedded at compile time). Consumed by the
 /// `mission` module in the upper `jcode-app-core` layer; the asset lives here
 /// alongside the other prompt templates.
 pub const MISSION_CONTINUATION_TEMPLATE: &str = include_str!("prompt/mission_continuation.md");
 const SELFDEV_MODE_PROMPT: &str = include_str!("prompt/selfdev_mode.txt");
+const SELFDEV_MAINTAINER_PROMPT: &str = include_str!("prompt/selfdev_maintainer_mode.txt");
 const DESKTOP_SELFDEV_MODE_PROMPT: &str = include_str!("prompt/desktop_selfdev_mode.txt");
 const SELFDEV_FOCUS_TUI_PROMPT: &str = include_str!("prompt/selfdev_focus_tui.txt");
 /// Split system prompt for efficient caching
@@ -730,7 +732,14 @@ fn build_selfdev_prompt_static_for_context(context: SelfDevProductContext) -> St
 }
 
 fn build_selfdev_prompt_for_context(context: SelfDevProductContext) -> String {
-    SELFDEV_MODE_PROMPT.replace("__SELFDEV_PRODUCT_FOCUS__", context.prompt_block())
+    let maintainer_block = if crate::config::config().selfdev.maintainer {
+        SELFDEV_MAINTAINER_PROMPT
+    } else {
+        ""
+    };
+    SELFDEV_MODE_PROMPT
+        .replace("__SELFDEV_MAINTAINER_BLOCK__", maintainer_block)
+        .replace("__SELFDEV_PRODUCT_FOCUS__", context.prompt_block())
 }
 
 /// Build immutable session context captured once per session.
@@ -782,6 +791,104 @@ where
     ]
 }
 
+/// Get git branch and status summary
+///
+/// Every connecting client builds a session context, and a reload reconnects
+/// dozens at once, each forking three `git` processes for usually the same
+/// repo (avg 0.8s, up to 2.4s under that storm). Share one probe per
+/// directory across concurrent callers and reuse it briefly. The TTL is short
+/// enough that a genuinely new session still sees current status.
+fn get_git_info(working_dir: Option<&Path>) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, LazyLock, Mutex};
+    use std::time::{Duration, Instant};
+
+    const TTL: Duration = Duration::from_secs(3);
+    type Slot = Arc<Mutex<Option<(Instant, Option<String>)>>>;
+    static CACHE: LazyLock<Mutex<HashMap<Option<std::path::PathBuf>, Slot>>> =
+        LazyLock::new(Default::default);
+
+    let key = working_dir.map(Path::to_path_buf);
+    let slot = CACHE
+        .lock()
+        .map(|mut cache| cache.entry(key).or_default().clone())
+        .ok();
+    let Some(slot) = slot else {
+        return get_git_info_uncached(working_dir);
+    };
+    // Holding the per-directory lock while probing makes concurrent callers
+    // for the same repo wait for one result instead of forking their own.
+    let mut entry = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((at, info)) = entry.as_ref()
+        && at.elapsed() < TTL
+    {
+        return info.clone();
+    }
+    let info = get_git_info_uncached(working_dir);
+    *entry = Some((Instant::now(), info.clone()));
+    info
+}
+
+fn get_git_info_uncached(working_dir: Option<&Path>) -> Option<String> {
+    let mut command = Command::new("git");
+    if let Some(dir) = working_dir {
+        command.current_dir(dir);
+    }
+    // Check if we're in a git repo
+    let in_repo = command
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()
+        .ok()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    if !in_repo {
+        return None;
+    }
+
+    let mut info = vec!["Git:".to_string()];
+
+    // Current branch
+    let mut branch_command = Command::new("git");
+    if let Some(dir) = working_dir {
+        branch_command.current_dir(dir);
+    }
+    if let Ok(output) = branch_command.args(["branch", "--show-current"]).output()
+        && output.status.success()
+    {
+        let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !branch.is_empty() {
+            info.push(format!("  Branch: {}", branch));
+        }
+    }
+
+    // Short status (modified files count)
+    let mut status_command = Command::new("git");
+    if let Some(dir) = working_dir {
+        status_command.current_dir(dir);
+    }
+    if let Ok(output) = status_command.args(["status", "--porcelain"]).output()
+        && output.status.success()
+    {
+        let status = String::from_utf8_lossy(&output.stdout);
+        let modified: Vec<&str> = status.lines().take(5).collect();
+        if !modified.is_empty() {
+            info.push(format!("  Modified: {} files", status.lines().count()));
+            for file in modified {
+                info.push(format!("    {}", file));
+            }
+            if status.lines().count() > 5 {
+                info.push("    ...".to_string());
+            }
+        }
+    }
+
+    if info.len() > 1 {
+        Some(info.join("\n"))
+    } else {
+        None
+    }
+}
 fn hardware_context() -> Option<String> {
     // Hardware never changes for the life of the process, but this used to be
     // rebuilt for every session create/attach, forking `lspci` each time. On a

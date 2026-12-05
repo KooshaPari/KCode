@@ -1,6 +1,14 @@
 use super::super::args::SessionCommand;
 use super::*;
 
+#[derive(Serialize)]
+struct SessionRenameOutput {
+    session_id: String,
+    display_name: String,
+    title: Option<String>,
+    cleared: bool,
+}
+
 pub fn run_session_rename_command(
     session_ref: &str,
     name: Option<&str>,

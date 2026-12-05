@@ -1,13 +1,53 @@
 use super::*;
+#[path = "tui_state_widget_usage.rs"]
+mod widget_usage;
+
 use crate::tui::TuiState as _;
 use std::cell::RefCell;
 use std::sync::Mutex;
 use std::time::Duration;
 
+const CONTEXT_SNAPSHOT_TTL: Duration = Duration::from_millis(250);
+
 #[path = "tui_state_inline_swarm.rs"]
 mod tui_state_inline_swarm;
+/// Remote transcript and prompt inputs are versioned by server-event handling.
+/// Expiring an unchanged remote snapshot only rescans the same history and
+/// serializes every tool input again. Local state retains the short TTL since
+/// provider/compaction inputs can change outside display-message revisions.
+fn reusable_context_snapshot<'a>(
+    app: &App,
+    age: Duration,
+    cached: &'a CachedContextSnapshot,
+    session_key: &str,
+    message_count: usize,
+    compaction: (usize, usize, bool),
+) -> Option<&'a crate::tui::ContextSnapshot> {
+    ((app.is_remote || age < CONTEXT_SNAPSHOT_TTL)
+        && cached.session_key == session_key
+        && cached.is_remote == app.is_remote
+        && cached.display_messages_version == app.display_messages_version
+        && cached.context_revision == app.context_revision
+        && cached.message_count == message_count
+        && (
+            cached.compaction_count,
+            cached.compaction_summary_chars,
+            cached.is_compacting,
+        ) == compaction)
+        .then_some(&cached.snapshot)
+}
 
 const REMOTE_STARTUP_HEADER_DEBOUNCE: Duration = Duration::from_millis(400);
+
+fn startup_usage_slot_pending(
+    is_remote: bool,
+    runtime_pending: bool,
+    usage_received: bool,
+) -> bool {
+    // Cached account rows can arrive before History binds this session to an
+    // account. Keep the sidebar slot until both pieces are authoritative.
+    is_remote && (runtime_pending || !usage_received)
+}
 
 /// How long a routine `LoadingSession` phase may keep showing the known model
 /// hint before the header falls back to the "loading session…" label. History
@@ -61,6 +101,69 @@ struct WidgetRouteInfo {
     is_remote: bool,
 }
 
+fn remote_oauth_account_label<'a>(
+    server_label: Option<&'a str>,
+    route_api_method: Option<&'a str>,
+) -> Option<&'a str> {
+    server_label
+        .filter(|label| !label.is_empty() && !label.chars().any(char::is_control))
+        .or_else(|| route_api_method.and_then(jcode_provider_core::oauth_account_label))
+}
+
+fn remote_oauth_widget_usage_for_route(
+    provider: crate::tui::info_widget::UsageProvider,
+    route_api_method: Option<&str>,
+    server_label: Option<&str>,
+    quota_rejected: bool,
+    output_tps: Option<f32>,
+    lookup: impl FnOnce(&str) -> Option<crate::usage::AccountUsageSnapshot>,
+) -> crate::tui::info_widget::UsageInfo {
+    let snapshot = remote_oauth_account_label(server_label, route_api_method).and_then(lookup);
+    remote_oauth_widget_usage(provider, snapshot.as_ref(), quota_rejected, output_tps)
+}
+
+fn remote_oauth_widget_usage(
+    provider: crate::tui::info_widget::UsageProvider,
+    snapshot: Option<&crate::usage::AccountUsageSnapshot>,
+    quota_rejected: bool,
+    output_tps: Option<f32>,
+) -> crate::tui::info_widget::UsageInfo {
+    use crate::tui::info_widget::UsageInfo;
+    let Some(snapshot) = snapshot else {
+        return UsageInfo {
+            provider,
+            output_tps,
+            limit_reached: quota_rejected,
+            ..Default::default()
+        };
+    };
+    UsageInfo {
+        provider,
+        account_hint: snapshot
+            .email
+            .as_deref()
+            .map(crate::tui::app::helpers::mask_email),
+        primary_limit_label: snapshot.five_hour_ratio.and(snapshot.primary_label.clone()),
+        five_hour: snapshot.five_hour_ratio.unwrap_or(0.0),
+        // The wire snapshot has one reset timestamp, belonging to the primary
+        // window (or secondary when primary is absent), not both windows.
+        five_hour_resets_at: snapshot.five_hour_ratio.and(snapshot.resets_at.clone()),
+        secondary_limit_label: snapshot
+            .seven_day_ratio
+            .and(snapshot.secondary_label.clone()),
+        seven_day: snapshot.seven_day_ratio.unwrap_or(0.0),
+        seven_day_resets_at: snapshot
+            .seven_day_ratio
+            .filter(|_| snapshot.five_hour_ratio.is_none())
+            .and(snapshot.resets_at.clone()),
+        output_tps,
+        limit_reached: quota_rejected,
+        available: snapshot.error.is_none()
+            && (snapshot.five_hour_ratio.is_some() || snapshot.seven_day_ratio.is_some()),
+        ..Default::default()
+    }
+}
+
 impl App {
     fn sanitize_remote_model_hint(model: Option<String>) -> Option<String> {
         model
@@ -68,7 +171,7 @@ impl App {
             .filter(|model| !model.is_empty() && !model.eq_ignore_ascii_case("unknown"))
     }
 
-    fn configured_remote_provider_hint(&self) -> Option<String> {
+    pub(super) fn configured_remote_provider_hint(&self) -> Option<String> {
         if crate::tui::is_ssh_remote() {
             return None;
         }
@@ -117,20 +220,68 @@ impl App {
         (provider, model)
     }
 
+    /// Available reasoning efforts for the active remote provider/model.
+    ///
+    /// For Antigravity, uses the live remote catalog routes when available so
+    /// newly discovered models expose their exact sibling effort tiers, falling
+    /// back to static inference during the pre-catalog bootstrap window.
+    pub(super) fn remote_available_efforts(&self) -> Vec<&'static str> {
+        let (provider_name, provider_model) = self.remote_effort_identity();
+        if provider_name
+            .as_deref()
+            .is_some_and(|p| p.to_ascii_lowercase().contains("antigravity"))
+            && let Some(model) = provider_model.as_deref()
+            && !model.trim().is_empty()
+            && !model.trim().eq_ignore_ascii_case("default")
+        {
+            let catalog_models: Vec<&str> = self
+                .remote_model_options
+                .iter()
+                .filter(|route| {
+                    route.available && route.provider.eq_ignore_ascii_case("antigravity")
+                })
+                .map(|route| route.model.as_str())
+                .collect();
+            if !catalog_models.is_empty() {
+                return jcode_provider_core::antigravity_efforts_from_catalog(
+                    model,
+                    catalog_models,
+                );
+            }
+        }
+        inferred_reasoning_efforts(provider_name.as_deref(), provider_model.as_deref())
+    }
+
     /// Best-known current reasoning effort for the remote session. Falls back
     /// to the configured provider-family default when the server has not
     /// reported one yet, so pre-settle effort cycling starts from the value the
     /// session will actually use instead of assuming the maximum.
     pub(super) fn remote_reasoning_effort_hint(&self) -> Option<String> {
         if crate::tui::is_ssh_remote() {
-            return self.remote_reasoning_effort.clone();
+            return self.remote_reasoning_effort.clone().or_else(|| {
+                let (provider, model) = self.remote_effort_identity();
+                if provider
+                    .as_deref()
+                    .is_some_and(|p| p.to_ascii_lowercase().contains("antigravity"))
+                {
+                    model.as_deref().and_then(|m| {
+                        jcode_provider_core::split_antigravity_model_effort(m)
+                            .map(|(_, effort)| effort.to_string())
+                    })
+                } else {
+                    None
+                }
+            });
         }
         self.remote_reasoning_effort.clone().or_else(|| {
             let (provider, model) = self.remote_effort_identity();
             let provider = provider.unwrap_or_default().to_ascii_lowercase();
             let model = model.unwrap_or_default().to_ascii_lowercase();
             let cfg = &crate::config::config().provider;
-            if provider.contains("anthropic")
+            if provider.contains("antigravity") {
+                jcode_provider_core::split_antigravity_model_effort(&model)
+                    .map(|(_, effort)| effort.to_string())
+            } else if provider.contains("anthropic")
                 || provider.contains("claude")
                 || model.starts_with("claude-")
             {
@@ -396,179 +547,70 @@ impl App {
         }
     }
 
+    pub(super) fn openai_widget_account_email(&self) -> Option<String> {
+        if crate::tui::is_ssh_remote() {
+            return None;
+        }
+        if self.is_remote {
+            self.remote_provider_oauth_email
+                .as_ref()
+                .map(|email| email.as_str().to_string())
+        } else {
+            self.provider.active_oauth_account_email()
+        }
+    }
+
+    /// Masked email of the OAuth account this session's requests use. Comes
+    /// from the session's own credential, never the global active login.
+    fn widget_account_hint(&self, provider: WidgetProviderKind) -> Option<String> {
+        if crate::tui::is_ssh_remote() {
+            return None;
+        }
+        let email = if self.is_remote {
+            self.remote_provider_oauth_email
+                .as_ref()
+                .map(|email| email.as_str().to_string())
+        } else if provider == WidgetProviderKind::OpenAI {
+            // Same lookup the local OpenAI usage path already performs.
+            self.openai_widget_account_email()
+        } else {
+            None
+        };
+        email
+            .filter(|email| !email.trim().is_empty())
+            .map(|email| crate::tui::app::helpers::mask_email(&email))
+    }
+
     fn widget_usage_info(
         &self,
         route: WidgetRouteInfo,
         auth_method: crate::tui::info_widget::AuthMethod,
     ) -> Option<crate::tui::info_widget::UsageInfo> {
-        let output_tps = if matches!(self.status, ProcessingStatus::Streaming) {
-            self.compute_streaming_tps()
-        } else {
-            None
-        };
-
-        // On a resumed session, `token_accounting.total_*` is reset to 0 and the
-        // prior usage lives in `remote_total_tokens` (restored from history). Add
-        // them so the widget's "in + out" reflects the whole session, mirroring
-        // the `/cache` stats path, rather than only tokens seen since resume.
-        let (display_input_tokens, display_output_tokens) =
-            if let Some((hist_in, hist_out)) = self.remote_total_tokens {
-                (
-                    hist_in.saturating_add(self.token_accounting.total_input_tokens),
-                    hist_out.saturating_add(self.token_accounting.total_output_tokens),
-                )
-            } else {
-                (
-                    self.token_accounting.total_input_tokens,
-                    self.token_accounting.total_output_tokens,
-                )
-            };
-
-        let cost_based_usage = || crate::tui::info_widget::UsageInfo {
-            provider: crate::tui::info_widget::UsageProvider::CostBased,
-            primary_limit_label: None,
-            five_hour: 0.0,
-            five_hour_resets_at: None,
-            secondary_limit_label: None,
-            seven_day: 0.0,
-            seven_day_resets_at: None,
-            spark: None,
-            spark_resets_at: None,
-            total_cost: self.cost.total_cost,
-            input_tokens: display_input_tokens,
-            output_tokens: display_output_tokens,
-            cache_read_tokens: self.streaming.streaming_cache_read_tokens,
-            cache_write_tokens: self.streaming.streaming_cache_creation_tokens,
-            output_tps,
-            available: true,
-        };
-
-        match route.provider {
-            WidgetProviderKind::Copilot => Some(crate::tui::info_widget::UsageInfo {
-                provider: crate::tui::info_widget::UsageProvider::Copilot,
-                primary_limit_label: None,
-                five_hour: 0.0,
-                five_hour_resets_at: None,
-                secondary_limit_label: None,
-                seven_day: 0.0,
-                seven_day_resets_at: None,
-                spark: None,
-                spark_resets_at: None,
-                total_cost: 0.0,
-                input_tokens: display_input_tokens,
-                output_tokens: display_output_tokens,
-                cache_read_tokens: None,
-                cache_write_tokens: None,
-                output_tps,
-                available: display_input_tokens > 0 || display_output_tokens > 0,
-            }),
-            WidgetProviderKind::Anthropic => {
-                match auth_method {
-                    crate::tui::info_widget::AuthMethod::AnthropicApiKey => {
-                        return Some(cost_based_usage());
-                    }
-                    crate::tui::info_widget::AuthMethod::AnthropicOAuth => {}
-                    _ => return None,
-                }
-
-                let usage = crate::usage::get_sync();
-                Some(crate::tui::info_widget::UsageInfo {
-                    provider: crate::tui::info_widget::UsageProvider::Anthropic,
-                    primary_limit_label: Some("5-hour".to_string()),
-                    five_hour: usage.five_hour,
-                    five_hour_resets_at: usage.five_hour_resets_at.clone(),
-                    secondary_limit_label: Some("Weekly".to_string()),
-                    seven_day: usage.seven_day,
-                    seven_day_resets_at: usage.seven_day_resets_at.clone(),
-                    spark: None,
-                    spark_resets_at: None,
-                    total_cost: 0.0,
-                    input_tokens: 0,
-                    output_tokens: 0,
-                    cache_read_tokens: None,
-                    cache_write_tokens: None,
-                    output_tps,
-                    available: usage.last_error.is_none(),
-                })
-            }
-            WidgetProviderKind::OpenAI => {
-                match auth_method {
-                    crate::tui::info_widget::AuthMethod::OpenAIApiKey => {
-                        return Some(cost_based_usage());
-                    }
-                    crate::tui::info_widget::AuthMethod::OpenAIOAuth => {}
-                    _ => return None,
-                }
-
-                let openai_usage = crate::usage::get_openai_usage_sync();
-                Some(crate::tui::info_widget::UsageInfo {
-                    provider: crate::tui::info_widget::UsageProvider::OpenAI,
-                    primary_limit_label: openai_usage
-                        .five_hour
-                        .as_ref()
-                        .map(|window| window.name.trim_end_matches(" window").to_string()),
-                    five_hour: openai_usage
-                        .five_hour
-                        .as_ref()
-                        .map(|w| w.usage_ratio)
-                        .unwrap_or(0.0),
-                    five_hour_resets_at: openai_usage
-                        .five_hour
-                        .as_ref()
-                        .and_then(|w| w.resets_at.clone()),
-                    secondary_limit_label: openai_usage
-                        .seven_day
-                        .as_ref()
-                        .map(|window| window.name.trim_end_matches(" window").to_string()),
-                    seven_day: openai_usage
-                        .seven_day
-                        .as_ref()
-                        .map(|w| w.usage_ratio)
-                        .unwrap_or(0.0),
-                    seven_day_resets_at: openai_usage
-                        .seven_day
-                        .as_ref()
-                        .and_then(|w| w.resets_at.clone()),
-                    spark: openai_usage.spark.as_ref().map(|w| w.usage_ratio),
-                    spark_resets_at: openai_usage
-                        .spark
-                        .as_ref()
-                        .and_then(|w| w.resets_at.clone()),
-                    total_cost: 0.0,
-                    input_tokens: 0,
-                    output_tokens: 0,
-                    cache_read_tokens: None,
-                    cache_write_tokens: None,
-                    output_tps,
-                    available: openai_usage.has_limits(),
-                })
-            }
-            WidgetProviderKind::Gemini => None,
-            WidgetProviderKind::OpenRouter => {
-                if route.is_remote {
-                    return Some(cost_based_usage());
-                }
-
-                let runtime_provider = active_runtime_provider_key();
-                let transport_state =
-                    crate::provider::openrouter::OpenRouterTransportState::from_current_env(
-                        runtime_provider.as_deref(),
-                    );
-                if transport_state.accrues_user_api_key_cost() {
-                    Some(cost_based_usage())
-                } else {
-                    None
-                }
-            }
-            WidgetProviderKind::OpenCode | WidgetProviderKind::CostBasedApiKey => {
-                Some(cost_based_usage())
-            }
-            WidgetProviderKind::Unknown => None,
+        let mut info = self.widget_usage_info_inner(route, auth_method)?;
+        if matches!(
+            info.provider,
+            crate::tui::info_widget::UsageProvider::OpenAI
+                | crate::tui::info_widget::UsageProvider::Anthropic
+        ) && let Some(hint) = self.widget_account_hint(route.provider)
+        {
+            info.account_hint = Some(hint);
         }
+        Some(info)
     }
 }
 
 impl crate::tui::TuiState for App {
+    fn hibernation_frame(&self) -> Option<&ratatui::buffer::Buffer> {
+        self.idle_hibernation.frame.as_ref()
+    }
+
+    fn hibernation_notice(&self) -> Option<&str> {
+        self.idle_hibernation
+            .frame
+            .as_ref()
+            .map(|_| self.idle_hibernation.notice.as_str())
+    }
+
     fn display_messages(&self) -> &[DisplayMessage] {
         &self.display_messages
     }
@@ -631,6 +673,10 @@ impl crate::tui::TuiState for App {
         &self.streaming.streaming_text
     }
 
+    fn streaming_text_hash(&self) -> u64 {
+        self.streaming.text_hash()
+    }
+
     fn pinned_todos_payload(&self) -> Option<&str> {
         self.pinned_todos_payload_ref()
     }
@@ -639,12 +685,64 @@ impl crate::tui::TuiState for App {
         self.pinned_todos_expanded
     }
 
+    fn justrust_status(&self) -> Option<&crate::tui::justrust_status::StatusRow> {
+        self.justrust_status.row()
+    }
+
+    fn sync_wait_ratio_row(&self) -> Option<&crate::tui::sync_wait_ratio::SyncWaitRow> {
+        self.sync_wait_ratio.row()
+    }
+
     fn background_task_rows(&self) -> &[crate::tui::BackgroundTaskRow] {
         self.background_task_rows_ref()
     }
 
+    fn login_input_hint(&self) -> Option<&'static str> {
+        match self.pending_login.as_ref()? {
+            PendingLogin::Exchanging { .. } => {
+                Some("Login only: exchanging credentials · not sent to AI · please wait")
+            }
+            PendingLogin::AutoApiKey => {
+                Some("Login only: paste any API key · not sent to AI · /cancel")
+            }
+            PendingLogin::ApiKeyChooseProvider { .. } => {
+                Some("Login only: enter provider number or name · not sent to AI · /cancel")
+            }
+            PendingLogin::ApiKeyProfile { .. }
+            | PendingLogin::CursorApiKey
+            | PendingLogin::AzureApiKey { .. } => {
+                Some("Login only: paste API key · not sent to AI · /cancel")
+            }
+            PendingLogin::OpenAiAccount { .. }
+            | PendingLogin::Gemini { .. }
+            | PendingLogin::Antigravity { .. } => {
+                Some("Login only: paste callback URL · not sent to AI · /cancel")
+            }
+            _ => Some("Login only: authentication input · not sent to AI · /cancel"),
+        }
+    }
+
+    fn login_input_is_secret(&self) -> bool {
+        matches!(
+            self.pending_login.as_ref(),
+            Some(
+                PendingLogin::AutoApiKey
+                    | PendingLogin::ApiKeyProfile { .. }
+                    | PendingLogin::CursorApiKey
+                    | PendingLogin::AzureApiKey { .. }
+            )
+        )
+    }
+
     fn input(&self) -> &str {
         &self.input
+    }
+
+    fn input_image_attached(&self, number: usize) -> bool {
+        number
+            .checked_sub(1)
+            .and_then(|index| self.pending_images.get(index))
+            .is_some_and(|(media_type, data)| !media_type.is_empty() && !data.is_empty())
     }
 
     fn cursor_pos(&self) -> usize {
@@ -657,6 +755,10 @@ impl crate::tui::TuiState for App {
 
     fn queued_messages(&self) -> &[String] {
         &self.queued_messages
+    }
+
+    fn queued_commands(&self) -> &[String] {
+        &self.queued_commands
     }
 
     fn interleave_message(&self) -> Option<&str> {
@@ -850,6 +952,11 @@ impl crate::tui::TuiState for App {
         Some(self.app_started.elapsed())
     }
 
+    fn time_since_last_response(&self) -> Option<std::time::Duration> {
+        self.last_response_at
+            .and_then(|ts| std::time::SystemTime::now().duration_since(ts).ok())
+    }
+
     fn client_focused(&self) -> bool {
         App::client_focused(self)
     }
@@ -864,6 +971,10 @@ impl crate::tui::TuiState for App {
 
     fn has_pending_mouse_scroll_animation(&self) -> bool {
         self.mouse_scroll_queue != 0
+    }
+
+    fn stream_reveal_pending(&self) -> bool {
+        !self.stream_buffer.is_empty()
     }
 
     fn total_session_tokens(&self) -> Option<(u64, u64)> {
@@ -970,11 +1081,41 @@ impl crate::tui::TuiState for App {
         self.remote_client_count
     }
 
+    fn jarvis_transcript(&self) -> Option<&std::collections::VecDeque<crate::tui::JarvisCaption>> {
+        Some(self.jarvis_listener.captions())
+    }
+
     fn voice_input_status(&self) -> Option<(bool, String)> {
         self.voice_input_status_line()
     }
 
+    fn voice_composer_preview(&self) -> Option<crate::tui::VoiceComposerPreview> {
+        self.voice_composer_preview_state()
+    }
+
+    fn reset_hint_visible(&self, key: &str) -> bool {
+        let mut seen = self.reset_hint_seen.borrow_mut();
+        let now = Instant::now();
+        if seen.as_ref().is_none_or(|(previous, _)| previous != key) {
+            *seen = Some((key.to_owned(), now));
+        }
+        seen.as_ref()
+            .is_some_and(|(_, shown)| now.duration_since(*shown) < Duration::from_secs(15))
+    }
+
     fn status_notice(&self) -> Option<String> {
+        if self.idle_hibernation.frame.is_some() {
+            return Some(self.idle_hibernation.notice.clone());
+        }
+        // This priority notice is owned by the telemetry handshake, not the
+        // expiring general status slot. Other notices cannot clobber it.
+        if crate::telemetry::pending_oauth_account_notice().is_some()
+            || self
+                .oauth_notice_displayed_at
+                .is_some_and(super::oauth_telemetry::readable_notice_active)
+        {
+            return Some(crate::telemetry::OAUTH_ACCOUNT_NOTICE_TEXT.to_string());
+        }
         if !self.is_remote
             && self.provider.uses_jcode_compaction()
             && let Ok(manager) = self.registry.compaction().try_read()
@@ -1057,11 +1198,17 @@ impl crate::tui::TuiState for App {
     }
 
     fn context_snapshot(&self) -> crate::tui::ContextSnapshot {
+        if self.is_replay {
+            return crate::tui::ContextSnapshot {
+                info: None,
+                revision: self.context_revision,
+                fresh: true,
+            };
+        }
         use crate::message::{ContentBlock, Role};
         use std::time::Instant;
 
         static CACHE: Mutex<Option<(Instant, CachedContextSnapshot)>> = Mutex::new(None);
-        const TTL: Duration = Duration::from_millis(250);
 
         let session_key = if self.is_remote {
             self.remote_session_id
@@ -1102,17 +1249,16 @@ impl crate::tui::TuiState for App {
 
         if let Ok(cache) = CACHE.lock()
             && let Some((ts, cached)) = &*cache
-            && ts.elapsed() < TTL
-            && cached.session_key == session_key
-            && cached.is_remote == self.is_remote
-            && cached.display_messages_version == self.display_messages_version
-            && cached.context_revision == self.context_revision
-            && cached.message_count == message_count
-            && cached.compaction_count == compaction_count
-            && cached.compaction_summary_chars == compaction_summary_chars
-            && cached.is_compacting == is_compacting
+            && let Some(snapshot) = reusable_context_snapshot(
+                self,
+                ts.elapsed(),
+                cached,
+                &session_key,
+                message_count,
+                (compaction_count, compaction_summary_chars, is_compacting),
+            )
         {
-            return cached.snapshot.clone();
+            return snapshot.clone();
         }
 
         let mut info = self.context_info.clone();
@@ -1315,6 +1461,9 @@ impl crate::tui::TuiState for App {
     }
 
     fn client_update_available(&self) -> bool {
+        if self.is_replay {
+            return false;
+        }
         self.has_newer_binary()
     }
 
@@ -1327,28 +1476,19 @@ impl crate::tui::TuiState for App {
     }
 
     fn info_widget_data(&self) -> crate::tui::info_widget::InfoWidgetData {
-        let session_id = if self.is_remote {
-            self.remote_session_id.as_deref()
-        } else {
-            Some(self.session.id.as_str())
-        };
-
-        let todos_are_swarm_plan = self.swarm_enabled && !self.swarm_plan_items.is_empty();
-        let (todos, todo_goals) =
-            if crate::config::config().display.pin_todos && !todos_are_swarm_plan {
-                // The pinned band is the single source of truth while enabled. Do
-                // not duplicate the same session todos in a margin or overview
-                // info widget.
-                (Vec::new(), Vec::new())
-            } else if todos_are_swarm_plan {
-                (
-                    crate::tui::info_widget::swarm_plan_todos(&self.swarm_plan_items),
-                    Vec::new(),
-                )
-            } else {
-                gather_todos_and_goals_for_session(session_id)
+        if self.is_replay {
+            // Replay has no historical snapshots for account quotas, repository
+            // status, cloud status, or prompt sizing. Unknown is not today's
+            // value, and cumulative token totals are not the current context.
+            return crate::tui::info_widget::InfoWidgetData {
+                model: self.session.model.clone(),
+                provider_name: self.remote_provider_name.clone(),
+                session_name: self.session.short_name.clone(),
+                working_dir: self.session.working_dir.clone(),
+                historical_context: true,
+                ..Default::default()
             };
-
+        }
         let context_snapshot = self.context_snapshot();
         let context_info = if let Some(context_info) = context_snapshot.info.clone() {
             (context_info.total_chars > 0).then_some(context_info)
@@ -1474,7 +1614,7 @@ impl crate::tui::TuiState for App {
             };
 
             // Dock data: the agents this session actually manages (spawn
-            // subtree), the shared panel selection/focus, and plan progress.
+            // subtree) and the shared panel selection/focus.
             // This is what the SwarmStatus widget renders. Computed outside
             // the activity gate: managing agents is itself "interesting".
             let managed_members = self.inline_swarm_members();
@@ -1485,22 +1625,6 @@ impl crate::tui::TuiState for App {
                 || client_count.is_some()
                 || !managed_members.is_empty()
             {
-                let plan_progress = if self.swarm_plan_items.is_empty() {
-                    None
-                } else {
-                    let total = self.swarm_plan_items.len() as u32;
-                    let done = self
-                        .swarm_plan_items
-                        .iter()
-                        .filter(|item| matches!(item.status.as_str(), "completed" | "done"))
-                        .count() as u32;
-                    let running = self
-                        .swarm_plan_items
-                        .iter()
-                        .filter(|item| matches!(item.status.as_str(), "running" | "running_stale"))
-                        .count() as u32;
-                    Some((done, running, total))
-                };
                 Some(crate::tui::info_widget::SwarmInfo {
                     session_count,
                     subagent_status,
@@ -1514,7 +1638,6 @@ impl crate::tui::TuiState for App {
                             .min(managed_members.len().saturating_sub(1))
                     },
                     focused: self.swarm_panel_focused,
-                    plan_progress,
                     spinner_frame: (self.animation_elapsed()
                         * jcode_tui_render::swarm_gallery::STRIP_SPINNER_FPS)
                         as usize,
@@ -1644,21 +1767,59 @@ impl crate::tui::TuiState for App {
         };
 
         crate::tui::info_widget::InfoWidgetData {
-            todos,
-            todo_goals,
-            todos_are_swarm_plan,
+            startup_runtime_pending: self.is_remote && self.remote_startup_phase.is_some(),
+            startup_usage_pending: startup_usage_slot_pending(
+                self.is_remote,
+                self.remote_startup_phase.is_some(),
+                crate::usage::remote_account_usage_received(),
+            ),
             context_info,
             context_info_stale: !context_snapshot.fresh,
+            historical_context: false,
             queue_mode: Some(self.queue_mode),
             context_limit: Some(self.context_limit as usize),
             model,
             reasoning_effort,
-            service_tier,
+            service_tier: if !self.is_remote {
+                service_tier
+            } else {
+                service_tier
+                    .or_else(|| {
+                        (self.remote_service_tier_confirmation_pending
+                            || self.remote_reported_service_tier.as_ref().is_some_and(
+                                |(sent, tier)| {
+                                    sent.is_none()
+                                        && super::service_tier_display_label(tier) != "Standard"
+                                },
+                            ))
+                        .then(|| "default".to_string())
+                    })
+                    .map(|requested| {
+                        let label = super::service_tier_display_label(&requested);
+                        match self.remote_reported_service_tier.as_ref() {
+                            Some((sent, reported))
+                                if super::service_tier_display_label(
+                                    sent.as_deref().unwrap_or("default"),
+                                ) == label =>
+                            {
+                                if super::service_tier_display_label(reported) == label {
+                                    requested
+                                } else {
+                                    // Keep the raw report: a generic `default`
+                                    // response tier is not a throughput measurement.
+                                    format!("{reported} ← {label}")
+                                }
+                            }
+                            _ => format!("{label} ?"),
+                        }
+                    })
+            },
             native_compaction_mode,
             native_compaction_threshold_tokens,
             session_count,
             session_name,
             working_dir: self.session.working_dir.clone(),
+            original_working_dir: self.session.original_working_dir.clone(),
             client_count,
             // Memory remains available through commands and tools, but no longer
             // occupies a dedicated info widget.
@@ -1695,6 +1856,13 @@ impl crate::tui::TuiState for App {
                 false
             },
             git_info: gather_git_info(),
+            cloud_info: crate::tui::cloud_status::gather(self.current_session_id()),
+            cloud_connection: self.remote_startup_phase.as_ref().map(|phase| match phase {
+                super::RemoteStartupPhase::Reconnecting { .. } => "Reconnecting".to_string(),
+                _ => "Connecting".to_string(),
+            }),
+            cloud_working: self.is_processing,
+            dual_git_info: crate::tui::cloud_git::gather(),
             agent_edited: self.agent_edited_paths(),
         }
     }
@@ -1723,11 +1891,18 @@ impl crate::tui::TuiState for App {
         renderer.update(&self.streaming.streaming_text)
     }
 
+    fn streaming_markdown_stable_prefix(&self) -> (u64, usize) {
+        self.streaming_md_renderer.borrow().stable_prefix()
+    }
+
     fn centered_mode(&self) -> bool {
         self.centered
     }
 
     fn auth_status(&self) -> crate::auth::AuthStatus {
+        if self.is_replay {
+            return crate::auth::AuthStatus::default();
+        }
         if crate::tui::is_ssh_remote() {
             // Host-local credentials say nothing about the remote provider.
             return crate::auth::AuthStatus::default();
@@ -1743,10 +1918,31 @@ impl crate::tui::TuiState for App {
         &self,
         provider: jcode_provider_core::ActiveProvider,
     ) -> Option<crate::auth::ActiveCredential> {
+        if self.is_replay {
+            return None;
+        }
         // Reuse the same resolution the info widget uses so the header tag and
         // the widget's auth line can never disagree.
         let route = self.widget_route_info(None);
         self.dual_credential_active(route, provider)
+    }
+
+    fn startup_oauth_account_label(&self) -> Option<String> {
+        if self.is_replay {
+            return None;
+        }
+        if !self.is_remote {
+            if crate::tui::is_ssh_remote() {
+                return None;
+            }
+            return self.provider.oauth_account_label();
+        }
+        // SSH must avoid host-local credentials, not daemon-reported identity.
+        remote_oauth_account_label(
+            self.remote_provider_oauth_account_label.as_deref(),
+            self.session.route_api_method.as_deref(),
+        )
+        .map(str::to_owned)
     }
 
     fn diagram_mode(&self) -> crate::config::DiagramDisplayMode {
@@ -1755,14 +1951,14 @@ impl crate::tui::TuiState for App {
 
     fn inline_swarm_gallery_active(&self) -> bool {
         if self.debug_force_inline_gallery {
-            return !self.inline_swarm_members().is_empty();
+            return self.has_inline_swarm_members();
         }
         self.swarm_enabled
             && matches!(
                 crate::config::config().agents.swarm_spawn_mode,
                 crate::config::SwarmSpawnMode::Inline
             )
-            && !self.inline_swarm_members().is_empty()
+            && self.has_inline_swarm_members()
     }
 
     fn swarm_stats(&self) -> crate::tui::SwarmStats {
@@ -1774,32 +1970,36 @@ impl crate::tui::TuiState for App {
         }
     }
 
-    fn inline_swarm_members(&self) -> Vec<crate::protocol::SwarmMemberStatus> {
+    fn has_inline_swarm_members(&self) -> bool {
         if self.debug_force_inline_gallery {
-            return self.remote_swarm_members.clone();
+            return !self.remote_swarm_members.is_empty();
         }
         if !self.swarm_enabled {
-            return Vec::new();
+            return false;
         }
-        // Scope the inline gallery to the subtree this session actually spawned.
-        // Other sessions can share the same swarm (e.g. same repo) without this
-        // session having spawned them; showing those would be noise. The spawn
-        // tree is reconstructed from each member's `report_back_to_session_id`
-        // parent edge.
         let self_id = if self.is_remote {
             self.remote_session_id.as_deref()
         } else {
             Some(self.session.id.as_str())
         };
-        match self_id {
-            Some(self_id) => filter_inline_swarm_subtree(&self.remote_swarm_members, self_id),
-            // Session identity is not known yet (e.g. right after connect,
-            // before the History event sets `remote_session_id`). Showing all
-            // swarm members here caused the inline strip to flash on startup
-            // and then disappear once the subtree filter kicked in. Hide the
-            // strip until we know who we are.
-            None => Vec::new(),
+        self_id.is_some_and(|id| has_inline_swarm_descendants(&self.remote_swarm_members, id))
+    }
+
+    fn inline_swarm_members(&self) -> Vec<crate::protocol::SwarmMemberStatus> {
+        let mut members = self.inline_swarm_members_unticked();
+        // Server snapshots only arrive on state changes, so advance active
+        // workers' stopwatches locally to make them tick every second.
+        if let Some(received_at) = self.remote_swarm_members_received_at {
+            let since = received_at.elapsed().as_secs();
+            for member in &mut members {
+                if jcode_tui_render::swarm_gallery::is_active_status(&member.status)
+                    && let Some(elapsed) = member.runtime.elapsed_secs.as_mut()
+                {
+                    *elapsed = elapsed.saturating_add(since);
+                }
+            }
         }
+        members
     }
 
     fn swarm_members_for_transcript(&self) -> Vec<crate::protocol::SwarmMemberStatus> {
@@ -2022,6 +2222,10 @@ impl crate::tui::TuiState for App {
             .map(|scroll| (scroll, self.model_status_content.as_str()))
     }
 
+    fn commit_log_overlay(&self) -> Option<&crate::tui::app::CommitLogOverlay> {
+        self.commit_log_overlay.as_ref()
+    }
+
     fn session_picker_overlay(
         &self,
     ) -> Option<&RefCell<crate::tui::session_picker::SessionPicker>> {
@@ -2051,6 +2255,9 @@ impl crate::tui::TuiState for App {
     }
 
     fn git_branch(&self) -> Option<String> {
+        if self.is_replay {
+            return None;
+        }
         gather_git_info().map(|info| info.branch)
     }
 
@@ -2068,6 +2275,12 @@ impl crate::tui::TuiState for App {
 
     fn copy_selection_range(&self) -> Option<crate::tui::CopySelectionRange> {
         self.normalized_copy_selection()
+    }
+
+    fn input_drag_scroll_offset(&self) -> Option<usize> {
+        self.copy_selection_dragging
+            .then_some(self.input_selection_scroll)
+            .flatten()
     }
 
     fn copy_selection_status(&self) -> Option<crate::tui::CopySelectionStatus> {
@@ -2107,11 +2320,10 @@ impl crate::tui::TuiState for App {
         App::onboarding_welcome_active(self)
     }
 
-    fn onboarding_welcome_kind(&self) -> crate::tui::OnboardingWelcomeKind {
-        App::onboarding_welcome_kind(self)
-    }
-
     fn suggestion_prompts(&self) -> Vec<(String, String)> {
+        if self.is_replay {
+            return Vec::new();
+        }
         App::suggestion_prompts(self)
     }
 
@@ -2138,16 +2350,15 @@ impl crate::tui::TuiState for App {
     }
 }
 
-/// The three Alt+N swarm views. Repeated presses cycle in declaration order.
+/// The two Alt+N swarm views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SwarmPanelView {
     Chat,
-    Controls,
     FullPage,
 }
 
 impl App {
-    /// Cycle chat → inline controls → full live swarm page → chat.
+    /// Cycle chat → full live swarm page → chat.
     pub(crate) fn cycle_swarm_panel_view(&mut self) -> SwarmPanelView {
         if !self.inline_swarm_gallery_active() {
             self.swarm_panel_focused = false;
@@ -2155,18 +2366,14 @@ impl App {
             return SwarmPanelView::Chat;
         }
 
-        let next = match (self.swarm_panel_focused, self.swarm_panel_full_page) {
-            (false, _) => SwarmPanelView::Controls,
-            (true, false) => SwarmPanelView::FullPage,
-            (true, true) => SwarmPanelView::Chat,
+        let next = if self.swarm_panel_full_page {
+            SwarmPanelView::Chat
+        } else {
+            SwarmPanelView::FullPage
         };
         match next {
             SwarmPanelView::Chat => {
                 self.swarm_panel_focused = false;
-                self.swarm_panel_full_page = false;
-            }
-            SwarmPanelView::Controls => {
-                self.swarm_panel_focused = true;
                 self.swarm_panel_full_page = false;
             }
             SwarmPanelView::FullPage => {
@@ -2400,9 +2607,80 @@ impl App {
         }
     }
 
+    pub(crate) fn handle_swarm_agent_shortcut(
+        &mut self,
+        code: crossterm::event::KeyCode,
+        modifiers: crossterm::event::KeyModifiers,
+    ) -> bool {
+        if code == crossterm::event::KeyCode::Char('p')
+            && modifiers == crossterm::event::KeyModifiers::ALT
+        {
+            self.pop_out_all_swarm_agents();
+            return true;
+        }
+        let Some(index) = swarm_agent_shortcut_index(code, modifiers) else {
+            return false;
+        };
+        if index >= self.inline_swarm_members().len() {
+            return false;
+        }
+        self.swarm_panel_selected = index;
+        self.pop_out_selected_swarm_agent();
+        true
+    }
+
+    /// Open only this session's managed subtree, not repository-wide peers.
+    pub(crate) fn pop_out_all_swarm_agents(&mut self) {
+        let members = self.inline_swarm_members();
+        let order = crate::tui::info_widget::swarm_gallery::members_display_order(&members);
+        if order.is_empty() {
+            self.set_status_notice("No swarm workers to open");
+            return;
+        }
+        let mut opened = 0;
+        let mut failures = Vec::new();
+        for session_id in order {
+            match open_swarm_agent_window(&session_id, crate::tui::is_ssh_remote()) {
+                Ok(true) => opened += 1,
+                Ok(false) => failures.push(format!("{session_id}: no terminal emulator found")),
+                Err(error) => failures.push(format!("{session_id}: {error}")),
+            }
+        }
+        if failures.is_empty() {
+            self.set_status_notice(format!("Opened {opened} swarm workers in new windows"));
+        } else {
+            self.set_status_notice(format!(
+                "Opened {opened} swarm workers, {} failed: {}",
+                failures.len(),
+                failures.join(", ")
+            ));
+        }
+    }
+
+    pub(super) fn swarm_agent_shortcut_digit(&self, session_id: &str) -> Option<u8> {
+        let members = self.inline_swarm_members();
+        let order = crate::tui::info_widget::swarm_gallery::members_display_order(&members);
+        let index = order.iter().position(|id| id == session_id)?;
+        (index < 10).then_some(((index + 1) % 10) as u8)
+    }
+
     /// Open the currently selected swarm agent's session in a new terminal
     /// window (pop-out), reusing the resume-in-new-terminal launcher.
     pub(crate) fn pop_out_selected_swarm_agent(&mut self) {
+        self.pop_out_selected_swarm_agent_with_launcher(|exe, session_id, cwd, context| {
+            spawn_swarm_agent_window(exe, session_id, cwd, context, crate::tui::is_ssh_remote())
+        });
+    }
+
+    fn pop_out_selected_swarm_agent_with_launcher(
+        &mut self,
+        launcher: impl FnMut(
+            &std::path::Path,
+            &str,
+            &std::path::Path,
+            &jcode_app_core::session_launch::SessionSpawnContext,
+        ) -> anyhow::Result<bool>,
+    ) {
         let members = self.filtered_swarm_members();
         if members.is_empty() {
             self.set_status_notice("No swarm agents to open");
@@ -2420,16 +2698,155 @@ impl App {
             .and_then(|m| m.friendly_name.clone())
             .unwrap_or_else(|| session_id.chars().take(8).collect());
 
-        let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("jcode"));
-        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        match jcode_app_core::session_launch::spawn_resume_in_new_terminal(&exe, &session_id, &cwd)
-        {
+        match open_swarm_agent_window_with_launcher(
+            &session_id,
+            crate::tui::is_ssh_remote(),
+            launcher,
+        ) {
             Ok(true) => self.set_status_notice(format!("Opened {label} in a new window")),
             Ok(false) => self.set_status_notice(format!(
                 "Could not open a terminal for {label} (no emulator found)"
             )),
             Err(e) => self.set_status_notice(format!("Failed to open {label}: {e}")),
         }
+    }
+}
+
+fn open_swarm_agent_window(session_id: &str, is_ssh_remote: bool) -> anyhow::Result<bool> {
+    open_swarm_agent_window_with_launcher(
+        session_id,
+        is_ssh_remote,
+        |exe, session_id, cwd, context| {
+            spawn_swarm_agent_window(exe, session_id, cwd, context, is_ssh_remote)
+        },
+    )
+}
+
+fn open_swarm_agent_window_with_launcher(
+    session_id: &str,
+    is_ssh_remote: bool,
+    mut launcher: impl FnMut(
+        &std::path::Path,
+        &str,
+        &std::path::Path,
+        &jcode_app_core::session_launch::SessionSpawnContext,
+    ) -> anyhow::Result<bool>,
+) -> anyhow::Result<bool> {
+    let exe = super::launch_client_executable();
+    let cwd = crate::session::Session::load_startup_stub(session_id)
+        .ok()
+        .and_then(|session| session.working_dir)
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_dir())
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| ".".into()));
+    let context = swarm_popout_launch_context(is_ssh_remote, &crate::server::socket_path());
+    launcher(&exe, session_id, &cwd, &context)
+}
+
+fn spawn_swarm_agent_window(
+    exe: &std::path::Path,
+    session_id: &str,
+    cwd: &std::path::Path,
+    context: &jcode_app_core::session_launch::SessionSpawnContext,
+    is_ssh_remote: bool,
+) -> anyhow::Result<bool> {
+    spawn_swarm_agent_window_with_launchers(
+        exe,
+        session_id,
+        cwd,
+        context,
+        is_ssh_remote,
+        jcode_app_core::terminal_launch::spawn_command_in_new_terminal,
+        |exe, session_id, cwd| {
+            let socket = std::env::var("JCODE_SOCKET").ok();
+            super::spawn_in_new_terminal(exe, session_id, cwd, socket.as_deref())
+        },
+    )
+}
+
+fn swarm_agent_terminal_command(
+    exe: &std::path::Path,
+    session_id: &str,
+    context: &jcode_app_core::session_launch::SessionSpawnContext,
+) -> jcode_app_core::terminal_launch::TerminalCommand {
+    let title = jcode_app_core::session_launch::resumed_window_title(session_id);
+    let mut args = vec!["--fresh-spawn".into(), "--resume".into(), session_id.into()];
+    if let Some(socket) = context
+        .runtime_env
+        .iter()
+        .find(|(key, _)| key == "JCODE_SOCKET")
+        .map(|(_, value)| value)
+    {
+        args.extend(["--socket".into(), socket.clone()]);
+    }
+    let mut command = jcode_app_core::terminal_launch::TerminalCommand::new(exe, args)
+        .title(title)
+        .fresh_spawn()
+        .kind("resume")
+        .session_id(session_id);
+    for (key, value) in &context.extra_env {
+        command = command.spawn_env(key.clone(), value.clone());
+    }
+    if !context.runtime_env.is_empty() {
+        command = command.runtime_env(context.runtime_env.clone());
+    }
+    if context.client_terminal_env.as_ref().is_some_and(|env| !env.is_empty()) {
+        command = command.client_terminal_env(context.client_terminal_env.clone().unwrap_or_default());
+    }
+    command
+}
+
+fn spawn_swarm_agent_window_with_launchers(
+    exe: &std::path::Path,
+    session_id: &str,
+    cwd: &std::path::Path,
+    context: &jcode_app_core::session_launch::SessionSpawnContext,
+    is_ssh_remote: bool,
+    mut local_launcher: impl FnMut(
+        &jcode_app_core::terminal_launch::TerminalCommand,
+        &std::path::Path,
+    ) -> anyhow::Result<bool>,
+    mut ssh_launcher: impl FnMut(&std::path::Path, &str, &std::path::Path) -> anyhow::Result<bool>,
+) -> anyhow::Result<bool> {
+    if is_ssh_remote {
+        ssh_launcher(exe, session_id, cwd)
+    } else {
+        let command = swarm_agent_terminal_command(exe, session_id, context);
+        local_launcher(&command, cwd)
+    }
+}
+
+/// Decode direct agent badges without capturing plain digits or other chords.
+pub(crate) fn swarm_agent_shortcut_index(
+    code: crossterm::event::KeyCode,
+    modifiers: crossterm::event::KeyModifiers,
+) -> Option<usize> {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    if modifiers != KeyModifiers::ALT {
+        return None;
+    }
+    match code {
+        KeyCode::Char('0') => Some(9),
+        KeyCode::Char(c @ '1'..='9') => Some((c as u8 - b'1') as usize),
+        _ => None,
+    }
+}
+
+/// Runtime context for opening a swarm agent's window: local daemon clients
+/// carry their effective runtime so the new terminal connects back to the same
+/// one; SSH clients keep the historical context-free behavior.
+fn swarm_popout_launch_context(
+    is_ssh_remote: bool,
+    socket: &std::path::Path,
+) -> jcode_app_core::session_launch::SessionSpawnContext {
+    if is_ssh_remote {
+        jcode_app_core::session_launch::SessionSpawnContext::default()
+    } else {
+        jcode_app_core::session_launch::SessionSpawnContext::default()
+            .with_local_runtime(socket)
+            .with_client_terminal_env(
+                jcode_app_core::terminal_launch::snapshot_client_terminal_env(),
+            )
     }
 }
 
@@ -2596,309 +3013,27 @@ pub(crate) fn filter_inline_swarm_subtree(
         .collect()
 }
 
-#[cfg(test)]
-mod swarm_panel_key_tests {
-    use super::{SwarmPanelAction, swarm_panel_action_for_key};
-    use crossterm::event::{KeyCode, KeyModifiers};
-
-    /// Plain typing (letters, enter, arrows without alt) must pass
-    /// through so the user can keep writing into the chat input while the
-    /// panel is focused. Space is captured as ToggleSelect.
-    #[test]
-    fn plain_typing_is_not_captured() {
-        for code in [
-            KeyCode::Char('j'),
-            KeyCode::Char('k'),
-            KeyCode::Char('o'),
-            KeyCode::Char('g'),
-            KeyCode::Char('G'),
-            KeyCode::Enter,
-            KeyCode::Up,
-            KeyCode::Down,
-            KeyCode::Home,
-            KeyCode::End,
-            KeyCode::Backspace,
-        ] {
-            let mods = if code == KeyCode::Char('G') {
-                KeyModifiers::SHIFT
-            } else {
-                KeyModifiers::NONE
-            };
-            assert_eq!(
-                swarm_panel_action_for_key(code, mods, false, false, false),
-                None,
-                "{code:?} must pass through to the chat input"
-            );
-        }
-    }
-
-    #[test]
-    fn space_toggles_select() {
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Char(' '), KeyModifiers::NONE, false, false, false),
-            Some(SwarmPanelAction::ToggleSelect)
-        );
-    }
-
-    #[test]
-    fn ctrl_a_selects_all() {
-        assert_eq!(
-            swarm_panel_action_for_key(
-                KeyCode::Char('a'),
-                KeyModifiers::CONTROL,
-                false,
-                false,
-                false
-            ),
-            Some(SwarmPanelAction::SelectAll)
-        );
-    }
-
-    #[test]
-    fn shift_tab_toggles_batch_mode() {
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::BackTab, KeyModifiers::SHIFT, false, false, false),
-            Some(SwarmPanelAction::BatchMode)
-        );
-    }
-
-    #[test]
-    fn batch_mode_keys_only_active_when_batch() {
-        // In non-batch mode, s/p pass through. r now maps to StartRename.
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Char('s'), KeyModifiers::NONE, false, false, false),
-            None
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Char('r'), KeyModifiers::NONE, false, false, false),
-            Some(SwarmPanelAction::StartRename)
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Char('p'), KeyModifiers::NONE, false, false, false),
-            None
-        );
-        // In batch mode, s/r/p map to batch actions.
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Char('s'), KeyModifiers::NONE, false, true, false),
-            Some(SwarmPanelAction::BatchStop)
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Char('r'), KeyModifiers::NONE, false, true, false),
-            Some(SwarmPanelAction::BatchRestart)
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Char('p'), KeyModifiers::NONE, false, true, false),
-            Some(SwarmPanelAction::BatchPrompt)
-        );
-    }
-
-    #[test]
-    fn alt_chords_drive_the_panel() {
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Down, KeyModifiers::ALT, false, false, false),
-            Some(SwarmPanelAction::SelectNext)
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Up, KeyModifiers::ALT, false, false, false),
-            Some(SwarmPanelAction::SelectPrev)
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Char('j'), KeyModifiers::ALT, false, false, false),
-            Some(SwarmPanelAction::SelectNext)
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Char('k'), KeyModifiers::ALT, false, false, false),
-            Some(SwarmPanelAction::SelectPrev)
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Char('o'), KeyModifiers::ALT, false, false, false),
-            Some(SwarmPanelAction::PopOut)
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Enter, KeyModifiers::ALT, false, false, false),
-            Some(SwarmPanelAction::PopOut)
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(
-                KeyCode::Char('P'),
-                KeyModifiers::ALT | KeyModifiers::SHIFT,
-                false,
-                false,
-                false
-            ),
-            Some(SwarmPanelAction::OpenPrompt)
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(
-                KeyCode::Char('p'),
-                KeyModifiers::ALT | KeyModifiers::SHIFT,
-                false,
-                false,
-                false
-            ),
-            Some(SwarmPanelAction::OpenPrompt)
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Esc, KeyModifiers::NONE, false, false, false),
-            Some(SwarmPanelAction::Exit)
-        );
-    }
-
-    #[test]
-    fn ctrl_chords_pass_through() {
-        for code in [KeyCode::Char('j'), KeyCode::Char('o'), KeyCode::Down] {
-            assert_eq!(
-                swarm_panel_action_for_key(code, KeyModifiers::CONTROL, false, false, false),
-                None,
-                "{code:?}+ctrl belongs to other handlers"
-            );
-        }
-    }
-
-    #[test]
-    fn r_key_starts_rename_when_not_in_batch() {
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Char('r'), KeyModifiers::NONE, false, false, false),
-            Some(SwarmPanelAction::StartRename)
-        );
-        // r in batch mode maps to BatchRestart, not StartRename.
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Char('r'), KeyModifiers::NONE, false, true, false),
-            Some(SwarmPanelAction::BatchRestart)
-        );
-    }
-
-    #[test]
-    fn rename_mode_captures_text_input() {
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Char('a'), KeyModifiers::NONE, false, false, true),
-            Some(SwarmPanelAction::RenameChar('a'))
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Backspace, KeyModifiers::NONE, false, false, true),
-            Some(SwarmPanelAction::RenameBackspace)
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Enter, KeyModifiers::NONE, false, false, true),
-            Some(SwarmPanelAction::RenameConfirm)
-        );
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Esc, KeyModifiers::NONE, false, false, true),
-            Some(SwarmPanelAction::RenameEscape)
-        );
-    }
-
-    #[test]
-    fn rename_mode_blocks_other_keys() {
-        // In rename mode, alt-chords and other keys pass through.
-        assert_eq!(
-            swarm_panel_action_for_key(KeyCode::Down, KeyModifiers::ALT, false, false, true),
-            None
-        );
-    }
+fn has_inline_swarm_descendants(
+    members: &[crate::protocol::SwarmMemberStatus],
+    self_id: &str,
+) -> bool {
+    members.iter().any(|member| {
+        member.session_id != self_id && member.report_back_to_session_id.as_deref() == Some(self_id)
+    })
 }
 
 #[cfg(test)]
-mod inline_swarm_subtree_tests {
-    use super::filter_inline_swarm_subtree;
-    use crate::protocol::SwarmMemberStatus;
+#[path = "tui_state_context_cache_tests.rs"]
+mod context_cache_tests;
 
-    fn member(id: &str, parent: Option<&str>) -> SwarmMemberStatus {
-        SwarmMemberStatus {
-            session_id: id.to_string(),
-            friendly_name: Some(id.to_string()),
-            status: "running".to_string(),
-            detail: None,
-            task_label: None,
-            role: None,
-            is_headless: Some(true),
-            live_attachments: None,
-            status_age_secs: Some(1),
-            output_tail: None,
-            report_back_to_session_id: parent.map(str::to_string),
-            todo_progress: None,
-            todo_items: Vec::new(),
-            runtime: crate::protocol::SwarmMemberRuntime::default(),
-        }
-    }
+#[cfg(test)]
+#[path = "tui_state_sidebar_usage_tests.rs"]
+mod sidebar_usage_tests;
 
-    fn ids(members: Vec<SwarmMemberStatus>) -> Vec<String> {
-        let mut v: Vec<String> = members.into_iter().map(|m| m.session_id).collect();
-        v.sort();
-        v
-    }
+#[cfg(test)]
+#[path = "swarm_panel_key_tests.rs"]
+mod swarm_panel_key_tests;
 
-    #[test]
-    fn includes_direct_children_but_not_self() {
-        let members = vec![
-            member("me", None),
-            member("child_a", Some("me")),
-            member("child_b", Some("me")),
-            member("stranger", None),
-        ];
-        // The viewing session ("me") is excluded; only its spawned children show.
-        assert_eq!(
-            ids(filter_inline_swarm_subtree(&members, "me")),
-            vec!["child_a", "child_b"]
-        );
-    }
-
-    #[test]
-    fn includes_transitive_descendants() {
-        let members = vec![
-            member("me", None),
-            member("child", Some("me")),
-            member("grandchild", Some("child")),
-        ];
-        assert_eq!(
-            ids(filter_inline_swarm_subtree(&members, "me")),
-            vec!["child", "grandchild"]
-        );
-    }
-
-    #[test]
-    fn excludes_siblings_and_unrelated_sessions() {
-        // Two coordinators sharing one swarm. Each should only see its own kids.
-        let members = vec![
-            member("coord_a", None),
-            member("a_child", Some("coord_a")),
-            member("coord_b", None),
-            member("b_child", Some("coord_b")),
-        ];
-        assert_eq!(
-            ids(filter_inline_swarm_subtree(&members, "coord_a")),
-            vec!["a_child"]
-        );
-        assert_eq!(
-            ids(filter_inline_swarm_subtree(&members, "coord_b")),
-            vec!["b_child"]
-        );
-    }
-
-    #[test]
-    fn session_with_no_children_shows_nothing() {
-        // A session that spawned no one (even if it is itself a swarm member)
-        // produces an empty list so the strip is hidden entirely.
-        let members = vec![
-            member("me", None),
-            member("stranger", None),
-            member("other", None),
-        ];
-        assert!(filter_inline_swarm_subtree(&members, "me").is_empty());
-    }
-
-    #[test]
-    fn cycle_is_guarded() {
-        // Pathological parent cycle must not loop forever.
-        let members = vec![
-            member("a", Some("b")),
-            member("b", Some("a")),
-            member("me", None),
-            member("child", Some("me")),
-        ];
-        assert_eq!(
-            ids(filter_inline_swarm_subtree(&members, "me")),
-            vec!["child"]
-        );
-    }
-}
+#[cfg(test)]
+#[path = "tui_state_inline_swarm_tests.rs"]
+mod inline_swarm_subtree_tests;

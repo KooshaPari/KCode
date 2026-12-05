@@ -344,6 +344,7 @@ fn remove_marker_in_directory(
         return Err(std::io::Error::last_os_error());
     }
     Ok(())
+
 }
 
 /// RAII guard that marks a session as streaming for its lifetime and clears the

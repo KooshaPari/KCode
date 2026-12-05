@@ -14,7 +14,7 @@ pub(super) fn cached_live_models_for_namespace(
 ) -> Option<(Vec<String>, bool)> {
     let cache = jcode_provider_openrouter::load_disk_cache_entry_for_namespace(namespace)?;
     let cache_is_stale = jcode_provider_openrouter::current_unix_secs()
-        .map(|now| super::openai_compatible_profile_catalog_cache_is_stale(cache.cached_at, now))
+        .map(|now| crate::provider::direct_profile_routes::openai_compatible_profile_catalog_cache_is_stale(cache.cached_at, now))
         .unwrap_or(false);
     let source_api_base = cache
         .source_api_base

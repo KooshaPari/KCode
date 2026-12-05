@@ -18,7 +18,10 @@ const ANTIGRAVITY_CLIENT_SECRET: &str = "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"; /
 const CLIENT_ID_ENV: &str = "KCODE_ANTIGRAVITY_CLIENT_ID";
 const CLIENT_SECRET_ENV: &str = "KCODE_ANTIGRAVITY_CLIENT_SECRET";
 const VERSION_ENV: &str = "KCODE_ANTIGRAVITY_VERSION";
-const ANTIGRAVITY_VERSION: &str = "1.18.3";
+const ANTIGRAVITY_VERSION: &str = "2.30.0";
+// Google gates the Gemini 4 catalog (Neon, Argon, Hydrogen tiers) on the Hub
+// client identity: `antigravity/<v>` gets the legacy free catalog and 404s on
+// `gemini-4-neon-*`, while `antigravity/hub/<v>` gets the full paid catalog.
 const ANTIGRAVITY_SCOPES: &[&str] = &[
     "https://www.googleapis.com/auth/cloud-platform",
     "https://www.googleapis.com/auth/userinfo.email",
@@ -67,11 +70,11 @@ fn metadata_platform() -> &'static str {
 
 fn user_agent() -> String {
     if cfg!(target_os = "windows") {
-        format!("antigravity/{} windows/amd64", antigravity_version())
+        format!("antigravity/hub/{} windows/amd64", antigravity_version())
     } else if cfg!(target_arch = "aarch64") {
-        format!("antigravity/{} darwin/arm64", antigravity_version())
+        format!("antigravity/hub/{} darwin/arm64", antigravity_version())
     } else {
-        format!("antigravity/{} darwin/amd64", antigravity_version())
+        format!("antigravity/hub/{} darwin/amd64", antigravity_version())
     }
 }
 
@@ -237,7 +240,7 @@ pub async fn login(no_browser: bool) -> Result<AntigravityTokens> {
     {
         eprintln!("\nOpening browser for Antigravity login...\n");
         eprintln!("If the browser didn't open, visit:\n{}\n", auth_url);
-        if let Some(qr) = crate::login_qr::indented_section(
+        if let Some(qr) = crate::auth::login_ui::qr_section(
             &auth_url,
             "Scan this QR on another device if this machine has no browser:",
             "    ",
@@ -246,7 +249,7 @@ pub async fn login(no_browser: bool) -> Result<AntigravityTokens> {
             eprintln!("{qr}\n");
         }
 
-        let browser_opened = open::that(&auth_url).is_ok();
+        let browser_opened = crate::companion_client::open_url(&auth_url);
         if browser_opened {
             eprintln!(
                 "Waiting up to 300s for automatic callback on {}",
@@ -300,7 +303,7 @@ async fn manual_login(
 
     eprintln!("\nManual Antigravity auth required.\n");
     eprintln!("Open this URL in your browser:\n\n{}\n", auth_url);
-    if let Some(qr) = crate::login_qr::indented_section(
+    if let Some(qr) = crate::auth::login_ui::qr_section(
         auth_url,
         "Scan this QR on another device if needed:",
         "    ",
@@ -309,7 +312,7 @@ async fn manual_login(
         eprintln!("{qr}\n");
     }
     if !crate::auth::browser_suppressed(no_browser) {
-        let _ = open::that(auth_url);
+        let _ = crate::companion_client::open_url(auth_url);
     }
     eprintln!(
         "After approving access, paste the full callback URL (or query string) here so jcode can verify the login state.\n"
@@ -319,7 +322,7 @@ async fn manual_login(
     );
     eprint!("Callback URL: ");
     io::stdout().flush()?;
-    let input = crate::secret_input::read_secret_line()?;
+    let input = crate::auth::login_ui::read_secret_line()?;
     if input.trim().is_empty() {
         anyhow::bail!("No callback URL provided.");
     }
@@ -458,7 +461,6 @@ fn project_lookup_endpoints(configured_endpoint: &str) -> Vec<String> {
 }
 
 pub async fn fetch_project_id(access_token: &str) -> Result<String> {
-    // Try the configured endpoint (`KCODE_ANTIGRAVITY_ENDPOINT`, defaulting to
     // the daily Cloud Code host) before the fixed fallback list. Without this,
     // an account whose project can only be resolved through an explicitly
     // configured endpoint would have its project lookup probe only the
@@ -466,6 +468,30 @@ pub async fn fetch_project_id(access_token: &str) -> Result<String> {
     let configured_endpoint = jcode_provider_antigravity::antigravity_endpoint();
     let candidate_endpoints = project_lookup_endpoints(&configured_endpoint);
     fetch_project_id_from_endpoints(access_token, &candidate_endpoints).await
+}
+
+#[derive(Serialize)]
+struct ProjectLookupRequest<'a> {
+    metadata: ProjectLookupMetadata<'a>,
+}
+
+// Field order matches the legacy serde_json map's serialized key order.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectLookupMetadata<'a> {
+    ide_type: &'a str,
+    platform: &'a str,
+    plugin_type: &'a str,
+}
+
+fn project_lookup_request(platform: &str) -> ProjectLookupRequest<'_> {
+    ProjectLookupRequest {
+        metadata: ProjectLookupMetadata {
+            ide_type: "ANTIGRAVITY",
+            platform,
+            plugin_type: "GEMINI",
+        },
+    }
 }
 
 /// Core of [`fetch_project_id`], taking an explicit ordered endpoint list so
@@ -484,13 +510,7 @@ async fn fetch_project_id_from_endpoints(
 ) -> Result<String> {
     let client = crate::provider::shared_http_client();
     let headers = antigravity_headers(access_token)?;
-    let body = serde_json::json!({
-        "metadata": {
-            "ideType": "ANTIGRAVITY",
-            "platform": metadata_platform(),
-            "pluginType": "GEMINI"
-        }
-    });
+    let body = project_lookup_request(metadata_platform());
     let mut errors = Vec::new();
 
     for base_url in candidate_endpoints {
@@ -668,6 +688,37 @@ mod tests {
     fn client_metadata_uses_backend_accepted_platform() {
         assert_eq!(metadata_platform(), "PLATFORM_UNSPECIFIED");
         assert!(client_metadata_header().contains("\"platform\":\"PLATFORM_UNSPECIFIED\""));
+    }
+
+    #[test]
+    fn project_lookup_request_matches_legacy_bytes_and_builder_owns_body() {
+        let legacy = serde_json::json!({
+            "metadata": {
+                "ideType": "ANTIGRAVITY",
+                "platform": metadata_platform(),
+                "pluginType": "GEMINI"
+            }
+        });
+        let expected = serde_json::to_vec(&legacy).expect("serialize legacy metadata");
+        assert_eq!(
+            expected,
+            br#"{"metadata":{"ideType":"ANTIGRAVITY","platform":"PLATFORM_UNSPECIFIED","pluginType":"GEMINI"}}"#
+        );
+        let client = reqwest::Client::new();
+        let builder = {
+            let platform = metadata_platform().to_owned();
+            let body = project_lookup_request(&platform);
+            assert!(std::ptr::eq(body.metadata.platform, platform.as_str()));
+            assert_eq!(serde_json::to_vec(&body).unwrap(), expected);
+            client
+                .post("http://localhost/v1internal:loadCodeAssist")
+                .json(&body)
+        };
+        let request = builder.build().expect("build request after metadata drops");
+        assert_eq!(
+            request.body().and_then(reqwest::Body::as_bytes),
+            Some(expected.as_slice())
+        );
     }
 
     #[test]
