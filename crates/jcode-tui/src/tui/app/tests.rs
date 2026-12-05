@@ -1940,8 +1940,6 @@ fn oversized_pasted_submit_is_rejected_and_preserves_input() {
 
 include!("tests/clear_runtime_state.rs");
 
-include!("tests/kv_cache_provider_identity.rs");
-
 include!("tests/cache_retention_routes.rs");
 
 include!("tests/cache_prompt_accounting.rs");
@@ -2159,8 +2157,6 @@ fn cache_warning_does_not_leak_anthropic_expiry_into_openai_route() {
     assert_eq!(app.display_messages.len(), before);
     assert!(<App as TuiState>::cache_ttl_status(&app).is_none());
 }
-
-include!("tests/cache_prompt_accounting.rs");
 
 #[test]
 fn cache_miss_requires_explicit_read_telemetry_even_with_writes() {

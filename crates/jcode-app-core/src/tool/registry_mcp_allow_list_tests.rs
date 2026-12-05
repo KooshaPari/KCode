@@ -5,10 +5,10 @@ use std::collections::HashSet;
 fn allowing_mcp_also_allows_dynamic_server_tools() {
     let allowed = HashSet::from(["mcp".to_string()]);
 
-    assert!(tool_name_is_allowed(&allowed, "mcp"));
-    assert!(tool_name_is_allowed(&allowed, "mcp__filesystem__read_file"));
-    assert!(!tool_name_is_allowed(&allowed, "mcpish"));
-    assert!(!tool_name_is_allowed(&allowed, "bash"));
+    assert!(tool_name_is_allowed(&allowed, "mcp", &[]));
+    assert!(tool_name_is_allowed(&allowed, "mcp__filesystem__read_file", &[]));
+    assert!(!tool_name_is_allowed(&allowed, "mcpish", &[]));
+    assert!(!tool_name_is_allowed(&allowed, "bash", &[]));
 }
 
 #[test]

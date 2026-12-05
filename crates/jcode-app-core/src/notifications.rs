@@ -1051,11 +1051,3 @@ mod notification_process_tests {
         "/../../tests/support/notification_reaping.rs"
     ));
 }
-
-#[cfg(all(test, target_os = "linux"))]
-mod notification_process_tests {
-    include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/support/notification_reaping.rs"
-    ));
-}

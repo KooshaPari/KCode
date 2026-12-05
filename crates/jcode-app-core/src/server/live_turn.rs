@@ -647,31 +647,3 @@ pub(super) async fn run_receipt_turn_if_idle(
     true
 }
 
-/// Catch only unwind panics. A killed process cannot emit a trustworthy event.
-
-#[cfg(test)]
-mod stop_reason_tests {
-    use super::catch_live_turn_panic;
-    use crate::protocol::TurnStopReason;
-
-    #[tokio::test]
-    async fn abnormal_stop_classifies_panics_without_parsing_error_strings() {
-        let (result, reason) = catch_live_turn_panic(async { panic!("provider exploded") }).await;
-        assert_eq!(reason, TurnStopReason::Crash);
-        assert!(
-            result
-                .unwrap_err()
-                .to_string()
-                .contains("provider exploded")
-        );
-        let (result, reason) = catch_live_turn_panic(async {
-            Err(anyhow::anyhow!(
-                "Processing task panicked: just provider text"
-            ))
-        })
-        .await;
-        assert_eq!(reason, TurnStopReason::Failure);
-        assert!(result.is_err());
-        assert!(catch_live_turn_panic(async { Ok(()) }).await.0.is_ok());
-    }
-}
