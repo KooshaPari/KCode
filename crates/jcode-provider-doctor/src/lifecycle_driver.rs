@@ -181,8 +181,6 @@ impl PickerSnapshot {
     }
 }
 
-#[path = "lifecycle_driver_result_assertions.rs"]
-mod result_assertions;
 pub(crate) struct AuthLifecycleDriver {
     sandbox: AuthTestSandbox,
 }
@@ -415,9 +413,3 @@ mod lifecycle_tests_live_smoke;
 
 #[cfg(test)]
 pub(crate) mod lifecycle_tests_live_helpers;
-
-#[cfg(test)]
-mod lifecycle_tests_live_cerebras;
-
-#[cfg(test)]
-mod lifecycle_tests_live_smoke;
