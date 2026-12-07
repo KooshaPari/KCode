@@ -86,7 +86,8 @@ mod tests {
             content: vec![ContentBlock::Text {
                 text: text.to_string(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         }
@@ -95,7 +96,7 @@ mod tests {
     fn assistant_msg(blocks: Vec<ContentBlock>) -> Message {
         Message {
             role: Role::Assistant,
-            content: blocks,
+            content: blocks.into(),
             timestamp: None,
             tool_duration_ms: None,
         }
@@ -162,7 +163,8 @@ mod tests {
             content: vec![ContentBlock::Text {
                 text: "hello".into(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         };
@@ -178,7 +180,8 @@ mod tests {
                 tool_use_id: "t1".into(),
                 content: "result data here".into(),
                 is_error: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         };

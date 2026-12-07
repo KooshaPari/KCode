@@ -34,6 +34,16 @@ fn take_sse_event(buffer: &mut String) -> Option<String> {
     Some(event)
 }
 
+/// Kimi endpoints (OpenRouter `moonshotai/kimi-k2*`, the Kimi coding
+/// endpoint's `kimi-for-coding`) are the only known senders of cumulative
+/// reasoning snapshots, where every chunk repeats the full text so far and the
+/// previous chunk must be stripped as a prefix (introduced for #322). Every
+/// other backend streams incremental deltas that must be appended verbatim;
+/// stripping unconditionally corrupted adjacent repeated deltas (#1779).
+fn sends_cumulative_reasoning_snapshots(model: &str) -> bool {
+    crate::is_kimi_model(model) || model.to_ascii_lowercase().contains("kimi")
+}
+
 pub struct OpenRouterStream {
     inner: Pin<Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send>>,
     buffer: String,
@@ -47,6 +57,8 @@ pub struct OpenRouterStream {
     tool_call_accumulators: std::collections::BTreeMap<u64, ToolCallAccumulator>,
     /// Track if we've emitted the provider info (only emit once)
     provider_emitted: bool,
+    /// Last actual upstream model, scoped to this stream attempt, not the requested alias.
+    resolved_model: Option<String>,
     model: String,
     provider_pin: Arc<Mutex<Option<ProviderPin>>>,
     reasoning_buffer: String,
@@ -80,6 +92,7 @@ impl OpenRouterStream {
             pending: VecDeque::new(),
             tool_call_accumulators: std::collections::BTreeMap::new(),
             provider_emitted: false,
+            resolved_model: None,
             model,
             provider_pin,
             reasoning_buffer: String::new(),
@@ -353,6 +366,20 @@ impl OpenRouterStream {
                 }
             };
 
+            // Capture the model returned by the upstream, including metadata-only
+            // chunks. Never substitute the requested ID, which may be an alias.
+            if let Some(model) = parsed
+                .get("model")
+                .and_then(Value::as_str)
+                .filter(|model| !model.trim().is_empty())
+                && self.resolved_model.as_deref() != Some(model)
+            {
+                self.resolved_model = Some(model.to_owned());
+                self.pending.push_back(StreamEvent::ResolvedModel {
+                    model: model.to_owned(),
+                });
+            }
+
             // Extract upstream provider info (only emit once)
             // OpenRouter returns "provider" field indicating which provider handled the request
             if !self.provider_emitted
@@ -388,8 +415,17 @@ impl OpenRouterStream {
                             .and_then(|c| c.as_str())
                             && !reasoning_content.is_empty()
                         {
+                            // Only Kimi endpoints are known to stream reasoning
+                            // as cumulative snapshots (each chunk repeats the
+                            // full text so far). Everywhere else deltas are
+                            // incremental and must be appended verbatim:
+                            // stripping any chunk that starts with the previous
+                            // one silently dropped adjacent repeated deltas
+                            // ("9","4","4","0" arrived as "940", #1779).
                             let reasoning_delta =
-                                if reasoning_content.starts_with(&self.reasoning_buffer) {
+                                if sends_cumulative_reasoning_snapshots(&self.model)
+                                    && reasoning_content.starts_with(&self.reasoning_buffer)
+                                {
                                     &reasoning_content[self.reasoning_buffer.len()..]
                                 } else {
                                     reasoning_content
@@ -497,6 +533,7 @@ impl OpenRouterStream {
                 if input_tokens.is_some()
                     || output_tokens.is_some()
                     || cache_read_input_tokens.is_some()
+                    || cache_creation_input_tokens.is_some()
                 {
                     self.pending.push_back(StreamEvent::TokenUsage {
                         input_tokens,

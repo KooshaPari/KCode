@@ -419,6 +419,7 @@ if [[ "$MODE" == "fast-macos-local" ]]; then
     }
     cp "$source_bin" "$DIST/kcode-macos-aarch64"
     chmod +x "$DIST/kcode-macos-aarch64"
+    sign_macos_binary "$DIST/kcode-macos-aarch64"
     file "$DIST/kcode-macos-aarch64" | grep -q 'Mach-O 64-bit' || { echo "Error: bad macOS binary" >&2; exit 1; }
     (cd "$DIST" && tar czf kcode-macos-aarch64.tar.gz kcode-macos-aarch64)
     (cd "$DIST" && sha256sum kcode-macos-aarch64.tar.gz > SHA256SUMS)
@@ -453,6 +454,7 @@ LINUX_PID=$!
         cargo build --release --target aarch64-apple-darwin --bin kcode 2>/dev/null
     cp target/aarch64-apple-darwin/release/kcode "$DIST/kcode-macos-aarch64"
     chmod +x "$DIST/kcode-macos-aarch64"
+    sign_macos_binary "$DIST/kcode-macos-aarch64"
     (cd "$DIST" && tar czf kcode-macos-aarch64.tar.gz kcode-macos-aarch64)
     echo "  ✅ macOS done ($(elapsed)s)"
 ) &

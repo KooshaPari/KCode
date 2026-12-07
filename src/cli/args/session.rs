@@ -1,4 +1,4 @@
-use clap::{Args, Subcommand};
+use clap::Args;
 
 #[derive(Args, Debug)]
 pub(crate) struct ImportJcodeArgs {
@@ -18,35 +18,9 @@ impl super::super::commands::session_commands::SessionImportRequest for ImportJc
     }
 }
 
-#[derive(Subcommand, Debug)]
-pub(crate) enum SessionCommand {
-    /// Copy a selected jcode session into KCode; never modifies the source
-    ImportJcode {
-        #[command(flatten)]
-        session: ImportJcodeArgs,
-    },
-    /// Rename a saved session's human-readable name/title
-    Rename {
-        /// Session ID or memorable short name, e.g. fox
-        session: String,
-
-        /// New session name/title
-        #[arg(required_unless_present = "clear")]
-        name: Option<String>,
-
-        /// Clear the custom session name/title
-        #[arg(long, conflicts_with = "name")]
-        clear: bool,
-
-        /// Emit JSON instead of human-readable output
-        #[arg(long)]
-        json: bool,
-    },
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::cli::args::SessionCommand;
     use clap::Parser;
 
     #[derive(Parser)]

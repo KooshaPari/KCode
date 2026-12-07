@@ -1,5 +1,6 @@
 //! Routing only: caller-supplied sender identity is explicitly unverified.
 use super::*;
+use crate::server::SessionManager;
 
 /// Shared event log the fixture hands to the server. Named so the fixture field does not trip
 /// `clippy::type_complexity`.
@@ -123,8 +124,9 @@ async fn send_dm(fixture: &mut CommFixture, id: u64, to_session: String) {
         None,
         None,
         None,
+        false,
         &fixture.client_event_tx,
-        &fixture.sessions,
+        &Arc::new(SessionManager::from_agents(fixture.sessions.read().await.clone())),
         &fixture.soft_interrupt_queues,
         &fixture.swarm_members,
         &fixture.swarms_by_id,

@@ -1,83 +1,21 @@
-#[test]
-fn test_remote_fast_status_tracks_history_tier_including_explicit_off() {
-    with_temp_jcode_home(|| {
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        let _guard = rt.enter();
-        let mut app = create_test_app();
-        let mut remote = crate::tui::backend::RemoteConnection::dummy();
-        app.is_remote = true;
-        app.remote_session_id = Some("session_fast_status".to_string());
-        remote.mark_history_loaded();
+#[path = "remote_events_reload_04/debug_frames.rs"]
+mod debug_frames;
 
-        // Bootstrap, catalog refresh, explicit off, then on again. An absent
-        // tier is authoritative Standard, not an invitation to use the saved
-        // default or preserve a stale priority badge.
-        for tier in [Some("priority"), Some("priority"), None, Some("priority")] {
-            let history = serde_json::from_value(serde_json::json!({
-                "type": "history",
-                "id": 1,
-                "session_id": "session_fast_status",
-                "messages": [],
-                "provider_name": "OpenAI",
-                "provider_model": "gpt-future-model",
-                "service_tier": tier
-            }))
-            .expect("history fixture");
-            app.handle_server_event(history, &mut remote);
-            assert_eq!(app.remote_service_tier.as_deref(), tier);
-            assert_eq!(
-                crate::tui::TuiState::info_widget_data(&app)
-                    .service_tier
-                    .as_deref(),
-                tier
-            );
-
-            app.input = "/fast status".to_string();
-            rt.block_on(app.handle_remote_key(KeyCode::Enter, KeyModifiers::empty(), &mut remote))
-                .expect("fast status");
-            let status = &app
-                .display_messages()
-                .last()
-                .expect("status message")
-                .content;
-            let expected = if tier.is_some() {
-                "Fast mode is on."
-            } else {
-                "Fast mode is off."
-            };
-            assert!(status.starts_with(expected), "{status}");
-        }
-    });
-}
-
-#[test]
-fn test_remote_debug_frame_commands_request_a_fresh_draw() {
-    for command in [
-        "frame",
-        "frame-normalized",
-        "screen",
-        "screen-json",
-        "screen-json-normalized",
-        "layout",
-        "margins",
-        "widgets",
-        "info-widgets",
-        "render-stats",
-        "render-order",
-        "anomalies",
-        "theme",
-    ] {
-        assert!(
-            remote::debug_command_needs_current_frame(command),
-            "{command} should capture the current frame"
-        );
-    }
-
-    for command in ["state", "picker", "memory", "draw-stats", "overlay:on"] {
-        assert!(
-            !remote::debug_command_needs_current_frame(command),
-            "{command} should not force a draw"
-        );
+fn test_pending_remote_message(
+    content: &str,
+    is_system: bool,
+    auto_retry: bool,
+    retry_attempts: u8,
+) -> PendingRemoteMessage {
+    PendingRemoteMessage {
+        jarvis_voice: false,
+        content: content.to_string(),
+        images: vec![],
+        is_system,
+        system_reminder: None,
+        auto_retry,
+        retry_attempts,
+        retry_at: None,
     }
 }
 
@@ -89,15 +27,7 @@ fn test_remote_error_without_retry_recovers_pending_followups() {
     let mut remote = crate::tui::backend::RemoteConnection::dummy();
     remote.mark_history_loaded();
 
-    app.rate_limit_pending_message = Some(PendingRemoteMessage {
-        content: "retry me".to_string(),
-        images: vec![],
-        is_system: false,
-        system_reminder: None,
-        auto_retry: false,
-        retry_attempts: 0,
-        retry_at: None,
-    });
+    app.rate_limit_pending_message = Some(test_pending_remote_message("retry me", false, false, 0));
     app.is_processing = true;
     app.status = ProcessingStatus::Streaming;
     app.current_message_id = Some(10);
@@ -155,15 +85,7 @@ fn test_remote_error_with_retryable_pending_schedules_retry() {
     let _guard = rt.enter();
     let mut remote = crate::tui::backend::RemoteConnection::dummy();
 
-    app.rate_limit_pending_message = Some(PendingRemoteMessage {
-        content: "retry me".to_string(),
-        images: vec![],
-        is_system: true,
-        system_reminder: None,
-        auto_retry: true,
-        retry_attempts: 0,
-        retry_at: None,
-    });
+    app.rate_limit_pending_message = Some(test_pending_remote_message("retry me", true, true, 0));
     app.is_processing = true;
     app.status = ProcessingStatus::Streaming;
 
@@ -191,10 +113,11 @@ fn test_remote_error_with_retryable_pending_schedules_retry() {
         .expect("retry should surface a connection status message");
     assert_eq!(retry_notice.role, "system");
     assert!(retry_notice.content.contains("Connection lost - retrying"));
-    assert!(retry_notice.content.contains(&format!(
-        "attempt 1/{}",
-        App::AUTO_RETRY_MAX_ATTEMPTS
-    )));
+    assert!(
+        retry_notice
+            .content
+            .contains(&format!("attempt 1/{}", App::AUTO_RETRY_MAX_ATTEMPTS))
+    );
     assert!(retry_notice.content.contains("Remote request failed"));
 }
 
@@ -208,16 +131,12 @@ fn test_remote_non_retryable_error_gets_short_auto_poke_retry() {
     app.auto_poke_incomplete_todos = true;
     app.queued_messages
         .push("You have 1 incomplete todo. Continue working, or update the todo tool.".to_string());
-    app.rate_limit_pending_message = Some(PendingRemoteMessage {
-        content: "You have 1 incomplete todo. Continue working, or update the todo tool."
-            .to_string(),
-        images: vec![],
-        is_system: true,
-        system_reminder: None,
-        auto_retry: true,
-        retry_attempts: 0,
-        retry_at: None,
-    });
+    app.rate_limit_pending_message = Some(test_pending_remote_message(
+        "You have 1 incomplete todo. Continue working, or update the todo tool.",
+        true,
+        true,
+        0,
+    ));
     app.is_processing = true;
     app.status = ProcessingStatus::Streaming;
 
@@ -275,16 +194,12 @@ fn test_remote_non_retryable_error_stops_auto_poke_after_short_retry_budget() {
     app.auto_poke_incomplete_todos = true;
     app.queued_messages
         .push("You have 1 incomplete todo. Continue working, or update the todo tool.".to_string());
-    app.rate_limit_pending_message = Some(PendingRemoteMessage {
-        content: "You have 1 incomplete todo. Continue working, or update the todo tool."
-            .to_string(),
-        images: vec![],
-        is_system: true,
-        system_reminder: None,
-        auto_retry: true,
-        retry_attempts: 2,
-        retry_at: None,
-    });
+    app.rate_limit_pending_message = Some(test_pending_remote_message(
+        "You have 1 incomplete todo. Continue working, or update the todo tool.",
+        true,
+        true,
+        2,
+    ));
     app.is_processing = true;
     app.status = ProcessingStatus::Streaming;
 
@@ -321,15 +236,7 @@ fn test_remote_fatal_model_endpoint_error_fails_fast_without_retry_budget() {
     app.auto_poke_incomplete_todos = true;
     app.queued_messages
         .push("You have 1 incomplete todo. Continue working, or update the todo tool.".to_string());
-    app.rate_limit_pending_message = Some(PendingRemoteMessage {
-        content: "continue".to_string(),
-        images: vec![],
-        is_system: true,
-        system_reminder: None,
-        auto_retry: true,
-        retry_attempts: 0,
-        retry_at: None,
-    });
+    app.rate_limit_pending_message = Some(test_pending_remote_message("continue", true, true, 0));
     app.is_processing = true;
     app.status = ProcessingStatus::Streaming;
 
@@ -366,7 +273,7 @@ fn test_remote_fatal_model_endpoint_error_fails_fast_without_retry_budget() {
 }
 
 #[test]
-fn test_remote_connectivity_error_waits_for_network_without_retry_budget() {
+fn test_remote_connectivity_error_waits_for_network_with_bounded_retry_budget() {
     let mut app = create_test_app();
     let rt = tokio::runtime::Runtime::new().unwrap();
     let _guard = rt.enter();
@@ -375,16 +282,12 @@ fn test_remote_connectivity_error_waits_for_network_without_retry_budget() {
     app.auto_poke_incomplete_todos = true;
     app.queued_messages
         .push("You have 1 incomplete todo. Continue working, or update the todo tool.".to_string());
-    app.rate_limit_pending_message = Some(PendingRemoteMessage {
-        content: "You have 1 incomplete todo. Continue working, or update the todo tool."
-            .to_string(),
-        images: vec![],
-        is_system: true,
-        system_reminder: None,
-        auto_retry: true,
-        retry_attempts: 0,
-        retry_at: None,
-    });
+    app.rate_limit_pending_message = Some(test_pending_remote_message(
+        "You have 1 incomplete todo. Continue working, or update the todo tool.",
+        true,
+        true,
+        0,
+    ));
     app.is_processing = true;
     app.status = ProcessingStatus::Streaming;
 
@@ -402,8 +305,8 @@ fn test_remote_connectivity_error_waits_for_network_without_retry_budget() {
     let pending = app
         .rate_limit_pending_message
         .as_ref()
-        .expect("offline auto-poke should be held for network recovery");
-    assert_eq!(pending.retry_attempts, 0);
+        .expect("provider failure should be held for bounded network recovery");
+    assert_eq!(pending.retry_attempts, 1);
     assert!(app.rate_limit_reset.is_some());
     assert!(matches!(
         app.status,
@@ -438,15 +341,12 @@ fn test_remote_connectivity_error_without_auto_retry_still_waits_for_network() {
     app.auto_poke_incomplete_todos = true;
     app.queued_messages
         .push("You have 1 incomplete todo. Continue working, or update the todo tool.".to_string());
-    app.rate_limit_pending_message = Some(PendingRemoteMessage {
-        content: "Continue working on the task.".to_string(),
-        images: vec![],
-        is_system: true,
-        system_reminder: None,
-        auto_retry: false,
-        retry_attempts: 0,
-        retry_at: None,
-    });
+    app.rate_limit_pending_message = Some(test_pending_remote_message(
+        "Continue working on the task.",
+        true,
+        false,
+        0,
+    ));
     app.is_processing = true;
     app.status = ProcessingStatus::Streaming;
 
@@ -466,9 +366,10 @@ fn test_remote_connectivity_error_without_auto_retry_still_waits_for_network() {
         .rate_limit_pending_message
         .as_ref()
         .expect("offline turn should be held for network recovery");
-    // Promoted to auto_retry so the tick-based resume re-sends it.
+    // Promoted to auto_retry so the tick-based resume re-sends it, with the
+    // provider failure consuming one attempt rather than looping forever.
     assert!(pending.auto_retry);
-    assert_eq!(pending.retry_attempts, 0);
+    assert_eq!(pending.retry_attempts, 1);
     assert!(app.rate_limit_reset.is_some());
     assert!(matches!(
         app.status,
@@ -525,6 +426,7 @@ fn test_remote_auth_error_arms_fallback_offer_with_resend_payload() {
         claude_oauth_route("claude-sonnet-4"),
     ];
     app.rate_limit_pending_message = Some(PendingRemoteMessage {
+        jarvis_voice: false,
         content: "hi".to_string(),
         images: vec![],
         is_system: false,
@@ -586,6 +488,7 @@ fn test_remote_fallback_offer_accept_stages_switch_and_resends() {
         claude_oauth_route("claude-sonnet-4"),
     ];
     app.rate_limit_pending_message = Some(PendingRemoteMessage {
+        jarvis_voice: false,
         content: "hi".to_string(),
         images: vec![],
         is_system: false,
@@ -630,6 +533,8 @@ fn test_remote_fallback_offer_accept_stages_switch_and_resends() {
             provider_name: Some("Anthropic".to_string()),
             error: None,
             resolved_credential: None,
+            provider_oauth_email: None,
+            provider_oauth_account_label: None,
             reasoning_effort: None,
         },
         &mut remote,
@@ -660,6 +565,7 @@ fn test_remote_fallback_resend_dropped_when_switch_fails() {
 
     app.is_remote = true;
     app.pending_fallback_resend = Some(crate::tui::app::FallbackResendPayload {
+        retry_attempts: 0,
         content: "hi".to_string(),
         images: vec![],
         is_system: false,
@@ -677,6 +583,8 @@ fn test_remote_fallback_resend_dropped_when_switch_fails() {
             provider_name: None,
             error: Some("switch failed".to_string()),
             resolved_credential: None,
+            provider_oauth_email: None,
+            provider_oauth_account_label: None,
             reasoning_effort: None,
         },
         &mut remote,
@@ -695,15 +603,12 @@ fn test_remote_fallback_resend_dropped_when_switch_fails() {
 #[test]
 fn test_schedule_pending_remote_retry_respects_retry_limit() {
     let mut app = create_test_app();
-    app.rate_limit_pending_message = Some(PendingRemoteMessage {
-        content: "retry me".to_string(),
-        images: vec![],
-        is_system: true,
-        system_reminder: None,
-        auto_retry: true,
-        retry_attempts: App::AUTO_RETRY_MAX_ATTEMPTS,
-        retry_at: None,
-    });
+    app.rate_limit_pending_message = Some(test_pending_remote_message(
+        "retry me",
+        true,
+        true,
+        App::AUTO_RETRY_MAX_ATTEMPTS,
+    ));
 
     assert!(!app.schedule_pending_remote_retry("▲ failed."));
     assert!(app.rate_limit_pending_message.is_none());
@@ -733,15 +638,8 @@ fn test_provider_guardrail_event_offers_opus_reroute_with_resend_payload() {
         claude_oauth_route("claude-sonnet-4"),
         claude_oauth_route("claude-opus-4-8"),
     ];
-    app.rate_limit_pending_message = Some(PendingRemoteMessage {
-        content: "please help".to_string(),
-        images: vec![],
-        is_system: false,
-        system_reminder: None,
-        auto_retry: false,
-        retry_attempts: 0,
-        retry_at: None,
-    });
+    app.rate_limit_pending_message =
+        Some(test_pending_remote_message("please help", false, false, 0));
     app.last_submitted_input = Some("please help".to_string());
 
     app.handle_server_event(
@@ -969,7 +867,8 @@ fn test_new_for_remote_uses_startup_stub_without_loading_full_transcript() {
         content: vec![crate::message::ContentBlock::Text {
             text: "hello from persisted history".to_string(),
             cache_control: None,
-        }],
+        }]
+        .into(),
         display_role: None,
         timestamp: None,
         tool_duration_ms: None,
@@ -1273,18 +1172,15 @@ fn test_tui_grok_build_login_starts_managed_oauth_flow() {
 
     app.start_login_provider(crate::provider_catalog::GROK_BUILD_LOGIN_PROVIDER);
 
-    assert!(matches!(
-        app.pending_login,
-        Some(PendingLogin::GrokBuild)
-    ));
+    assert!(matches!(app.pending_login, Some(PendingLogin::GrokBuild)));
     let rendered = app
         .display_messages()
         .iter()
         .map(|message| message.content.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(rendered.contains("xAI sign-in URL and device code"));
-    assert!(rendered.contains("You do not need to install the Grok CLI"));
+    assert!(rendered.contains("Grok Build login: requesting xAI device code"));
+    assert!(rendered.contains("Type /cancel to abort."));
     assert!(!rendered.contains("run `jcode login"));
 }
 
@@ -1327,7 +1223,10 @@ fn test_remote_context_limit_survives_a_later_local_re_derivation() {
     app.remote_provider_model = Some("stealth/space-bunny-alpha@Stealth".to_string());
 
     app.update_context_limit_for_model("stealth/space-bunny-alpha@Stealth", Some(1_000_000));
-    assert_eq!(app.context_limit, 1_000_000, "server window must be adopted");
+    assert_eq!(
+        app.context_limit, 1_000_000,
+        "server window must be adopted"
+    );
 
     // A later local re-derivation must not undo it.
     app.update_context_limit_for_model("stealth/space-bunny-alpha@Stealth", None);
@@ -1725,6 +1624,7 @@ fn test_remote_anthropic_api_key_accrues_cost_from_token_usage() {
     // One completed call with split-accounting cache telemetry.
     app.handle_server_event(
         crate::protocol::ServerEvent::TokenUsage {
+            effective_budget: None,
             input: 1_000,
             output: 2_000,
             cache_read_input: Some(40_000),
@@ -1753,6 +1653,7 @@ fn test_remote_anthropic_api_key_accrues_cost_from_token_usage() {
     oauth_app.remote_resolved_credential = Some(jcode_provider_core::ResolvedCredential::Oauth);
     oauth_app.handle_server_event(
         crate::protocol::ServerEvent::TokenUsage {
+            effective_budget: None,
             input: 1_000,
             output: 2_000,
             cache_read_input: Some(40_000),
@@ -1847,6 +1748,7 @@ fn test_remote_fast_mode_tier_bills_premium_rates_and_reprices_on_toggle() {
     reset_call_state(&mut app);
     app.handle_server_event(
         crate::protocol::ServerEvent::TokenUsage {
+            effective_budget: None,
             input: 1_000,
             output: 1_000,
             cache_read_input: None,
@@ -1865,6 +1767,7 @@ fn test_remote_fast_mode_tier_bills_premium_rates_and_reprices_on_toggle() {
     reset_call_state(&mut app);
     app.handle_server_event(
         crate::protocol::ServerEvent::TokenUsage {
+            effective_budget: None,
             input: 1_000,
             output: 1_000,
             cache_read_input: None,
@@ -1884,6 +1787,7 @@ fn test_remote_fast_mode_tier_bills_premium_rates_and_reprices_on_toggle() {
     let before = app.cost.total_cost;
     app.handle_server_event(
         crate::protocol::ServerEvent::TokenUsage {
+            effective_budget: None,
             input: 1_000,
             output: 1_000,
             cache_read_input: None,
@@ -2023,7 +1927,9 @@ fn test_debug_command_side_panel_latency_bench_reports_immediate_redraw() {
     // against 16.0ms purely from machine load, while passing in isolation. The
     // behavioral assertions above are the real subject, so gate only the timing
     // (refs #592).
-    let p95 = value["summary"]["latency_ms"]["p95"].as_f64().unwrap_or(0.0);
+    let p95 = value["summary"]["latency_ms"]["p95"]
+        .as_f64()
+        .unwrap_or(0.0);
     assert_perf_budget(p95 < 16.0, || {
         format!("side-panel p95 should stay within a 60fps frame budget: {result}")
     });
@@ -2310,7 +2216,10 @@ fn test_externally_started_turn_adopts_processing_state_and_settles_on_done() {
         app.status
     );
 
-    app.handle_server_event(crate::protocol::ServerEvent::MessageEnd { stop_reason: None }, &mut remote);
+    app.handle_server_event(
+        crate::protocol::ServerEvent::MessageEnd { stop_reason: None },
+        &mut remote,
+    );
     app.handle_server_event(crate::protocol::ServerEvent::Done { id: 0 }, &mut remote);
 
     // Streaming text is revealed at a paced rate, so a `Done` that arrives with
@@ -2469,15 +2378,7 @@ fn test_credential_failure_breaker_trips_after_consecutive_auth_errors() {
     app.auto_poke_incomplete_todos = true;
 
     for attempt in 0..App::CREDENTIAL_FAILURE_BREAKER_THRESHOLD {
-        app.rate_limit_pending_message = Some(PendingRemoteMessage {
-            content: "poke".to_string(),
-            images: vec![],
-            is_system: true,
-            system_reminder: None,
-            auto_retry: true,
-            retry_attempts: 0,
-            retry_at: None,
-        });
+        app.rate_limit_pending_message = Some(test_pending_remote_message("poke", true, true, 0));
         app.is_processing = true;
         app.status = ProcessingStatus::Streaming;
         app.handle_server_event(
@@ -2509,6 +2410,96 @@ fn test_credential_failure_breaker_trips_after_consecutive_auth_errors() {
 }
 
 #[test]
+fn test_rejected_refresh_token_stops_all_automatic_resends_immediately() {
+    with_temp_jcode_home(|| {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        for auto_poke in [false, true] {
+            for (auto_retry, retry_after_secs) in [(false, None), (true, None), (true, Some(1))] {
+                let mut app = create_test_app();
+                let mut remote = crate::tui::backend::RemoteConnection::dummy();
+                remote.mark_history_loaded();
+                app.is_remote = true;
+                app.remote_provider_name = Some("Claude".to_string());
+                app.remote_provider_model = Some("claude-sonnet-4".to_string());
+                app.remote_resolved_credential =
+                    Some(jcode_provider_core::ResolvedCredential::Oauth);
+                app.remote_model_options = vec![
+                    claude_oauth_route("claude-sonnet-4"),
+                    claude_oauth_route("claude-opus-4"),
+                    openai_oauth_route("gpt-5.5"),
+                ];
+                app.auto_poke_incomplete_todos = auto_poke;
+                // Even an inactive default-on scheduler must not re-arm after
+                // a terminal credential failure.
+                app.auto_poke_default_on = true;
+                crate::todo::save_todos(
+                    &app.session.id,
+                    &[crate::todo::TodoItem {
+                        id: "todo-1".to_string(),
+                        content: "Finish work".to_string(),
+                        status: "in_progress".to_string(),
+                        ..Default::default()
+                    }],
+                )
+                .unwrap();
+                app.queued_messages
+                    .push(crate::todo::TODO_FINAL_RESPONSE_CONTINUATION_MESSAGE.to_string());
+                app.queued_messages
+                    .push("Keep my queued prompt".to_string());
+                app.rate_limit_pending_message = Some(PendingRemoteMessage {
+                    jarvis_voice: false,
+                    content: "keep going".to_string(),
+                    images: vec![],
+                    is_system: false,
+                    system_reminder: Some("preserve reminder".to_string()),
+                    auto_retry,
+                    retry_attempts: 0,
+                    retry_at: None,
+                });
+                app.last_submitted_input = Some("keep going".to_string());
+                app.is_processing = true;
+                app.status = ProcessingStatus::Streaming;
+                app.current_message_id = Some(30);
+
+                assert!(!app.handle_server_event(
+                    crate::protocol::ServerEvent::Error {
+                        id: 30,
+                        message: "Claude OAuth refresh token was previously rejected by Anthropic and cannot be refreshed. Run `jcode login --provider claude` to mint a fresh token.".to_string(),
+                        retry_after_secs,
+                    },
+                    &mut remote,
+                ));
+                assert!(app.rate_limit_pending_message.is_none());
+                assert!(app.rate_limit_reset.is_none());
+                assert!(!app.auto_poke_incomplete_todos);
+                assert!(!app.auto_poke_default_on);
+                assert!(app.overnight_auto_poke.is_none());
+                assert!(!app.is_processing);
+                assert_eq!(app.input, "keep going");
+                assert_eq!(app.queued_messages, vec!["Keep my queued prompt"]);
+                let offer = app
+                    .pending_fallback_offer
+                    .as_ref()
+                    .expect("manual fallback");
+                assert_eq!(offer.selection.provider_label, "OpenAI");
+                let resend = offer.remote_resend.as_ref().expect("saved payload");
+                assert_eq!(resend.content, "keep going");
+                assert_eq!(resend.system_reminder.as_deref(), Some("preserve reminder"));
+                assert_eq!(resend.raw_input.as_deref(), Some("keep going"));
+
+                app.queued_messages.clear();
+                app.pending_queued_dispatch = false;
+                assert!(!app.schedule_turn_end_followups());
+                // A late Done must not restart auto-poke either.
+                app.handle_server_event(crate::protocol::ServerEvent::Done { id: 30 }, &mut remote);
+                assert!(app.queued_messages.is_empty());
+            }
+        }
+    });
+}
+
+#[test]
 fn test_credential_failure_breaker_streak_resets_on_other_errors() {
     let mut app = create_test_app();
 
@@ -2521,6 +2512,42 @@ fn test_credential_failure_breaker_streak_resets_on_other_errors() {
     assert!(!app.note_error_for_credential_breaker("401 unauthorized"));
     assert!(!app.note_error_for_credential_breaker("token expired"));
     assert!(app.note_error_for_credential_breaker("unauthorized"));
+}
+
+#[test]
+fn test_local_rejected_refresh_token_stops_pokes_and_preserves_input() {
+    with_temp_jcode_home(|| {
+        let mut app = create_test_app();
+        app.auto_poke_incomplete_todos = true;
+        app.auto_poke_default_on = true;
+        app.last_submitted_input = Some("keep going".to_string());
+        crate::todo::save_todos(
+            &app.session.id,
+            &[crate::todo::TodoItem {
+                id: "todo-1".to_string(),
+                content: "Finish work".to_string(),
+                status: "in_progress".to_string(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        app.handle_turn_error(
+            "Claude OAuth refresh token was previously rejected by Anthropic and cannot be refreshed. Run `jcode login --provider claude` to mint a fresh token.",
+        );
+        assert!(!app.auto_poke_incomplete_todos);
+        assert!(!app.auto_poke_default_on);
+        assert_eq!(app.input, "keep going");
+        assert!(!app.schedule_turn_end_followups());
+        assert!(app.queued_messages.is_empty());
+        // After repairing auth, /poke still allows the user to resume work.
+        assert!(matches!(
+            commands::activate_auto_poke(&mut app),
+            commands::PokeActivation::SendNow { .. }
+        ));
+        assert!(app.auto_poke_incomplete_todos);
+        assert!(app.schedule_auto_poke_followup_if_needed());
+        assert!(!app.queued_messages.is_empty());
+    });
 }
 
 #[test]
@@ -2566,6 +2593,8 @@ fn test_remote_model_changed_updates_resolved_credential() {
             provider_name: Some("Claude".to_string()),
             error: None,
             resolved_credential: Some(jcode_provider_core::ResolvedCredential::ApiKey),
+            provider_oauth_email: None,
+            provider_oauth_account_label: None,
             reasoning_effort: None,
         },
         &mut remote,
@@ -2593,6 +2622,8 @@ fn model_changed_event(
         provider_name: Some("OpenAI".to_string()),
         error: error.map(str::to_string),
         resolved_credential: None,
+        provider_oauth_email: None,
+        provider_oauth_account_label: None,
         reasoning_effort: reasoning_effort.map(str::to_string),
     }
 }
@@ -2635,6 +2666,8 @@ fn test_remote_model_changed_for_same_model_adopts_window_silently() {
         provider_name,
         error,
         resolved_credential,
+        provider_oauth_account_label,
+        provider_oauth_email,
         reasoning_effort,
         ..
     } = model_changed_event(None, None)
@@ -2649,6 +2682,8 @@ fn test_remote_model_changed_for_same_model_adopts_window_silently() {
             context_window: Some(1_000_000),
             error,
             resolved_credential,
+            provider_oauth_account_label,
+            provider_oauth_email,
             reasoning_effort,
         },
         &mut remote,

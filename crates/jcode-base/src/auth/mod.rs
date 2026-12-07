@@ -2,6 +2,7 @@ pub mod account_pool;
 pub mod account_store;
 pub mod active_method;
 pub mod antigravity;
+pub mod api_key_login;
 pub mod azure;
 pub mod claude;
 pub mod codex;
@@ -18,10 +19,12 @@ pub mod grok_build;
 pub mod integration;
 pub mod lifecycle;
 pub mod login_diagnostics;
-pub mod login_flows;
+pub mod login_ui;
+pub mod muse;
 pub mod oauth;
 pub(crate) mod refresh_coordinator;
 pub mod refresh_state;
+pub mod router_transfer;
 mod status_types;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_sandbox;
@@ -151,6 +154,10 @@ pub fn running_in_test_harness() -> bool {
         if env_truthy("KCODE_ALLOW_BROWSER_IN_TESTS") {
             return false;
         }
+        // Hosted runners can relocate test binaries outside Cargo's deps directory.
+        if cfg!(test) {
+            return true;
+        }
         std::env::current_exe()
             .ok()
             .map(|exe| is_test_harness_path(&exe.to_string_lossy()))
@@ -158,25 +165,9 @@ pub fn running_in_test_harness() -> bool {
     })
 }
 
-fn is_test_harness_path(path: &str) -> bool {
-    let path = path.replace('\\', "/");
-    // Preserve detection for the default target tree, including custom runners.
-    if path.contains("/target/") && path.contains("/deps/") {
-        return true;
-    }
-    let mut components = path.rsplit('/');
-    let Some(filename) = components.next() else {
-        return false;
-    };
-    if components.next() != Some("deps") {
-        return false;
-    }
-    let stem = filename.strip_suffix(".exe").unwrap_or(filename);
-    let Some((name, hash)) = stem.rsplit_once('-') else {
-        return false;
-    };
-    !name.is_empty() && hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
+mod test_harness;
+use test_harness::is_test_harness_path;
+
 
 fn env_truthy(key: &str) -> bool {
     std::env::var(key)
@@ -216,7 +207,7 @@ fn log_auth_status_snapshot(event: &str, status: &AuthStatus) {
         "all",
         &[
             ("jcode", auth_state_label(status.jcode)),
-            ("claude", auth_state_label(status.anthropic.state)),
+            ("claude", auth_state_label(status.anthropic.oauth_state)),
             ("openai", auth_state_label(status.openai)),
             ("openrouter", auth_state_label(status.openrouter)),
             ("azure", auth_state_label(status.azure)),
@@ -495,6 +486,7 @@ impl AuthStatus {
     pub fn has_any_untrusted_external_auth() -> bool {
         crate::auth::codex::has_unconsented_legacy_credentials()
             || crate::auth::claude::has_unconsented_external_auth().is_some()
+            || crate::auth::claude::has_unconsented_native_auth()
             || crate::auth::external::has_any_unconsented_external_auth()
             || crate::auth::gemini::has_unconsented_cli_auth()
             || crate::auth::copilot::has_unconsented_external_auth().is_some()
@@ -660,8 +652,10 @@ impl AuthStatus {
             crate::provider_catalog::LoginProviderTarget::GrokBuild => {
                 if self.grok_build == AuthState::Available {
                     "Grok CLI subscription login (xAI OIDC, auto-refreshed)".to_string()
+                } else if grok_build::has_cached_login() {
+                    "subscription login not configured (backend managed by Kcode)".to_string()
                 } else {
-                    "not configured (run `jcode login --provider grok-build`)".to_string()
+                    "not configured (Kcode downloads the provider backend during login)".to_string()
                 }
             }
             crate::provider_catalog::LoginProviderTarget::OpenAiCompatible(profile) => {
@@ -742,7 +736,6 @@ impl AuthStatus {
             },
         }
     }
-
     pub fn assessment_for_provider(
         &self,
         provider: LoginProviderDescriptor,
@@ -903,6 +896,21 @@ impl AuthStatus {
                 AuthRefreshSupport::Automatic,
                 AuthValidationMethod::PresenceCheck,
             ),
+            crate::provider_catalog::LoginProviderTarget::OpenAiCompatible(profile)
+                if profile.id == "muse-subscription" =>
+            {
+                (
+                    if state == AuthState::Available {
+                        AuthCredentialSource::JcodeManagedFile
+                    } else {
+                        AuthCredentialSource::None
+                    },
+                    "Jcode-managed Muse device login, separate from Muse CLI and pay-as-you-go keys".to_string(),
+                    AuthExpiryConfidence::Unknown,
+                    AuthRefreshSupport::Conditional,
+                    AuthValidationMethod::PresenceCheck,
+                )
+            }
             crate::provider_catalog::LoginProviderTarget::OpenAiCompatible(profile) => {
                 // Prefer the active named config profile's credential location
                 // (set via `--provider-profile`) over the built-in profile env
@@ -1134,11 +1142,13 @@ fn probe_anthropic_status(status: &mut AuthStatus) {
     if let Ok(creds) = claude::load_credentials() {
         let now_ms = chrono::Utc::now().timestamp_millis();
         anthropic.has_oauth = true;
-        if creds.expires_at > now_ms {
-            anthropic.state = AuthState::Available;
-        } else {
-            anthropic.state = AuthState::Expired;
-        }
+        anthropic.state = refreshable_token_state(
+            "claude",
+            Ok((
+                creds.access_token.is_empty() || creds.expires_at <= now_ms,
+                creds.refresh_token,
+            )),
+        );
         // Record the OAuth credential's own state before the API key below can
         // mask an expired (or absent) OAuth login in the combined `state`.
         anthropic.oauth_state = anthropic.state;

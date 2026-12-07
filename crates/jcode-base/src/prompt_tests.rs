@@ -499,12 +499,19 @@ fn test_swarm_prompt_prefers_project_then_global_then_default() {
 }
 
 #[test]
-fn test_default_swarm_prompt_mentions_model_and_list_models() {
-    assert!(DEFAULT_SWARM_PROMPT.contains("list_models"));
-    assert!(DEFAULT_SWARM_PROMPT.contains("model"));
-    assert!(DEFAULT_SWARM_PROMPT.contains("effort"));
-    assert!(DEFAULT_SWARM_PROMPT.contains("only the root session may spawn agents"));
-    assert!(DEFAULT_SWARM_PROMPT.contains("swarm-deep"));
+fn test_default_swarm_prompt_defines_lane_ownership_and_parallel_work() {
+    assert!(DEFAULT_SWARM_PROMPT.len() < 600);
+    assert!(!DEFAULT_SWARM_PROMPT.contains("<!--"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("named todo lane is the source of truth"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("prepopulated into the worker"));
+    assert!(!DEFAULT_SWARM_PROMPT.contains("Pass `effort`"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("Spawn workers when work can be parallelized"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("Avoid reviewers, auditors"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("Only the root session may spawn agents"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("updates sync only to that lane"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("Missing lanes are created"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("report back"));
+    assert!(!DEFAULT_SWARM_PROMPT.contains("swarm-deep"));
 }
 
 #[test]
@@ -539,13 +546,11 @@ fn test_split_selfdev_prompt_defaults_to_tui_focus_for_repo_root() {
 #[test]
 fn test_selfdev_prompt_prefers_publish_flow_for_active_builds() {
     let prompt = build_system_prompt_with_selfdev(None, &[], true);
+    assert!(prompt.contains("selfdev build-reload"));
     assert!(prompt.contains("selfdev build"));
     assert!(prompt.contains("cancel-build"));
     assert!(prompt.contains("selfdev reload"));
-    assert!(prompt.contains("fallback when `selfdev build` is not appropriate"));
-    assert!(prompt.contains("scripts/dev_cargo.sh build --profile selfdev -p jcode --bin jcode"));
-    assert!(prompt.contains("remote build host is configured"));
-    assert!(prompt.contains("Do not wait for user input"));
+    assert!(prompt.contains("continue automatically without waiting for user input"));
 }
 
 #[test]
@@ -568,6 +573,8 @@ fn test_selfdev_prompt_template_placeholders_are_resolved() {
     let dynamic_prompt = build_selfdev_prompt();
     assert!(!static_prompt.contains("__DEBUG_SOCKET_BLOCK__"));
     assert!(!dynamic_prompt.contains("__DEBUG_SOCKET_BLOCK__"));
+    assert!(!static_prompt.contains("__SELFDEV_MAINTAINER_BLOCK__"));
+    assert!(!dynamic_prompt.contains("__SELFDEV_MAINTAINER_BLOCK__"));
     assert!(!static_prompt.contains("__SELFDEV_PRODUCT_FOCUS__"));
     assert!(!dynamic_prompt.contains("__SELFDEV_PRODUCT_FOCUS__"));
     assert_eq!(static_prompt, dynamic_prompt);
@@ -581,69 +588,45 @@ fn split_prompt_estimated_tokens_is_positive_when_populated() {
 }
 
 #[test]
-fn swarm_effort_directive_is_appended_only_for_swarm_sentinel() {
+fn swarm_reminder_is_appended_to_user_message_only_in_swarm_mode() {
+    use crate::prompt::{SWARM_USER_MESSAGE_REMINDER, with_swarm_user_message_reminder};
+
     assert!(is_swarm_effort("swarm"));
     assert!(is_swarm_effort("  Swarm "));
     assert!(!is_swarm_effort("xhigh"));
+    assert!(!is_swarm_effort("swarm-deep"));
 
-    let mut split = SplitSystemPrompt {
-        static_part: "base".to_string(),
-        dynamic_part: String::new(),
-    };
-    append_swarm_effort_directive(&mut split, Some("xhigh"));
-    assert!(!split.dynamic_part.contains("Swarm Effort"));
+    assert_eq!(
+        with_swarm_user_message_reminder("fix it", Some("high")),
+        "fix it"
+    );
+    assert_eq!(with_swarm_user_message_reminder("fix it", None), "fix it");
 
-    append_swarm_effort_directive(&mut split, Some("swarm"));
-    assert!(split.dynamic_part.contains("# Swarm Effort"));
-    assert!(split.dynamic_part.contains("swarm` tool"));
-
-    // None / empty effort should not inject.
-    let mut other = SplitSystemPrompt::default();
-    append_swarm_effort_directive(&mut other, None);
-    assert!(other.dynamic_part.is_empty());
+    let with = with_swarm_user_message_reminder("fix it  ", Some("swarm"));
+    assert_eq!(with, format!("fix it\n\n{SWARM_USER_MESSAGE_REMINDER}"));
+    // Idempotent.
+    assert_eq!(with_swarm_user_message_reminder(&with, Some("swarm")), with);
+    assert_eq!(
+        SWARM_USER_MESSAGE_REMINDER,
+        "Use swarms to get things done in parallel."
+    );
 }
 
 #[test]
-fn swarm_deep_effort_injects_task_graph_directive() {
-    use crate::prompt::is_deep_swarm_effort;
-
-    assert!(is_swarm_effort("swarm-deep"));
-    assert!(is_deep_swarm_effort("swarm-deep"));
-    assert!(is_deep_swarm_effort("  Swarm-Deep "));
-    assert!(!is_deep_swarm_effort("swarm"));
-    assert!(!is_deep_swarm_effort("xhigh"));
-
-    // Deep sentinel injects the DAG-first task-graph directive, not the light one.
-    let mut split = SplitSystemPrompt::default();
-    append_swarm_effort_directive(&mut split, Some("swarm-deep"));
-    assert!(split.dynamic_part.contains("# Deep Task Graph"));
-    assert!(split.dynamic_part.contains("swarm task_graph"));
+fn swarm_mode_does_not_change_system_prompt() {
+    let (split, _) = build_system_prompt_split(None, &[], false, None, None);
+    assert!(!split.static_part.contains("Deep Task Graph"));
+    assert!(!split.dynamic_part.contains("Deep Task Graph"));
     assert!(!split.dynamic_part.contains("# Swarm Effort"));
-
-    // Light sentinel still injects the fan-out directive, not the deep one.
-    let mut light = SplitSystemPrompt::default();
-    append_swarm_effort_directive(&mut light, Some("swarm"));
-    assert!(light.dynamic_part.contains("# Swarm Effort"));
-    assert!(!light.dynamic_part.contains("# Deep Task Graph"));
 }
 
 #[test]
-fn classify_effort_distinguishes_reasoning_from_swarm_modes() {
-    use crate::prompt::{EffortKind, classify_effort, is_swarm_mode_effort};
-
-    // Plain reasoning levels are not swarm modes.
+fn swarm_mode_effort_classification() {
+    use crate::prompt::is_swarm_mode_effort;
     for level in ["none", "minimal", "low", "medium", "high", "xhigh", "max"] {
-        assert_eq!(classify_effort(level), EffortKind::Reasoning, "{level}");
         assert!(!is_swarm_mode_effort(level), "{level}");
     }
-
-    assert_eq!(classify_effort("swarm"), EffortKind::SwarmLight);
-    assert_eq!(classify_effort("swarm-deep"), EffortKind::SwarmDeep);
     assert!(is_swarm_mode_effort("swarm"));
-    assert!(is_swarm_mode_effort("  Swarm-Deep "));
-    assert!(EffortKind::SwarmLight.is_swarm_mode());
-    assert!(EffortKind::SwarmDeep.is_swarm_mode());
-    assert!(!EffortKind::Reasoning.is_swarm_mode());
 }
 
 #[test]

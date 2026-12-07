@@ -110,7 +110,8 @@ mod tests {
                 name: name.to_string(),
                 input: serde_json::json!({}),
                 thought_signature: None,
-            }],
+            }]
+            .into(),
             display_role: None,
             timestamp: None,
             tool_duration_ms: None,
@@ -126,7 +127,8 @@ mod tests {
                 tool_use_id: tool_use_id.to_string(),
                 content: content.to_string(),
                 is_error: None,
-            }],
+            }]
+            .into(),
             display_role: None,
             timestamp: None,
             tool_duration_ms: None,

@@ -30,7 +30,8 @@ async fn handle_resume_session_allows_live_attach_when_existing_agent_is_busy() 
         content: vec![crate::message::ContentBlock::Text {
             text: "persisted busy attach history".to_string(),
             cache_control: None,
-        }],
+        }]
+        .into(),
         display_role: None,
         timestamp: None,
         tool_duration_ms: None,
@@ -63,10 +64,12 @@ async fn handle_resume_session_allows_live_attach_when_existing_agent_is_busy() 
         Vec::new(),
     )));
 
-    let sessions = Arc::new(RwLock::new(HashMap::from([
-        (target_session_id.to_string(), Arc::clone(&existing_agent)),
-        (temp_session_id.to_string(), Arc::clone(&new_agent)),
-    ])));
+    let sessions = Arc::new(crate::server::session_manager::SessionManager::from_agents(
+        HashMap::from([
+            (target_session_id.to_string(), Arc::clone(&existing_agent)),
+            (temp_session_id.to_string(), Arc::clone(&new_agent)),
+        ]),
+    ));
     let shutdown_signals = Arc::new(RwLock::new(HashMap::<String, InterruptSignal>::new()));
     let soft_interrupt_queues: SessionInterruptQueues = Arc::new(RwLock::new(HashMap::new()));
     let now = Instant::now();
@@ -134,6 +137,7 @@ async fn handle_resume_session_allows_live_attach_when_existing_agent_is_busy() 
         None,
         None,
         false,
+        None,
         false,
         &mut client_selfdev,
         &mut client_session_id,
@@ -162,6 +166,7 @@ async fn handle_resume_session_allows_live_attach_when_existing_agent_is_busy() 
         &event_history,
         &event_counter,
         &swarm_event_tx,
+        false,
         false,
     )
     .await?;
@@ -196,6 +201,8 @@ async fn handle_resume_session_allows_live_attach_when_existing_agent_is_busy() 
             &event_history,
             &event_counter,
             &swarm_event_tx,
+            &sessions,
+            &soft_interrupt_queues,
         ),
     )
     .await
@@ -233,6 +240,25 @@ async fn handle_resume_session_allows_live_attach_when_existing_agent_is_busy() 
     let line = tokio::time::timeout(std::time::Duration::from_secs(5), peer_frames.recv())
         .await
         .map_err(|_| anyhow!("peer never received a history frame"))?
+        .ok_or_else(|| anyhow!("peer stream closed before the history frame"))?;
+    let event: ServerEvent = serde_json::from_str(line.trim())?;
+    match event {
+        ServerEvent::Todos {
+            session_id,
+            payload,
+            ..
+        } => {
+            assert_eq!(session_id, target_session_id);
+            let payload: serde_json::Value = serde_json::from_str(&payload)?;
+            assert!(payload["todos"].is_array());
+        }
+        other => {
+            panic!("authoritative todos must precede the potentially huge History, got {other:?}")
+        }
+    }
+    let line = tokio::time::timeout(std::time::Duration::from_secs(1), peer_frames.recv())
+        .await
+        .expect("history follows the early todo snapshot")
         .ok_or_else(|| anyhow!("peer stream closed before the history frame"))?;
     let event: ServerEvent = serde_json::from_str(line.trim())?;
     match event {

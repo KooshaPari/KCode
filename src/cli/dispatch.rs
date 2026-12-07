@@ -20,27 +20,15 @@ use super::{
 };
 use provider_init::ProviderChoice;
 
-mod debug_client;
-use debug_client::arm_debug_client_parent_death_signal;
-#[cfg(test)]
-use debug_client::is_file_controlled_debug_client;
-#[cfg(all(test, target_os = "linux"))]
-use debug_client::is_orphan_adopter_name;
-
+#[path = "dispatch_debug_parent.rs"]
+mod debug_parent;
+use debug_parent::*;
 pub(crate) async fn run_main(mut args: Args) -> Result<()> {
     if let Some(Command::Coexistence { json }) = &args.command {
         if args.ssh.is_some() {
             anyhow::bail!("Coexistence discovery is local to the current host");
         }
         return super::coexistence::run(*json);
-    }
-    if let Some(Command::Session(SessionCommand::ImportJcode { session })) = &args.command {
-        if args.ssh.is_some() {
-            anyhow::bail!(
-                "Session import is local; run it on the machine holding the jcode sessions"
-            );
-        }
-        return commands::session_commands::import_jcode_session_command(session);
     }
     arm_debug_client_parent_death_signal();
     if args.ssh.is_some() {
@@ -52,6 +40,20 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
     // migrations, provider discovery, or unrelated credential imports first.
     if let Some(Command::Auth(AuthCommand::Import { json, .. })) = &args.command {
         return super::auth_import::run(&args.provider, *json);
+    }
+    // Explicit MCP management is independent of provider profiles, sessions,
+    // and the daemon. In particular, list must remain offline and scriptable.
+    if matches!(args.command, Some(Command::Mcp { .. })) {
+        let Some(Command::Mcp { action }) = args.command else {
+            unreachable!("MCP command checked above");
+        };
+        return super::mcp::run(action).await;
+    }
+    // The standalone picker is the entire command, not a resume ID lookup.
+    // In particular, cancelling it must not continue into provider/agent startup
+    // with an empty session ID.
+    if args.resume.as_deref() == Some("") {
+        return tui_launch::list_sessions();
     }
     resolve_resume_arg(&mut args)?;
 
@@ -91,6 +93,11 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
     if let Some(mcp_tools) = args.mcp_tools.as_deref() {
         crate::env::set_var("KCODE_MCP_TOOLS", mcp_tools);
     }
+
+    if args.serverless && args.socket.is_none() {
+        let sock = ensure_serverless_runtime_tunnel(args.serverless_host.as_deref())?;
+        args.socket = Some(sock);
+    }
     if let Some(threshold) = args.mcp_tools_token_threshold {
         crate::env::set_var("KCODE_MCP_TOOLS_TOKEN_THRESHOLD", threshold.to_string());
     }
@@ -104,8 +111,21 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
         crate::config::invalidate_config_cache();
     }
 
+    if let Some(Command::Session(SessionCommand::ImportJcode { session })) = &args.command {
+        if args.ssh.is_some() {
+            anyhow::bail!(
+                "Session import is local; run it on the machine holding the jcode sessions"
+            );
+        }
+        return commands::session_commands::import_jcode_session_command(session);
+    }
+
     match args.command {
-        Some(Command::Coexistence { .. }) => unreachable!("handled before startup"),
+        // Handled by the early return above, before any startup side effects.
+        Some(Command::Coexistence { .. }) => {
+            unreachable!("coexistence is dispatched before the main match")
+        }
+        Some(Command::Mcp { action }) => super::mcp::run(action).await?,
         Some(Command::Serve {
             temporary_server,
             owner_pid,
@@ -233,6 +253,80 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
                     println!("Jcode server is running.");
                 }
             }
+            ServerCommand::ExecWorker {
+                connect,
+                session,
+                grant,
+                workdir,
+            } => {
+                crate::env::set_var("JCODE_NON_INTERACTIVE", "1");
+                if let Some(addr) = connect {
+                    let session_id = session
+                        .ok_or_else(|| anyhow::anyhow!("--session is required with --connect"))?;
+                    let grant_token = grant
+                        .or_else(|| std::env::var("JCODE_TENANT_GRANT").ok())
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "--grant (or JCODE_TENANT_GRANT) is required with --connect"
+                            )
+                        })?;
+                    crate::tool::remote_exec::connect_worker_to_gateway(
+                        &addr,
+                        &session_id,
+                        &grant_token,
+                        workdir.as_deref(),
+                    )
+                    .await?;
+                } else {
+                    crate::tool::remote_exec::run_worker_stdio().await?;
+                }
+            }
+            ServerCommand::ServerlessGateway {
+                bind,
+                storage_root,
+                auth_proxy,
+            } => {
+                let bind_addr: std::net::SocketAddr = bind
+                    .or_else(|| std::env::var("JCODE_GATEWAY_BIND").ok())
+                    .unwrap_or_else(|| "0.0.0.0:8788".to_string())
+                    .parse()
+                    .context("invalid gateway bind address")?;
+                let storage_root = storage_root
+                    .or_else(|| {
+                        std::env::var("JCODE_GATEWAY_STORAGE_ROOT")
+                            .ok()
+                            .map(std::path::PathBuf::from)
+                    })
+                    .unwrap_or_else(|| std::path::PathBuf::from("/var/lib/jcode-serverless"));
+                let proxy_endpoint = auth_proxy
+                    .or_else(|| std::env::var("JCODE_AUTH_PROXY_URL").ok())
+                    .unwrap_or_else(|| "http://127.0.0.1:8787".to_string());
+                let signing_key = crate::serverless::SecretString::new(
+                    std::env::var("JCODE_PROXY_SIGNING_KEY")
+                        .context("JCODE_PROXY_SIGNING_KEY is required")?,
+                );
+                let signer = crate::serverless::auth_proxy::TenantGrantSigner::new(signing_key);
+                let provider = provider_init::init_provider_for_serve(
+                    &args.provider,
+                    args.model.as_deref(),
+                )
+                .await?;
+                let provider_factory: crate::serverless_runtime::ProviderFactory =
+                    std::sync::Arc::new(move |_ctx, _provider_name| Ok(provider.fork()));
+                let gw = crate::serverless_runtime::start_agent_gateway(
+                    bind_addr,
+                    storage_root,
+                    proxy_endpoint,
+                    signer,
+                    provider_factory,
+                )
+                .await?;
+                eprintln!(
+                    "jcode serverless-gateway (agent runtime) listening on {}",
+                    gw.addr()
+                );
+                tokio::signal::ctrl_c().await?;
+            }
             ServerCommand::Keepalive => {
                 run_server_keepalive(
                     &args.provider,
@@ -256,6 +350,11 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             json,
             ndjson,
         }) => {
+            register_on_demand_server_spawner_for_run(
+                args.provider,
+                args.model.clone(),
+                args.provider_profile.clone(),
+            );
             commands::run_single_message_command(
                 &args.provider,
                 args.model.as_deref(),
@@ -278,10 +377,12 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             flow_id,
             cancel,
             no_validate,
+            device_code,
             google,
             api_base,
             api_key,
             api_key_env,
+            region,
         }) => {
             let mut options = login::LoginOptions {
                 no_browser,
@@ -293,10 +394,12 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
                 flow_id,
                 cancel,
                 no_validate,
+                device_code,
                 openai_compatible_api_base: api_base,
                 openai_compatible_api_key: api_key,
                 openai_compatible_api_key_env: api_key_env,
                 openai_compatible_default_model: args.model.clone(),
+                region,
                 ..Default::default()
             };
             google.apply(&mut options)?;
@@ -315,6 +418,7 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             super::args::AccountCommand::Manage => account::run_manage()?,
             super::args::AccountCommand::Logout => account::run_logout().await?,
         },
+        Some(Command::Mobile { action }) => account::run_mobile(action).await?,
         Some(Command::Repl) => {
             let (provider, registry) =
                 provider_init::init_provider_and_registry(&args.provider, args.model.as_deref())
@@ -322,8 +426,20 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             let mut agent = agent::Agent::new(provider, registry);
             agent.repl().await?;
         }
-        Some(Command::Update) => {
-            hot_exec::run_update()?;
+        Some(Command::Update {
+            channel,
+            prerelease,
+            stable,
+            set_channel_only,
+        }) => {
+            let resolved_channel = if prerelease {
+                Some("preview")
+            } else if stable {
+                Some("stable")
+            } else {
+                channel.as_deref()
+            };
+            hot_exec::run_update(resolved_channel, set_channel_only)?;
         }
         Some(Command::Version { json }) => {
             commands::run_version_command(json)?;
@@ -429,6 +545,34 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             session,
         }) => {
             commands::run_transcript_command(text, map_transcript_mode(mode), session).await?;
+        }
+        Some(Command::Companion {
+            status,
+            no_voice,
+            no_voice_waveform,
+            no_voice_notifications,
+            no_jarvis_fn_key,
+            no_jarvis_fn_launch,
+            no_open,
+            no_spawn_terminal,
+            no_lid,
+            no_browser_updates,
+        }) => {
+            commands::run_companion_command(
+                status,
+                commands::CompanionFlags {
+                    no_voice,
+                    no_voice_waveform,
+                    no_voice_notifications,
+                    no_jarvis_fn_key,
+                    no_jarvis_fn_launch,
+                    no_open,
+                    no_spawn_terminal,
+                    no_lid,
+                    no_browser_updates,
+                },
+            )
+            .await?;
         }
         Some(Command::Dictate { r#type }) => {
             commands::run_dictate_command(r#type).await?;
@@ -606,30 +750,69 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
 /// Anthropic Messages runtime with the profile's base URL and auth, while
 /// `AnthropicApi` would pin an Anthropic API-key credential the profile may
 /// not have (e.g. `auth = "none"`).
-fn provider_choice_for_named_profile(profile_name: &str) -> ProviderChoice {
-    // Same source as `apply_named_provider_profile_env`, which already
-    // validated that the profile exists.
-    match crate::config::Config::load_strict() {
-        Ok(config) => provider_choice_for_named_profile_in(profile_name, &config),
-        Err(_) => provider_choice_for_named_profile_in(profile_name, crate::config::config()),
-    }
-}
+#[path = "dispatch/named_profiles.rs"]
+mod named_profiles;
+use named_profiles::provider_choice_for_named_profile;
+#[cfg(test)]
+use named_profiles::provider_choice_for_named_profile_in;
 
-fn provider_choice_for_named_profile_in(
-    profile_name: &str,
-    config: &crate::config::Config,
-) -> ProviderChoice {
-    match config.providers.get(profile_name) {
-        Some(profile)
-            if matches!(
-                profile.provider_type,
-                crate::config::NamedProviderType::AnthropicCompatible
-            ) =>
-        {
-            ProviderChoice::Auto
+fn ensure_serverless_runtime_tunnel(host_override: Option<&str>) -> Result<String> {
+    const LOCAL_SOCK: &str = "/tmp/jcode-runtime-1.sock";
+    const REMOTE_SOCK: &str = "/tmp/jcode-runtime-1.sock";
+    const WORKER_PORT: u16 = 19788;
+    const DEFAULT_HOST: &str = "ubuntu@18.234.83.103";
+
+    // 1. Ensure local exec-worker TCP bridge is listening on 127.0.0.1:19788.
+    if std::net::TcpStream::connect(("127.0.0.1", WORKER_PORT)).is_err() {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/home/jeremy".to_string());
+        let bridge = std::path::PathBuf::from(&home).join(".local/bin/jcode-local-exec-bridge.py");
+        if bridge.exists() {
+            let _ = std::process::Command::new("python3")
+                .arg(&bridge)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            std::thread::sleep(std::time::Duration::from_millis(250));
         }
-        _ => ProviderChoice::OpenaiCompatible,
     }
+
+    // 2. Ensure SSH tunnel to runtime-1 is forwarding the Unix socket + reverse worker port.
+    #[cfg(unix)]
+    let tunnel_alive = std::os::unix::net::UnixStream::connect(LOCAL_SOCK).is_ok();
+    #[cfg(not(unix))]
+    let tunnel_alive = false;
+
+    if !tunnel_alive {
+        let _ = std::fs::remove_file(LOCAL_SOCK);
+        let env_host = std::env::var("JCODE_SERVERLESS_HOST").ok();
+        let host = host_override
+            .or(env_host.as_deref())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(DEFAULT_HOST);
+        let status = std::process::Command::new("ssh")
+            .args([
+                "-fN",
+                "-o",
+                "StrictHostKeyChecking=accept-new",
+                "-o",
+                "ExitOnForwardFailure=yes",
+                "-o",
+                "ServerAliveInterval=30",
+                "-L",
+                &format!("{LOCAL_SOCK}:{REMOTE_SOCK}"),
+                "-R",
+                &format!("{WORKER_PORT}:127.0.0.1:{WORKER_PORT}"),
+                host,
+            ])
+            .status()
+            .with_context(|| format!("failed to start SSH tunnel to serverless runtime {host}"))?;
+        if !status.success() {
+            anyhow::bail!("SSH tunnel to serverless runtime {host} exited with {status}");
+        }
+    }
+
+    Ok(LOCAL_SOCK.to_string())
 }
 
 fn auth_doctor_provider_arg<'a>(
@@ -1007,17 +1190,23 @@ async fn run_default_command(args: Args) -> Result<()> {
         .await;
     }
 
-    if server_running && explicit_provider_or_model {
+    let initial_model_spec = if server_running {
+        client_initial_model_spec(
+            &args.provider,
+            args.model.as_deref(),
+            args.provider_profile.as_deref(),
+        )
+    } else {
+        None
+    };
+
+    if server_running && explicit_provider_or_model && initial_model_spec.is_none() {
         output::stderr_info(
-            "Server already running; provider/model flags only apply when starting a new server.",
+            "Server already running; provider-only flags without --model only apply when starting a new server.",
         );
         output::stderr_info(format!(
-            "Current server settings control `/model`. Restart server to apply: --provider {}{}",
+            "Current server settings control `/model`. Pass `--model <id>` or restart server to apply: --provider {}",
             args.provider.as_arg_value(),
-            args.model
-                .as_ref()
-                .map(|m| format!(" --model {}", m))
-                .unwrap_or_default()
         ));
     }
 
@@ -1036,6 +1225,12 @@ async fn run_default_command(args: Args) -> Result<()> {
         // can never disturb a running server.
         if server::reap_stale_socket_if_dead(&server::socket_path()).await {
             output::stderr_info("Removed a stale jcode socket from a previous server.");
+        }
+        // Dead servers leave their registry entries behind, the Windows analog
+        // of a stale socket file (issue #1887). Prune them before the spawn so
+        // this cannot race the new server's own registration.
+        if let Ok(mut registry) = crate::registry::ServerRegistry::load().await {
+            let _ = registry.cleanup_stale().await;
         }
 
         maybe_prompt_server_bootstrap_login(&args.provider).await?;
@@ -1059,10 +1254,29 @@ async fn run_default_command(args: Args) -> Result<()> {
         args.remote_working_dir,
         args.onboarding_sim,
         args.update_sim,
+        initial_model_spec,
     )
     .await?;
 
     Ok(())
+}
+
+fn client_initial_model_spec(
+    provider: &ProviderChoice,
+    model: Option<&str>,
+    provider_profile: Option<&str>,
+) -> Option<String> {
+    let model = model.map(str::trim).filter(|m| !m.is_empty())?;
+    if model.contains(':') {
+        return Some(model.to_string());
+    }
+    if let Some(profile) = provider_profile.map(str::trim).filter(|p| !p.is_empty()) {
+        return Some(format!("{profile}:{model}"));
+    }
+    if *provider != ProviderChoice::Auto {
+        return Some(format!("{}:{model}", provider.as_arg_value()));
+    }
+    Some(model.to_string())
 }
 
 fn print_provider_test_coverage_report(report: &str, colorize: bool) {
@@ -1339,11 +1553,121 @@ pub(crate) async fn spawn_server(
     spawn_server_with_executable(provider_choice, model, provider_profile, None).await
 }
 
+/// Lifecycle of a spawned `jcode serve` child.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ServerLifetime {
+    /// The long-lived shared daemon: survives this process and serves later
+    /// clients.
+    #[default]
+    Shared,
+    /// A server owned by this process: `jcode serve --temporary-server
+    /// --owner-pid <pid>` self-destructs once the owner exits, so a one-shot
+    /// run leaves no daemon behind.
+    OwnedByThisProcess,
+}
+
 async fn spawn_server_with_executable(
     provider_choice: &ProviderChoice,
     model: Option<&str>,
     provider_profile: Option<&str>,
     executable: Option<std::path::PathBuf>,
+) -> Result<()> {
+    spawn_server_with_lifetime(
+        provider_choice,
+        model,
+        provider_profile,
+        executable,
+        ServerLifetime::Shared,
+    )
+    .await
+}
+
+/// Start an ephemeral server owned by this process on the socket it dials.
+///
+/// Headless `jcode run` runs its agent in-process, so `--socket X` selects a
+/// path that nothing ever binds and the `swarm` tool has no server to talk to
+/// (issue #1748). This gives that run a server for as long as it lives: the
+/// child is marked `--temporary-server --owner-pid <our pid>`, so it shuts
+/// itself down within seconds of the run exiting.
+///
+/// The current executable is used deliberately instead of the shared-server
+/// update candidate: a run started from a locally built binary must be served
+/// by that same binary, or `--socket`-isolated self-dev checks would silently
+/// measure the installed build (see AGENTS.md, "Verifying a change at
+/// runtime").
+pub(crate) async fn spawn_owned_server(
+    provider_choice: &ProviderChoice,
+    model: Option<&str>,
+    provider_profile: Option<&str>,
+) -> Result<()> {
+    spawn_server_with_lifetime(
+        provider_choice,
+        model,
+        provider_profile,
+        std::env::current_exe().ok(),
+        ServerLifetime::OwnedByThisProcess,
+    )
+    .await
+}
+
+/// Let a headless one-shot `jcode run` start a server on demand.
+///
+/// `jcode run` hosts its agent in-process, so there is no server for tools
+/// that need one. Registering the spawner here (rather than at startup) keeps
+/// it to the `run` command: interactive and client launches already bootstrap
+/// a daemon through their own paths. Nothing is started by registering. The
+/// first tool that cannot reach a server triggers the spawn, so runs that never
+/// use `swarm` keep their current startup cost.
+///
+/// Which server gets started follows the dialed socket:
+///
+/// - Shared socket (no `--socket`): the long-lived daemon, exactly as
+///   `jcode server start` or a TUI launch would start it. An ephemeral server
+///   here would squat the path every later client uses and then vanish with
+///   this run.
+/// - Custom `--socket`: a server owned by this run. The caller asked for an
+///   isolated socket, so nobody else is waiting on it, and the run must not
+///   leave a daemon behind on a one-off path.
+fn register_on_demand_server_spawner_for_run(
+    provider_choice: ProviderChoice,
+    model: Option<String>,
+    provider_profile: Option<String>,
+) {
+    crate::server_spawn::register_on_demand_server_spawner(Box::new(move || {
+        let model = model.clone();
+        let provider_profile = provider_profile.clone();
+        Box::pin(async move {
+            let model = model.as_deref();
+            let provider_profile = provider_profile.as_deref();
+            if server::socket_path_is_custom() {
+                spawn_owned_server(&provider_choice, model, provider_profile).await
+            } else {
+                spawn_server(&provider_choice, model, provider_profile).await
+            }
+        })
+    }));
+}
+
+/// The `serve` subcommand argv for a spawned server of the given lifetime.
+///
+/// Split out so the contract with `Command::Serve` is testable without
+/// starting a process.
+fn serve_subcommand_args(lifetime: ServerLifetime, owner_pid: u32) -> Vec<String> {
+    let mut args = vec!["serve".to_string()];
+    if lifetime == ServerLifetime::OwnedByThisProcess {
+        args.push("--temporary-server".to_string());
+        args.push("--owner-pid".to_string());
+        args.push(owner_pid.to_string());
+    }
+    args
+}
+
+async fn spawn_server_with_lifetime(
+    provider_choice: &ProviderChoice,
+    model: Option<&str>,
+    provider_profile: Option<&str>,
+    executable: Option<std::path::PathBuf>,
+    lifetime: ServerLifetime,
 ) -> Result<()> {
     let socket_path = server::socket_path();
     if server_is_running_at(&socket_path).await {
@@ -1351,7 +1675,12 @@ async fn spawn_server_with_executable(
         return Ok(());
     }
 
-    if wait_for_existing_reload_server("server spawn").await {
+    // The reload marker describes the shared daemon's handoff. An owned server
+    // has no predecessor to wait for, and waiting on a marker written by the
+    // shared daemon would stall this run for the handoff timeout.
+    let awaits_reload_handoff = lifetime == ServerLifetime::Shared;
+
+    if awaits_reload_handoff && wait_for_existing_reload_server("server spawn").await {
         startup_profile::mark("server_ready");
         return Ok(());
     }
@@ -1364,13 +1693,19 @@ async fn spawn_server_with_executable(
         return Ok(());
     }
 
-    if wait_for_existing_reload_server("server spawn after lock").await {
+    if awaits_reload_handoff && wait_for_existing_reload_server("server spawn after lock").await {
         startup_profile::mark("server_ready");
         return Ok(());
     }
 
     startup_profile::mark("server_spawn_start");
-    output::stderr_info("Starting server...");
+    match lifetime {
+        ServerLifetime::Shared => output::stderr_info("Starting server..."),
+        ServerLifetime::OwnedByThisProcess => output::stderr_info(format!(
+            "Starting a temporary server on {} for this run...",
+            socket_path.display()
+        )),
+    }
     let client_requested_selfdev = selfdev::client_selfdev_requested();
     let exe = executable
         .or_else(|| {
@@ -1395,9 +1730,8 @@ async fn spawn_server_with_executable(
     if let Some(model) = model {
         cmd.arg("--model").arg(model);
     }
-    cmd.arg("serve")
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    cmd.args(serve_subcommand_args(lifetime, std::process::id()));
+    cmd.stdout(Stdio::null()).stderr(Stdio::piped());
 
     #[cfg(unix)]
     {
@@ -1456,6 +1790,20 @@ async fn spawn_server_with_executable(
     Ok(())
 }
 
+/// True when the shared server accepts a fresh connection and answers a ping.
+///
+/// A Ping is a one-shot control request, so sending it over the held keepalive
+/// connection would make the server close that connection after replying.
+/// Probe through a short-lived client instead.
+async fn keepalive_server_answers_ping() -> bool {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut probe = server::Client::connect().await?;
+        probe.ping().await
+    })
+    .await
+    .is_ok_and(|result| result.unwrap_or(false))
+}
+
 async fn run_server_keepalive(
     provider_choice: &ProviderChoice,
     model: Option<&str>,
@@ -1473,6 +1821,7 @@ async fn run_server_keepalive(
     });
     let mut client: Option<server::Client> = None;
     let mut first_attempt = true;
+    let mut unhealthy_server_hold_skip = false;
 
     loop {
         let delay = if first_attempt {
@@ -1487,25 +1836,28 @@ async fn run_server_keepalive(
             _ = &mut owner_closed => return Ok(()),
             _ = tokio::time::sleep(delay) => {
                 if client.is_some() {
-                    // A Ping is a one-shot control request, so sending it over
-                    // the held connection would make the server close that
-                    // connection after replying. Probe through a short-lived
-                    // client instead and leave the counted keepalive connected.
-                    let healthy = tokio::time::timeout(
-                        std::time::Duration::from_secs(5),
-                        async {
-                            let mut probe = server::Client::connect().await?;
-                            probe.ping().await
-                        },
-                    )
-                    .await
-                    .is_ok_and(|result| result.unwrap_or(false));
-                    if healthy {
+                    if keepalive_server_answers_ping().await {
                         continue;
                     }
+                    // Release the hold before anything else. A server that has
+                    // a listener but no longer answers must not be pinned: the
+                    // held connection is what kept such zombies alive for days
+                    // (issue #1887). Without it the server's idle exit can run.
                     client = None;
+                    unhealthy_server_hold_skip = true;
                 }
-                if spawn_server(provider_choice, model, provider_profile).await.is_ok()
+                if !server::has_live_listener(&server::socket_path()).await {
+                    unhealthy_server_hold_skip = false;
+                    if spawn_server(provider_choice, model, provider_profile).await.is_err() {
+                        continue;
+                    }
+                } else if unhealthy_server_hold_skip {
+                    // Give the unresponsive server one full interval with no
+                    // hold so it can idle-exit before we probe it again.
+                    unhealthy_server_hold_skip = false;
+                    continue;
+                }
+                if keepalive_server_answers_ping().await
                     && let Ok(connected) = server::Client::connect().await
                 {
                     client = Some(connected);

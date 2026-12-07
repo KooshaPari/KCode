@@ -78,12 +78,18 @@ impl ClipboardWatch {
 /// `From<bool>` keeps the many existing test seams (`|text| true`) working:
 /// they express an already-resolved copy or failure.
 #[derive(Debug)]
-pub(super) struct ClipboardCopy {
+pub(crate) struct ClipboardCopy {
     pub(super) outcome: CopyOutcome,
     pub(super) watch: Option<ClipboardWatch>,
 }
 
 impl ClipboardCopy {
+    /// True only when the copy was observed to succeed. An unconfirmed helper
+    /// is deliberately not a success, matching issue #231 semantics.
+    pub(crate) fn is_copied(&self) -> bool {
+        matches!(self.outcome, CopyOutcome::Copied)
+    }
+
     pub(super) fn copied() -> Self {
         Self {
             outcome: CopyOutcome::Copied,

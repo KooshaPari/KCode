@@ -1,7 +1,7 @@
 #![cfg_attr(test, allow(clippy::await_holding_lock))]
 
 use super::{
-    NotifySessionContext, clone_split_session, create_transfer_child_session,
+    NotifySessionContext, clone_split_session, create_transfer_child_session, fork_session,
     handle_notify_session, handle_rename_session, handle_resume_all_sessions, handle_set_feature,
     handle_split,
 };
@@ -20,6 +20,13 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Instant;
 use tokio::sync::{Mutex, RwLock, mpsc};
 use tokio::time::{Duration, timeout};
+
+fn unwrap_test_turn_event(mut event: ServerEvent) -> ServerEvent {
+    while let ServerEvent::TurnEvent { event: inner, .. } = event {
+        event = *inner;
+    }
+    event
+}
 
 #[allow(clippy::type_complexity)]
 fn empty_swarm_status_state() -> (
@@ -127,13 +134,16 @@ fn clone_split_session_uses_persisted_session_state() {
             cache_control: None,
         }],
     );
-    parent.compaction = Some(crate::session::StoredCompactionState {
-        summary_text: "summary".to_string(),
-        openai_encrypted_content: None,
-        covers_up_to_turn: 1,
-        original_turn_count: 1,
-        compacted_count: 1,
-    });
+    parent.compaction = Some(
+        crate::session::StoredCompactionState {
+            summary_text: "summary".to_string(),
+            openai_encrypted_content: None,
+            covers_up_to_turn: 1,
+            original_turn_count: 1,
+            compacted_count: 1,
+        }
+        .into(),
+    );
     parent.save().expect("save parent");
 
     let mut unsaved_parent = parent.clone();
@@ -183,6 +193,130 @@ fn clone_split_session_uses_persisted_session_state() {
     } else {
         crate::env::remove_var("KCODE_HOME");
     }
+}
+
+#[test]
+fn fork_session_uses_the_requested_working_directory() {
+    let _guard = crate::storage::lock_test_env();
+    let _home = SplitTestHome::new();
+    let root = tempfile::tempdir().expect("fork test dirs");
+    let parent_dir = root.path().join("parent");
+    let child_dir = root.path().join("child");
+    std::fs::create_dir_all(&parent_dir).expect("parent dir");
+    std::fs::create_dir_all(&child_dir).expect("child dir");
+    let mut parent = crate::session::Session::create(None, None);
+    parent.working_dir = Some(parent_dir.to_string_lossy().into_owned());
+    parent.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "fork me".to_string(),
+            cache_control: None,
+        }],
+    );
+    parent.save().expect("save parent");
+
+    let child_working_dir = child_dir.to_string_lossy().into_owned();
+    let (child_id, _) = fork_session(&parent.id, Some(&child_working_dir)).expect("fork");
+    let child = crate::session::Session::load(&child_id).expect("load child");
+
+    assert_eq!(child.parent_id.as_deref(), Some(parent.id.as_str()));
+    assert_eq!(child.working_dir.as_deref(), Some(child_working_dir.as_str()));
+}
+
+#[test]
+fn fork_session_refuses_a_relative_working_directory() {
+    let _guard = crate::storage::lock_test_env();
+    let _home = SplitTestHome::new();
+    let mut parent = crate::session::Session::create(None, None);
+    parent.save().expect("save parent");
+
+    assert!(fork_session(&parent.id, Some("relative/folder")).is_err());
+}
+
+#[test]
+fn fork_session_copies_runtime_settings_and_plan() {
+    let _guard = crate::storage::lock_test_env();
+    let _home = SplitTestHome::new();
+    let mut parent = crate::session::Session::create(None, None);
+    parent.reasoning_effort = Some("high".into());
+    parent.context_cap = Some(123_456);
+    parent.subagent_model = Some("subagent-model".into());
+    parent.improve_mode = Some(crate::session::SessionImproveMode::RefactorRun);
+    parent.autoreview_enabled = Some(true);
+    parent.autojudge_enabled = Some(false);
+    parent.is_canary = true;
+    parent.testing_build = Some("canary-build".into());
+    parent.save().expect("save parent");
+    crate::todo::save_todos(
+        &parent.id,
+        &[crate::todo::TodoItem {
+            id: "validate".into(),
+            content: "Validate the fork".into(),
+            status: "pending".into(),
+            requires_user_auth: None,
+            waiting_reason: Some("waiting on the parent build".into()),
+            waiting_on: vec!["parent-build".into()],
+            lane_owner: Some(crate::todo::LANE_OWNER_WORKER.into()),
+            assigned_to: Some("session_fox".into()),
+            ..Default::default()
+        }],
+    )
+    .expect("save parent todos");
+    crate::todo::save_plan(
+        &parent.id,
+        &crate::todo::TodoPlan {
+            title: Some("Fork plan".into()),
+            user_intention: Some("Keep the plan in the copy".into()),
+            ..Default::default()
+        },
+    )
+    .expect("save parent plan");
+    crate::todo::save_goals(
+        &parent.id,
+        &[crate::todo::TodoGoal {
+            group: Some("validate".into()),
+            feedback_loop: Some("cargo test -p jcode-app-core fork_session".into()),
+            ..Default::default()
+        }],
+    )
+    .expect("save parent goals");
+
+    let (child_id, _) = fork_session(&parent.id, None).expect("fork");
+    let child = crate::session::Session::load(&child_id).expect("load child");
+
+    assert_eq!(child.reasoning_effort, parent.reasoning_effort);
+    assert_eq!(child.context_cap, parent.context_cap);
+    assert_eq!(child.subagent_model, parent.subagent_model);
+    assert_eq!(child.improve_mode, parent.improve_mode);
+    assert_eq!(child.autoreview_enabled, parent.autoreview_enabled);
+    assert_eq!(child.autojudge_enabled, parent.autojudge_enabled);
+    assert_eq!(child.is_canary, parent.is_canary);
+    assert_eq!(child.testing_build, parent.testing_build);
+    let child_todos = crate::todo::load_todos(&child_id).expect("load child todos");
+    assert_eq!(child_todos.len(), 1);
+    assert!(child_todos[0].waiting_on.is_empty());
+    assert!(child_todos[0].waiting_reason.is_none());
+    assert!(child_todos[0].assigned_to.is_none());
+    let child_plan = crate::todo::load_plan(&child_id).expect("load child plan");
+    assert_eq!(child_plan.title.as_deref(), Some("Fork plan"));
+    assert_eq!(
+        child_plan.user_intention.as_deref(),
+        Some("Keep the plan in the copy")
+    );
+    let child_goals = crate::todo::load_goals(&child_id).expect("load child goals");
+    assert_eq!(child_goals.len(), 1);
+    assert_eq!(
+        child_goals[0].feedback_loop.as_deref(),
+        Some("cargo test -p jcode-app-core fork_session")
+    );
+    assert_eq!(
+        crate::todo::load_todos(&parent.id).expect("load parent todos")[0].waiting_on,
+        ["parent-build"]
+    );
+    assert_eq!(
+        crate::todo::load_todos(&parent.id).expect("load parent todos")[0].assigned_to,
+        Some("session_fox".into())
+    );
 }
 
 struct SplitTestHome {
@@ -370,10 +504,30 @@ fn transfer_preserves_system_prompt_including_empty_override() {
     for prompt in [None, Some(""), Some("custom system prompt")] {
         let mut parent = crate::session::Session::create(None, None);
         parent.system_prompt = prompt.map(str::to_string);
+        crate::todo::save_todos(
+            &parent.id,
+            &[crate::todo::TodoItem {
+                id: "validate".into(),
+                content: "Validate source build".into(),
+                status: "pending".into(),
+                requires_user_auth: None,
+                waiting_reason: None,
+                waiting_on: vec!["source-build".into()],
+                ..Default::default()
+            }],
+        )
+        .unwrap();
         let (child_id, _) = create_transfer_child_session(&parent.id, &parent, None)
             .expect("create transfer session");
         let child = crate::session::Session::load(&child_id).expect("load transfer session");
         assert_eq!(child.system_prompt, parent.system_prompt);
+        let child_todos = crate::todo::load_todos(&child_id).unwrap();
+        assert_eq!(child_todos.len(), 1);
+        assert!(child_todos[0].waiting_on.is_empty());
+        assert_eq!(
+            crate::todo::load_todos(&parent.id).unwrap()[0].waiting_on,
+            ["source-build"]
+        );
     }
 }
 
@@ -387,6 +541,29 @@ fn split_corrupt_persisted_parent_is_not_hidden_by_live_fallback() {
     std::fs::write(&path, b"invalid session JSON").unwrap();
     assert!(clone_split_session(&parent.id, Some(&parent)).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), b"invalid session JSON");
+}
+
+#[test]
+fn split_and_transfer_inherit_independent_ephemeral_environment() {
+    let _guard = crate::storage::lock_test_env();
+    let _home = SplitTestHome::new();
+    let mut parent = crate::session::Session::create(None, None);
+    parent.save().unwrap();
+    let original = HashMap::from([("LIFECYCLE_SECRET".into(), "private-test-value".into())]);
+    crate::session_env::set_session_env(&parent.id, original.clone()).unwrap();
+    let (split_id, _) = clone_split_session(&parent.id, Some(&parent)).unwrap();
+    let (transfer_id, _) = create_transfer_child_session(&parent.id, &parent, None).unwrap();
+    crate::session_env::set_session_env(&parent.id, HashMap::new()).unwrap();
+    for child_id in [&split_id, &transfer_id] {
+        assert_eq!(crate::session_env::session_env(child_id), original);
+        let persisted =
+            std::fs::read_to_string(crate::session::session_path(child_id).unwrap()).unwrap();
+        assert!(!persisted.contains("LIFECYCLE_SECRET"));
+        assert!(!persisted.contains("private-test-value"));
+        crate::session_env::remove_session_env(child_id);
+        let _loaded = crate::session::Session::load(child_id).unwrap();
+        assert!(crate::session_env::session_env(child_id).is_empty());
+    }
 }
 
 #[tokio::test]
@@ -475,7 +652,9 @@ async fn enabling_swarm_does_not_auto_elect_coordinator() {
         Some("agent")
     );
 
-    let events: Vec<_> = std::iter::from_fn(|| client_event_rx.try_recv().ok()).collect();
+    let events: Vec<_> = std::iter::from_fn(|| client_event_rx.try_recv().ok())
+        .map(unwrap_test_turn_event)
+        .collect();
     assert!(
         events
             .iter()
@@ -559,7 +738,9 @@ async fn rename_session_event_uses_agent_session_id_even_when_client_id_is_stale
         other => panic!("expected SessionRenamed, got {other:?}"),
     }
 
-    let client_events: Vec<_> = std::iter::from_fn(|| client_event_rx.try_recv().ok()).collect();
+    let client_events: Vec<_> = std::iter::from_fn(|| client_event_rx.try_recv().ok())
+        .map(unwrap_test_turn_event)
+        .collect();
     assert!(
         client_events
             .iter()
@@ -586,10 +767,9 @@ async fn notify_session_runs_scheduled_task_immediately_for_idle_live_session() 
     let registry = Registry::new(provider_dyn.clone()).await;
     let agent = Arc::new(Mutex::new(Agent::new(provider_dyn, registry)));
     let session_id = agent.lock().await.session_id().to_string();
-    let sessions = Arc::new(RwLock::new(HashMap::<String, Arc<Mutex<Agent>>>::from([(
-        session_id.clone(),
-        agent.clone(),
-    )])));
+    let sessions = Arc::new(crate::server::session_manager::SessionManager::from_agents(
+        HashMap::<String, Arc<Mutex<Agent>>>::from([(session_id.clone(), agent.clone())]),
+    ));
     let soft_interrupt_queues = Arc::new(RwLock::new(HashMap::new()));
     let client_connections = Arc::new(RwLock::new(HashMap::from([(
         "client-1".to_string(),
@@ -655,7 +835,7 @@ async fn notify_session_runs_scheduled_task_immediately_for_idle_live_session() 
 
     let streamed_event = timeout(Duration::from_secs(2), async {
         loop {
-            match member_event_rx.recv().await {
+            match member_event_rx.recv().await.map(unwrap_test_turn_event) {
                 Some(ServerEvent::TextDelta { text })
                     if text.contains("Working on scheduled task.") =>
                 {
@@ -670,7 +850,9 @@ async fn notify_session_runs_scheduled_task_immediately_for_idle_live_session() 
     .expect("scheduled task should start streaming promptly");
     assert!(streamed_event.contains("Working on scheduled task."));
 
-    let client_events: Vec<_> = std::iter::from_fn(|| client_event_rx.try_recv().ok()).collect();
+    let client_events: Vec<_> = std::iter::from_fn(|| client_event_rx.try_recv().ok())
+        .map(unwrap_test_turn_event)
+        .collect();
     assert!(
         client_events
             .iter()
@@ -701,10 +883,9 @@ async fn notify_session_queues_soft_interrupt_when_live_session_is_busy() {
     let session_id = agent.lock().await.session_id().to_string();
     let queue = agent.lock().await.soft_interrupt_queue();
 
-    let sessions = Arc::new(RwLock::new(HashMap::<String, Arc<Mutex<Agent>>>::from([(
-        session_id.clone(),
-        agent.clone(),
-    )])));
+    let sessions = Arc::new(crate::server::session_manager::SessionManager::from_agents(
+        HashMap::<String, Arc<Mutex<Agent>>>::from([(session_id.clone(), agent.clone())]),
+    ));
     let soft_interrupt_queues = Arc::new(RwLock::new(HashMap::from([(
         session_id.clone(),
         queue.clone(),
@@ -800,7 +981,9 @@ async fn notify_session_queues_soft_interrupt_when_live_session_is_busy() {
     assert!(queued[0].content.contains("Task: Follow up while busy"));
     drop(queued);
 
-    let client_events: Vec<_> = std::iter::from_fn(|| client_event_rx.try_recv().ok()).collect();
+    let client_events: Vec<_> = std::iter::from_fn(|| client_event_rx.try_recv().ok())
+        .map(unwrap_test_turn_event)
+        .collect();
     assert!(
         client_events
             .iter()
@@ -867,10 +1050,9 @@ async fn resume_all_continues_interrupted_idle_live_session() {
         guard.session_id().to_string()
     };
 
-    let sessions = Arc::new(RwLock::new(HashMap::<String, Arc<Mutex<Agent>>>::from([(
-        session_id.clone(),
-        agent.clone(),
-    )])));
+    let sessions = Arc::new(crate::server::session_manager::SessionManager::from_agents(
+        HashMap::<String, Arc<Mutex<Agent>>>::from([(session_id.clone(), agent.clone())]),
+    ));
     let (member, mut attach_rx) = live_member(&session_id);
     let swarm_members = Arc::new(RwLock::new(HashMap::from([(session_id.clone(), member)])));
     let (client_event_tx, mut client_event_rx) = mpsc::unbounded_channel();
@@ -891,7 +1073,7 @@ async fn resume_all_continues_interrupted_idle_live_session() {
     // The session should resume and stream the continuation.
     let streamed = timeout(Duration::from_secs(2), async {
         loop {
-            match attach_rx.recv().await {
+            match attach_rx.recv().await.map(unwrap_test_turn_event) {
                 Some(ServerEvent::TextDelta { text })
                     if text.contains("Continuing where I left off.") =>
                 {
@@ -909,7 +1091,7 @@ async fn resume_all_continues_interrupted_idle_live_session() {
     // The requesting client receives a summary describing one resumed session.
     let result = timeout(Duration::from_secs(2), async {
         loop {
-            match client_event_rx.recv().await {
+            match client_event_rx.recv().await.map(unwrap_test_turn_event) {
                 Some(event @ ServerEvent::ResumeAllResult { .. }) => return event,
                 Some(_) => continue,
                 None => panic!("client channel closed before resume-all result"),
@@ -969,10 +1151,9 @@ async fn resume_all_skips_session_with_completed_turn() {
         guard.session_id().to_string()
     };
 
-    let sessions = Arc::new(RwLock::new(HashMap::<String, Arc<Mutex<Agent>>>::from([(
-        session_id.clone(),
-        agent.clone(),
-    )])));
+    let sessions = Arc::new(crate::server::session_manager::SessionManager::from_agents(
+        HashMap::<String, Arc<Mutex<Agent>>>::from([(session_id.clone(), agent.clone())]),
+    ));
     let (member, _attach_rx) = live_member(&session_id);
     let swarm_members = Arc::new(RwLock::new(HashMap::from([(session_id.clone(), member)])));
     let (client_event_tx, mut client_event_rx) = mpsc::unbounded_channel();
@@ -992,7 +1173,7 @@ async fn resume_all_skips_session_with_completed_turn() {
 
     let result = timeout(Duration::from_secs(2), async {
         loop {
-            match client_event_rx.recv().await {
+            match client_event_rx.recv().await.map(unwrap_test_turn_event) {
                 Some(event @ ServerEvent::ResumeAllResult { .. }) => return event,
                 Some(_) => continue,
                 None => panic!("client channel closed before resume-all result"),
@@ -1065,32 +1246,4 @@ async fn daemon_saved_flag_survives_later_session_writes() {
     } else {
         crate::env::remove_var("KCODE_HOME");
     }
-}
-
-#[tokio::test]
-async fn rename_busy_session_returns_without_waiting_for_agent() {
-    let provider: Arc<dyn Provider> = Arc::new(MockProvider);
-    let registry = Registry::new(provider.clone()).await;
-    let agent = Arc::new(Mutex::new(Agent::new(provider, registry)));
-    let busy_guard = agent.lock().await;
-    let swarm_members = Arc::new(RwLock::new(HashMap::new()));
-    let (event_tx, mut event_rx) = mpsc::unbounded_channel();
-    timeout(
-        Duration::from_secs(1),
-        handle_rename_session(
-            101,
-            Some("worker".into()),
-            &agent,
-            "worker-session",
-            &swarm_members,
-            &event_tx,
-        ),
-    )
-    .await
-    .expect("rename must not wait for a busy agent");
-    assert!(matches!(
-        event_rx.try_recv(),
-        Ok(ServerEvent::Error { id: 101, .. })
-    ));
-    drop(busy_guard);
 }

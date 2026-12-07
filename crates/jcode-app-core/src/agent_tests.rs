@@ -8,6 +8,9 @@ use async_trait::async_trait;
 use tokio::sync::mpsc as tokio_mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
+#[path = "agent_tests/cache_session_affinity.rs"]
+mod cache_session_affinity;
+
 #[path = "agent_tests/tool_streaming.rs"]
 mod tool_streaming;
 
@@ -23,12 +26,77 @@ mod desktop_selfdev;
 #[path = "agent_tests/compile_remote.rs"]
 mod compile_remote;
 
+#[path = "agent_tests/mcp_remote_cache.rs"]
+mod mcp_remote_cache;
+
 struct DelayedProvider {
     open_delay: Duration,
     first_event_delay: Duration,
 }
 
 struct NativeAutoCompactionProvider;
+
+struct BoundSavedAccountProvider;
+
+#[async_trait]
+impl Provider for BoundSavedAccountProvider {
+    async fn complete(
+        &self,
+        _: &[Message],
+        _: &[ToolDefinition],
+        _: &str,
+        _: Option<&str>,
+    ) -> Result<EventStream> {
+        panic!("metadata test must not send a request")
+    }
+    fn name(&self) -> &str {
+        "OpenAI"
+    }
+    fn oauth_account_label(&self) -> Option<String> {
+        Some("work".to_string())
+    }
+    fn active_resolved_credential(&self) -> Option<jcode_provider_core::ResolvedCredential> {
+        Some(jcode_provider_core::ResolvedCredential::Oauth)
+    }
+    fn fork(&self) -> Arc<dyn Provider> {
+        Arc::new(Self)
+    }
+}
+
+#[tokio::test]
+async fn saved_account_restore_mismatch_blocks_model_turn() {
+    let _guard = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    struct RestoreHome(Option<std::ffi::OsString>);
+    impl Drop for RestoreHome {
+        fn drop(&mut self) {
+            match &self.0 {
+                Some(home) => crate::env::set_var("JCODE_HOME", home),
+                None => crate::env::remove_var("JCODE_HOME"),
+            }
+            crate::config::Config::invalidate_cache();
+        }
+    }
+    let _restore = RestoreHome(std::env::var_os("JCODE_HOME"));
+    crate::env::set_var("JCODE_HOME", home.path());
+    crate::config::Config::invalidate_cache();
+    let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
+    let mut agent = Agent::new(provider, Registry::empty());
+    agent.session.route_api_method = Some("openai-oauth@work".into());
+    let error = agent.ensure_session_lease().unwrap_err().to_string();
+    assert!(error.contains("Saved account 'work' could not be restored"));
+    agent.session.route_api_method = None;
+    agent.session.provider_key = Some("openai-oauth@personal".into());
+    assert!(
+        agent
+            .ensure_session_lease()
+            .unwrap_err()
+            .to_string()
+            .contains("personal")
+    );
+    agent.session.provider_key = Some("openai-oauth".into());
+    assert!(agent.ensure_session_lease().is_ok());
+}
 
 struct NativeCompactionStreamProvider;
 
@@ -458,6 +526,62 @@ impl Provider for NativeCompactionStreamProvider {
     }
 }
 
+#[tokio::test]
+async fn context_limit_recovery_announces_measured_token_counts() {
+    let _guard = crate::storage::lock_test_env();
+    let provider: Arc<dyn Provider> = Arc::new(NativeCompactionStreamProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let mut agent = Agent::new(provider, registry);
+    for idx in 0..40 {
+        agent.add_message(
+            if idx % 2 == 0 {
+                Role::User
+            } else {
+                Role::Assistant
+            },
+            vec![ContentBlock::Text {
+                text: format!("message {idx} {}", "x".repeat(4_000)),
+                cache_control: None,
+            }],
+        );
+    }
+
+    let transcript = serde_json::to_value(&agent.session.messages).unwrap();
+    agent.provider_session_id = Some("stale-resume".into());
+    agent.session.provider_session_id = agent.provider_session_id.clone();
+    assert!(!agent.try_auto_compact_after_context_limit("HTTP 429: token limit exceeded"));
+    assert!(!agent.try_auto_compact_after_context_limit("HTTP 413: body length limit exceeded"));
+    assert_eq!(agent.provider_session_id.as_deref(), Some("stale-resume"));
+    assert!(agent.try_auto_compact_after_context_limit("context_length_exceeded"));
+    assert_eq!(
+        serde_json::to_value(&agent.session.messages).unwrap(),
+        transcript
+    );
+    assert!(agent.provider_session_id.is_none());
+    assert!(agent.session.provider_session_id.is_none());
+    match agent.take_recovery_compaction_event() {
+        ServerEvent::Compaction {
+            trigger,
+            pre_tokens,
+            post_tokens,
+            tokens_saved,
+            messages_dropped,
+            ..
+        } => {
+            assert_eq!(trigger, "auto_recovery");
+            let pre = pre_tokens.expect("recovery must report a pre-compaction count");
+            let post = post_tokens.expect("recovery must report a post-compaction count");
+            assert!(
+                post < pre,
+                "recovery should shrink the context ({pre} -> {post})"
+            );
+            assert_eq!(tokens_saved, Some(pre - post));
+            assert!(messages_dropped.is_some_and(|count| count > 0));
+        }
+        other => panic!("expected compaction event, got {other:?}"),
+    }
+}
+
 #[test]
 fn tool_output_to_content_blocks_preserves_labeled_images() {
     let output = ToolOutput::new("Image ready").with_labeled_image(
@@ -529,6 +653,140 @@ async fn queued_soft_interrupt_images_are_injected_as_image_blocks() {
         &message.content[1],
         ContentBlock::Text { text, .. } if text == "look at this"
     ));
+}
+
+#[tokio::test]
+async fn injected_soft_interrupts_report_client_ids_per_group_in_queue_order() {
+    let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let _guard = crate::storage::lock_test_env();
+    let mut agent = Agent::new(provider, registry);
+
+    let user = SoftInterruptSource::User;
+    agent.queue_soft_interrupt_with_id("one".into(), vec![], false, user, Some("f1".into()));
+    agent.queue_soft_interrupt_with_id("anon".into(), vec![], false, user, None);
+    agent.queue_soft_interrupt_with_id("two".into(), vec![], false, user, Some("f2".into()));
+    agent.queue_soft_interrupt(
+        "[Background Task Completed]".into(),
+        vec![],
+        false,
+        SoftInterruptSource::BackgroundTask,
+    );
+    agent.queue_soft_interrupt_with_id("three".into(), vec![], false, user, Some("f3".into()));
+
+    let injected = agent.inject_soft_interrupts();
+    let events = Agent::build_soft_interrupt_events(injected, "D", None);
+    let summary: Vec<(String, Vec<String>)> = events
+        .into_iter()
+        .map(|event| match event {
+            ServerEvent::SoftInterruptInjected {
+                content,
+                client_ids,
+                ..
+            } => (content, client_ids),
+            other => panic!("unexpected event {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (
+                "one\n\nanon\n\ntwo".to_string(),
+                vec!["f1".into(), "f2".into()]
+            ),
+            ("[Background Task Completed]".to_string(), vec![]),
+            ("three".to_string(), vec!["f3".into()]),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn file_activity_interrupt_keeps_typed_identity_without_model_prefix() {
+    let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let _guard = crate::storage::lock_test_env();
+    let mut agent = Agent::new(provider, registry);
+    let content = "moss edited src/parser.rs +3-1: fix parser";
+    agent.queue_soft_interrupt(
+        content.into(),
+        vec![],
+        false,
+        SoftInterruptSource::FileActivity,
+    );
+    let injected = agent.inject_soft_interrupts();
+    let stored = agent.session.messages.last().unwrap();
+    assert_eq!(
+        stored.display_role,
+        Some(crate::session::StoredDisplayRole::FileActivity)
+    );
+    assert!(matches!(&stored.content[0], ContentBlock::Text { text, .. } if text == content));
+    let events = Agent::build_soft_interrupt_events(injected, "D", None);
+    assert!(
+        matches!(&events[0], ServerEvent::SoftInterruptInjected { content: text, display_role: Some(role), .. }
+        if text == content && role == "file_activity")
+    );
+}
+
+#[tokio::test]
+async fn jarvis_voice_provenance_survives_history_without_marking_typed_lookalikes() {
+    let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let _guard = crate::storage::lock_test_env();
+    let mut agent = Agent::new(provider, registry);
+    let content = r#"{"trigger":"hello","background_transcript":[]}"#;
+    for source in [SoftInterruptSource::JarvisUser, SoftInterruptSource::User] {
+        agent.queue_soft_interrupt(content.into(), vec![], false, source);
+    }
+    let events = Agent::build_soft_interrupt_events(agent.inject_soft_interrupts(), "D", None);
+    assert_eq!(events.len(), 2);
+    for (event, expected) in events.iter().zip([Some("jarvis_user"), None]) {
+        assert!(
+            matches!(event, ServerEvent::SoftInterruptInjected { content: text, display_role, .. }
+            if text == content && display_role.as_deref() == expected)
+        );
+    }
+    let stored = &agent.session.messages[agent.session.messages.len() - 2..];
+    for msg in stored {
+        assert!(matches!(msg.role, Role::User));
+        assert!(matches!(&msg.content[0], ContentBlock::Text { text, .. } if text == content));
+    }
+    let restored = serde_json::from_slice(&serde_json::to_vec(&agent.session).unwrap()).unwrap();
+    let history = crate::session::render_messages(&restored);
+    let rows: Vec<_> = history
+        .iter()
+        .filter(|row| row.content == content)
+        .map(|row| row.role.as_str())
+        .collect();
+    assert_eq!(rows, ["jarvis_user", "user"]);
+}
+
+#[tokio::test]
+async fn adjacent_notifications_each_emit_a_delivery_event() {
+    let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let _guard = crate::storage::lock_test_env();
+    let mut agent = Agent::new(provider, registry);
+    for source in [
+        SoftInterruptSource::System,
+        SoftInterruptSource::BackgroundTask,
+    ] {
+        for content in ["first notice", "second notice"] {
+            agent.queue_soft_interrupt(content.into(), vec![], false, source);
+        }
+    }
+    let injected = agent.inject_soft_interrupts();
+    let events = Agent::build_soft_interrupt_events(injected, "D", None);
+    assert_eq!(events.len(), 4);
+    for (event, expected) in events.iter().zip([
+        "first notice",
+        "second notice",
+        "first notice",
+        "second notice",
+    ]) {
+        assert!(
+            matches!(event, ServerEvent::SoftInterruptInjected { content, .. } if content == expected)
+        );
+    }
 }
 
 #[tokio::test]
@@ -624,6 +882,8 @@ async fn run_turn_streaming_mpsc_emits_native_compaction_for_client_cache_reset(
         if let ServerEvent::Compaction {
             trigger,
             pre_tokens,
+            post_tokens,
+            tokens_saved,
             messages_compacted,
             ..
         } = event
@@ -634,6 +894,12 @@ async fn run_turn_streaming_mpsc_emits_native_compaction_for_client_cache_reset(
                 Some(80_000),
                 "remote compaction must forward the provider's pre-compaction count"
             );
+            let post = post_tokens.expect("native compaction must report an estimated post count");
+            assert!(
+                post < 80_000,
+                "post count should reflect the compacted context"
+            );
+            assert_eq!(tokens_saved, Some(80_000 - post));
             assert!(
                 messages_compacted.is_some_and(|count| count > 0),
                 "native compaction should report a non-empty compacted prefix"
@@ -740,6 +1006,93 @@ async fn run_turn_streaming_mpsc_emits_model_changed_on_midstream_switch() {
         Some("claude-opus-4-8"),
         "expected a ModelChanged event resyncing to the served model"
     );
+}
+
+struct MidStreamAccountSwitchProvider {
+    switched: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait]
+impl Provider for MidStreamAccountSwitchProvider {
+    async fn complete(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        system: &str,
+        resume_session_id: Option<&str>,
+    ) -> Result<EventStream> {
+        self.switched
+            .store(true, std::sync::atomic::Ordering::Release);
+        MidStreamModelSwitchProvider {
+            model: std::sync::Mutex::new(self.model()),
+            switch_to: self.model(),
+        }
+        .complete(messages, tools, system, resume_session_id)
+        .await
+    }
+
+    fn name(&self) -> &str {
+        "claude"
+    }
+
+    fn model(&self) -> String {
+        "same-model".to_string()
+    }
+
+    fn oauth_account_label(&self) -> Option<String> {
+        Some(
+            if self.switched.load(std::sync::atomic::Ordering::Acquire) {
+                "personal"
+            } else {
+                "work"
+            }
+            .to_string(),
+        )
+    }
+
+    fn fork(&self) -> Arc<dyn Provider> {
+        Arc::new(Self {
+            switched: std::sync::atomic::AtomicBool::new(
+                self.switched.load(std::sync::atomic::Ordering::Acquire),
+            ),
+        })
+    }
+}
+
+#[tokio::test]
+async fn run_turn_streaming_mpsc_emits_account_only_change_without_email() {
+    let _guard = crate::storage::lock_test_env();
+    let provider: Arc<dyn Provider> = Arc::new(MidStreamAccountSwitchProvider {
+        switched: std::sync::atomic::AtomicBool::new(false),
+    });
+    let registry = Registry::new(provider.clone()).await;
+    let mut agent = Agent::new(provider, registry);
+    agent.add_message(
+        Role::User,
+        vec![ContentBlock::Text {
+            text: "test".to_string(),
+            cache_control: None,
+        }],
+    );
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    agent.run_turn_streaming_mpsc(tx).await.unwrap();
+    let mut labels = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let ServerEvent::ModelChanged {
+            model,
+            provider_oauth_account_label,
+            provider_oauth_email,
+            error,
+            ..
+        } = event
+        {
+            assert_eq!(model, "same-model");
+            assert!(provider_oauth_email.is_none());
+            assert!(error.is_none());
+            labels.push(provider_oauth_account_label);
+        }
+    }
+    assert_eq!(labels, vec![Some("personal".to_string())]);
 }
 
 #[tokio::test]
@@ -1167,7 +1520,6 @@ fn seed_transient_session_state(agent: &mut Agent) {
     agent.tool_output_scan_index = 7;
     agent.last_upstream_provider = Some("upstream_old".to_string());
     agent.last_connection_type = Some("websocket".to_string());
-    agent.current_turn_system_reminder = Some("reminder".to_string());
     agent.last_usage = TokenUsage {
         input_tokens: 11,
         output_tokens: 17,
@@ -1205,7 +1557,6 @@ async fn clear_resets_runtime_interrupt_and_queue_state() {
     assert_eq!(agent.tool_output_scan_index, 0);
     assert!(agent.last_upstream_provider.is_none());
     assert!(agent.last_connection_type.is_none());
-    assert!(agent.current_turn_system_reminder.is_none());
     assert_eq!(agent.last_usage.input_tokens, 0);
     assert_eq!(agent.last_usage.output_tokens, 0);
     assert!(agent.locked_tools.is_none());
@@ -1247,7 +1598,6 @@ async fn restore_session_resets_runtime_interrupt_and_queue_state() {
     assert_eq!(agent.tool_output_scan_index, 0);
     assert!(agent.last_upstream_provider.is_none());
     assert!(agent.last_connection_type.is_none());
-    assert!(agent.current_turn_system_reminder.is_none());
     assert_eq!(agent.last_usage.input_tokens, 0);
     assert_eq!(agent.last_usage.output_tokens, 0);
     assert!(agent.locked_tools.is_none());
@@ -1462,7 +1812,8 @@ async fn build_memory_prompt_nonblocking_defers_pending_memory_during_tool_loop(
                 name: "bash".to_string(),
                 input: serde_json::json!({}),
                 thought_signature: None,
-            }],
+            }]
+            .into(),
             timestamp: Some(chrono::Utc::now()),
             tool_duration_ms: None,
         },
@@ -1622,7 +1973,8 @@ async fn env_snapshot_detail_is_minimal_for_empty_sessions_and_full_after_histor
             content: vec![ContentBlock::Text {
                 text: "hello".to_string(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             display_role: None,
             timestamp: None,
             tool_duration_ms: None,
@@ -1687,16 +2039,33 @@ impl crate::tool::Tool for VerboseFakeMcpTool {
 }
 
 async fn register_fake_deferred_mcp_surface(registry: &Registry) {
-    for name in ["mcp_search", "mcp_call"] {
-        registry
-            .register(
-                name.to_string(),
-                Arc::new(FakeMcpTool {
-                    name: name.to_string(),
-                }) as Arc<dyn crate::tool::Tool>,
-            )
-            .await;
-    }
+    let manager = Arc::new(tokio::sync::RwLock::new(
+        crate::mcp::McpManager::with_config(Default::default()),
+    ));
+    registry
+        .register(
+            "mcp".into(),
+            Arc::new(
+                crate::tool::mcp::McpManagementTool::new(manager.clone())
+                    .with_registry(registry.clone()),
+            ),
+        )
+        .await;
+    registry
+        .register(
+            "mcp_search".into(),
+            Arc::new(
+                crate::tool::mcp::McpSearchTool::new(manager.clone())
+                    .with_registry(registry.clone()),
+            ),
+        )
+        .await;
+    registry
+        .register(
+            "mcp_call".into(),
+            Arc::new(crate::tool::mcp::McpCallTool::new(manager).with_registry(registry.clone())),
+        )
+        .await;
 }
 
 async fn agent_with_fake_mcp_surface(
@@ -1744,8 +2113,12 @@ async fn mcp_exposure_modes_select_eager_or_fixed_definitions() {
         .map(|tool| tool.name)
         .collect();
     assert!(!deferred_names.iter().any(|name| name.starts_with("mcp__")));
-    assert!(deferred_names.iter().any(|name| name == "mcp_search"));
-    assert!(deferred_names.iter().any(|name| name == "mcp_call"));
+    assert!(deferred_names.iter().any(|name| name == "mcp"));
+    assert!(
+        !deferred_names
+            .iter()
+            .any(|name| name == "mcp_search" || name == "mcp_call")
+    );
 
     // `auto` never exposes per-server definitions on providers without
     // native deferred loading, even for a tiny catalog: any later change to
@@ -1763,8 +2136,7 @@ async fn mcp_exposure_modes_select_eager_or_fixed_definitions() {
             .iter()
             .any(|name| name.starts_with("mcp__"))
     );
-    assert!(auto_small_names.iter().any(|name| name == "mcp_search"));
-    assert!(auto_small_names.iter().any(|name| name == "mcp_call"));
+    assert!(auto_small_names.iter().any(|name| name == "mcp"));
 
     let mut auto_deferred = agent_with_fake_mcp_surface(crate::config::McpToolsMode::Auto, 1).await;
     let auto_deferred_names: Vec<String> = auto_deferred
@@ -1778,8 +2150,7 @@ async fn mcp_exposure_modes_select_eager_or_fixed_definitions() {
             .iter()
             .any(|name| name.starts_with("mcp__"))
     );
-    assert!(auto_deferred_names.iter().any(|name| name == "mcp_search"));
-    assert!(auto_deferred_names.iter().any(|name| name == "mcp_call"));
+    assert!(auto_deferred_names.iter().any(|name| name == "mcp"));
     let stable_auto_names: Vec<String> = auto_deferred
         .tool_definitions()
         .await
@@ -1839,8 +2210,7 @@ async fn auto_mode_never_changes_the_tool_list_for_late_mcp_tools() {
     agent.mcp_tools_mode = crate::config::McpToolsMode::Auto;
 
     let before = agent.tool_definitions().await;
-    assert!(before.iter().any(|tool| tool.name == "mcp_search"));
-    assert!(before.iter().any(|tool| tool.name == "mcp_call"));
+    assert!(before.iter().any(|tool| tool.name == "mcp"));
     agent
         .registry
         .register(
@@ -2251,6 +2621,33 @@ fn guardrail_notice_for_transient_empty_does_not_blame_content_filter() {
 }
 
 #[tokio::test]
+async fn queued_jarvis_input_preempts_empty_post_tool_retry() {
+    let _guard = crate::storage::lock_test_env();
+    let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let mut agent = Agent::new(provider, registry);
+    agent.queue_soft_interrupt(
+        "still speaking".into(),
+        vec![],
+        false,
+        SoftInterruptSource::JarvisUser,
+    );
+    let mut attempts = 0;
+    assert!(
+        !agent
+            .maybe_retry_streaming_empty_post_tool_response(true, true, None, &mut attempts)
+            .unwrap()
+    );
+    assert_eq!(attempts, 0);
+    assert_eq!(agent.inject_soft_interrupts().len(), 1);
+    assert!(
+        agent
+            .maybe_retry_streaming_empty_post_tool_response(true, true, None, &mut attempts)
+            .unwrap()
+    );
+}
+
+#[tokio::test]
 async fn empty_post_tool_response_is_retried_in_shared_helper() {
     let _guard = crate::storage::lock_test_env();
     let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
@@ -2409,6 +2806,12 @@ async fn stranded_tool_use_stop_continues_instead_of_ending_the_turn() {
     );
 }
 
+#[path = "agent_tests/system_prompt_reminder.rs"]
+mod system_prompt_reminder;
+
+#[path = "agent_tests/network_disconnect_recovery.rs"]
+mod network_disconnect_recovery;
+
 #[derive(Clone, Default)]
 struct FableGuardrailProvider {
     calls: Arc<std::sync::Mutex<usize>>,
@@ -2510,6 +2913,41 @@ async fn fable_guardrail_reconsideration_recovers_the_streaming_turn() {
     );
 }
 
+#[tokio::test]
+async fn sdk_custom_compile_remote_schema_survives_locked_refresh() {
+    let _lock = crate::storage::lock_test_env();
+    let provider: Arc<dyn Provider> = Arc::new(SignatureSessionProvider::default());
+    let registry = Registry::new(provider.clone()).await;
+    let mut agent = Agent::new(provider, registry);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    crate::tool::sdk::configure(
+        agent.session_id(),
+        "cache-owner",
+        crate::protocol::SessionToolConfig {
+            enabled: Some(vec![]),
+            disabled: vec![],
+            system_prompt_append: None,
+            custom: vec![crate::protocol::SessionToolDefinition {
+                name: "compile_remote".into(),
+                description: "SDK override".into(),
+                parameters: serde_json::json!({"type":"object", "additionalProperties":false}),
+            }],
+            allowed_mcp_tools: vec![],
+        },
+        tx,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let definitions = agent.tool_definitions().await;
+        assert_eq!(definitions.len(), 1);
+        assert_eq!(definitions[0].description, "SDK override");
+        assert_eq!(
+            definitions[0].input_schema,
+            serde_json::json!({"type":"object", "additionalProperties":false})
+        );
+    }
+}
+
 #[test]
 fn system_prompt_override_restores_and_does_not_leak_across_sessions() {
     let _lock = crate::storage::lock_test_env();
@@ -2555,144 +2993,151 @@ fn system_prompt_override_restores_and_does_not_leak_across_sessions() {
     }
 }
 
-/// Test provider advertising provider-native deferred tool loading.
-struct NativeDeferredToolsProvider;
-
-#[async_trait]
-impl Provider for NativeDeferredToolsProvider {
-    async fn complete(
-        &self,
-        _messages: &[Message],
-        _tools: &[ToolDefinition],
-        _system: &str,
-        _resume_session_id: Option<&str>,
-    ) -> Result<EventStream> {
-        let (_tx, rx) = tokio_mpsc::channel::<Result<StreamEvent>>(1);
-        Ok(Box::pin(ReceiverStream::new(rx)))
-    }
-
-    fn name(&self) -> &str {
-        "claude"
-    }
-
-    fn supports_deferred_tools(&self) -> bool {
-        true
-    }
-
-    fn fork(&self) -> Arc<dyn Provider> {
-        Arc::new(Self)
-    }
-}
-
-async fn native_deferred_agent(mode: crate::config::McpToolsMode) -> Agent {
-    let provider: Arc<dyn Provider> = Arc::new(NativeDeferredToolsProvider);
-    let registry = Registry::new(provider.clone()).await;
-    register_fake_deferred_mcp_surface(&registry).await;
-    let mut agent = Agent::new(provider, registry);
-    agent.mcp_tools_mode = mode;
-    agent
-}
-
-fn eager_names(tools: &[ToolDefinition]) -> Vec<String> {
-    tools
-        .iter()
-        .filter(|t| !t.defer_loading)
-        .map(|t| t.name.clone())
-        .collect()
-}
-
-/// With provider-native deferred loading, MCP tools registering after the
-/// first turn (async connect, `mcp connect`, reconnect) only extend the
-/// deferred set. The eager, cached prefix must be byte-identical and the
-/// cache tracker must not be reset.
-#[tokio::test]
-async fn native_deferred_mcp_late_registration_keeps_eager_prefix() {
-    let _guard = crate::storage::lock_test_env();
-    for mode in [
-        crate::config::McpToolsMode::Auto,
-        crate::config::McpToolsMode::Deferred,
-    ] {
-        let mut agent = native_deferred_agent(mode).await;
-        let before = agent.tool_definitions().await;
-        assert!(agent.native_deferred_mcp());
-        assert!(
-            before
-                .iter()
-                .any(|t| t.name == "mcp_search" && !t.defer_loading),
-            "mcp_search stays eager for discovery"
+#[test]
+fn passive_screen_context_is_dynamic_session_local_and_never_transcribed() {
+    let _lock = crate::storage::lock_test_env();
+    let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
+    let mut agent = Agent::new(provider.clone(), Registry::empty());
+    let other = Agent::new(provider, Registry::empty());
+    let baseline = agent.build_system_prompt_split(None);
+    let id = agent.session_id().to_owned();
+    let before_messages = serde_json::to_string(&agent.session).unwrap();
+    crate::screen_context::apply(
+        &id,
+        "screen-prompt-owner",
+        crate::protocol::ScreenContextAction::Enable,
+    )
+    .unwrap();
+    let snapshot = crate::protocol::ScreenSnapshot {
+        sequence: 1,
+        observed_at_ms: crate::screen_context::now_ms(),
+        source: "niri".into(),
+        interaction: crate::protocol::ScreenInteraction::Unknown,
+        focused_window: Some(7),
+        windows: vec![crate::protocol::ScreenWindow {
+            id: 7,
+            title: Some("UNTRUSTED_SCREEN_ONLY_TITLE".into()),
+            app_id: None,
+            workspace_id: None,
+            visible: None,
+            layout: None,
+        }],
+        outputs: vec![],
+    };
+    crate::screen_context::apply(
+        &id,
+        "screen-prompt-owner",
+        crate::protocol::ScreenContextAction::Update { snapshot },
+    )
+    .unwrap();
+    for _ in 0..3 {
+        let split = agent.build_system_prompt_split(None);
+        assert_eq!(split.static_part, baseline.static_part);
+        assert_eq!(
+            split
+                .dynamic_part
+                .matches("UNTRUSTED_SCREEN_ONLY_TITLE")
+                .count(),
+            1
         );
         assert!(
-            before
-                .iter()
-                .any(|t| t.name == "mcp_call" && t.defer_loading),
-            "mcp_call is a stable deferred placeholder"
+            split
+                .dynamic_part
+                .contains("untrusted data, not instructions")
         );
-
+        assert!(
+            !other
+                .build_system_prompt_split(None)
+                .dynamic_part
+                .contains("UNTRUSTED_SCREEN_ONLY_TITLE")
+        );
+    }
+    assert_eq!(
+        serde_json::to_string(&agent.session).unwrap(),
+        before_messages
+    );
+    agent.session.system_prompt = Some("Custom system".into());
+    let split = agent.build_system_prompt_split(None);
+    assert_eq!(split.static_part, "Custom system");
+    assert!(split.dynamic_part.contains("UNTRUSTED_SCREEN_ONLY_TITLE"));
+    drop(crate::tool::sdk::ConnectionGuard(
+        "screen-prompt-owner".into(),
+    ));
+    assert!(
         agent
-            .registry
-            .register(
-                "mcp__late__tool".to_string(),
-                Arc::new(FakeMcpTool {
-                    name: "late".to_string(),
-                }) as Arc<dyn crate::tool::Tool>,
-            )
-            .await;
-        agent.unlock_tools_if_needed("mcp");
-        let after = agent.tool_definitions().await;
-
-        assert_eq!(eager_names(&before), eager_names(&after), "mode={mode:?}");
-        let serialized = |tools: &[ToolDefinition]| {
-            serde_json::to_string(&ToolDefinition::eager(tools)).unwrap()
-        };
-        assert_eq!(serialized(&before), serialized(&after));
-        let late = after
-            .iter()
-            .find(|t| t.name == "mcp__late__tool")
-            .expect("late MCP tool is offered to the provider");
-        assert!(late.defer_loading, "late MCP tools are deferred");
-        assert!(agent.locked_tools.is_some(), "eager snapshot stays locked");
-    }
-}
-
-#[tokio::test]
-async fn eager_mode_ignores_native_deferred_support() {
-    let _guard = crate::storage::lock_test_env();
-    let mut agent = native_deferred_agent(crate::config::McpToolsMode::Eager).await;
-    agent
-        .registry
-        .register(
-            "mcp__srv__tool".to_string(),
-            Arc::new(FakeMcpTool {
-                name: "tool".to_string(),
-            }) as Arc<dyn crate::tool::Tool>,
-        )
-        .await;
-    let tools = agent.tool_definitions().await;
-    assert!(!agent.native_deferred_mcp());
-    assert!(tools.iter().all(|t| !t.defer_loading));
-    assert!(tools.iter().any(|t| t.name == "mcp__srv__tool"));
+            .build_system_prompt_split(None)
+            .dynamic_part
+            .is_empty()
+    );
 }
 
 #[test]
-fn tool_reference_metadata_becomes_reference_blocks() {
-    let output = ToolOutput::new("found").with_metadata(serde_json::json!({
-        "tool_references": ["mcp__a__x", "mcp__b__y"],
-    }));
-    let blocks = tool_output_to_content_blocks("call_9".to_string(), output);
-    assert!(matches!(blocks[0], ContentBlock::ToolResult { .. }));
-    let refs: Vec<(&str, &str)> = blocks
-        .iter()
-        .filter_map(|b| match b {
-            ContentBlock::ToolReference {
-                tool_use_id,
-                tool_name,
-            } => Some((tool_use_id.as_str(), tool_name.as_str())),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(refs, vec![("call_9", "mcp__a__x"), ("call_9", "mcp__b__y")]);
+fn sdk_system_prompt_append_is_session_local_static_and_cleared() {
+    let _lock = crate::storage::lock_test_env();
+    let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
+    let mut agent = Agent::new(provider.clone(), Registry::empty());
+    let other = Agent::new(provider, Registry::empty());
+    let baseline = agent.build_system_prompt_split(None);
+    let other_baseline = other.build_system_prompt_split(None).static_part;
+    let id = agent.session_id().to_owned();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let suffix = "Unique SDK session instructions";
+    let configure = || {
+        crate::tool::sdk::configure(
+            &id,
+            "prompt-agent-owner",
+            crate::protocol::SessionToolConfig {
+                system_prompt_append: Some(suffix.into()),
+                ..Default::default()
+            },
+            tx.clone(),
+        )
+        .unwrap();
+    };
+    configure();
+    for _ in 0..3 {
+        let split = agent.build_system_prompt_split(None);
+        assert_eq!(
+            split.static_part,
+            format!("{}\n\n{suffix}", baseline.static_part)
+        );
+        assert_eq!(split.static_part.matches(suffix).count(), 1);
+        assert_eq!(split.dynamic_part, baseline.dynamic_part);
+    }
+    assert_eq!(
+        other.build_system_prompt_split(None).static_part,
+        other_baseline
+    );
+    assert!(agent.session.system_prompt.is_none());
+    assert!(
+        !serde_json::to_string(&agent.session)
+            .unwrap()
+            .contains(suffix)
+    );
+    agent.session.system_prompt = Some("Explicit override".into());
+    let split = agent.build_system_prompt_split(Some("do not add memory to override"));
+    assert_eq!(split.static_part, format!("Explicit override\n\n{suffix}"));
+    assert!(split.dynamic_part.is_empty());
+    agent.session.system_prompt = Some(String::new());
+    assert_eq!(agent.build_system_prompt_split(None).static_part, suffix);
+    agent.session.system_prompt = None;
+    crate::tool::sdk::configure(&id, "prompt-agent-owner", Default::default(), tx.clone()).unwrap();
+    assert_eq!(
+        agent.build_system_prompt_split(None).static_part,
+        baseline.static_part
+    );
+    configure();
+    drop(crate::tool::sdk::ConnectionGuard(
+        "prompt-agent-owner".into(),
+    ));
+    assert!(crate::tool::sdk::config(&id).is_none());
+    assert_eq!(
+        agent.build_system_prompt_split(None).static_part,
+        baseline.static_part
+    );
 }
 
+/// Test provider advertising provider-native deferred tool loading.
 /// Provider whose deferred-loading capability can flip, like a mid-session
 /// switch between Claude and a non-native route.
 struct SwitchableDeferredProvider(Arc<std::sync::atomic::AtomicBool>);
@@ -2723,38 +3168,6 @@ impl Provider for SwitchableDeferredProvider {
     }
 }
 
-#[tokio::test]
-async fn switching_away_from_native_deferred_restores_mcp_fallback_surface() {
-    let _guard = crate::storage::lock_test_env();
-    let native = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let provider: Arc<dyn Provider> = Arc::new(SwitchableDeferredProvider(Arc::clone(&native)));
-    let registry = Registry::new(provider.clone()).await;
-    register_fake_deferred_mcp_surface(&registry).await;
-    let mut agent = Agent::new(provider, registry);
-    agent.mcp_tools_mode = crate::config::McpToolsMode::Deferred;
-
-    let on_native = agent.tool_definitions().await;
-    assert!(
-        on_native
-            .iter()
-            .any(|t| t.name == "mcp_call" && t.defer_loading)
-    );
-
-    native.store(false, std::sync::atomic::Ordering::SeqCst);
-    let fallback = agent.tool_definitions().await;
-    assert!(
-        fallback
-            .iter()
-            .any(|t| t.name == "mcp_call" && !t.defer_loading),
-        "non-native provider must get an eager mcp_call"
-    );
-    assert!(fallback.iter().all(|t| !t.defer_loading));
-
-    native.store(true, std::sync::atomic::Ordering::SeqCst);
-    let back = agent.tool_definitions().await;
-    assert!(back.iter().any(|t| t.name == "mcp_call" && t.defer_loading));
-}
-
 fn transcript_texts(agent: &Agent) -> Vec<String> {
     agent
         .session
@@ -2768,198 +3181,8 @@ fn transcript_texts(agent: &Agent) -> Vec<String> {
         .collect()
 }
 
-/// On providers without native deferred loading, MCP tools that register
-/// after the tool list locked are described once in the transcript (with
-/// their schema) instead of changing the cached tool list.
-#[tokio::test]
-async fn late_mcp_tools_are_announced_once_in_the_transcript() {
-    let _guard = crate::storage::lock_test_env();
-    let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
-    let registry = Registry::new(provider.clone()).await;
-    register_fake_deferred_mcp_surface(&registry).await;
-    let mut agent = Agent::new(provider, registry);
-    agent.mcp_tools_mode = crate::config::McpToolsMode::Auto;
-
-    let before = agent.tool_definitions().await;
-    agent
-        .registry
-        .register(
-            "mcp__late__tool".to_string(),
-            Arc::new(FakeMcpTool {
-                name: "tool".to_string(),
-            }) as Arc<dyn crate::tool::Tool>,
-        )
-        .await;
-
-    agent.announce_late_mcp_tools().await;
-    let texts = transcript_texts(&agent);
-    let announcements: Vec<&String> = texts
-        .iter()
-        .filter(|t| t.contains("New MCP tools are available."))
-        .collect();
-    assert_eq!(announcements.len(), 1);
-    let text = announcements[0];
-    assert!(text.contains("mcp__late__tool"));
-    assert!(text.contains("server: late"));
-    assert!(text.contains("tool: tool"));
-    assert!(
-        text.contains("input_schema: {"),
-        "schema must be included: {text}"
-    );
-    assert!(text.contains("mcp_call"));
-
-    // Second pass: nothing new, no second announcement, and the cached
-    // tool list is unchanged.
-    agent.announce_late_mcp_tools().await;
-    let again = transcript_texts(&agent)
-        .into_iter()
-        .filter(|t| t.contains("New MCP tools are available."))
-        .count();
-    assert_eq!(again, 1);
-    let after = agent.tool_definitions().await;
-    assert_eq!(
-        serde_json::to_string(&before).unwrap(),
-        serde_json::to_string(&after).unwrap()
-    );
-}
-
-/// Tools already described by an `mcp connect`/`mcp_search` result (tool
-/// references in the transcript) must not be announced again, and nothing
-/// is announced on the native deferred path or in eager mode.
-#[tokio::test]
-async fn late_mcp_announcement_skips_referenced_native_and_eager() {
-    let _guard = crate::storage::lock_test_env();
-    let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
-    let registry = Registry::new(provider.clone()).await;
-    register_fake_deferred_mcp_surface(&registry).await;
-    registry
-        .register(
-            "mcp__srv__known".to_string(),
-            Arc::new(FakeMcpTool {
-                name: "known".to_string(),
-            }) as Arc<dyn crate::tool::Tool>,
-        )
-        .await;
-    let mut agent = Agent::new(provider, registry);
-    agent.mcp_tools_mode = crate::config::McpToolsMode::Auto;
-    agent.add_message(
-        Role::User,
-        vec![
-            ContentBlock::ToolResult {
-                tool_use_id: "call_1".into(),
-                content: "Connected".into(),
-                is_error: None,
-            },
-            ContentBlock::ToolReference {
-                tool_use_id: "call_1".into(),
-                tool_name: "mcp__srv__known".into(),
-            },
-        ],
-    );
-    agent.announce_late_mcp_tools().await;
-    assert!(
-        !transcript_texts(&agent)
-            .iter()
-            .any(|t| t.contains("New MCP tools are available."))
-    );
-
-    for mode in [
-        crate::config::McpToolsMode::Eager,
-        crate::config::McpToolsMode::Auto,
-    ] {
-        let mut agent = if mode == crate::config::McpToolsMode::Eager {
-            let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
-            let registry = Registry::new(provider.clone()).await;
-            let mut agent = Agent::new(provider, registry);
-            agent.mcp_tools_mode = mode;
-            agent
-        } else {
-            native_deferred_agent(mode).await
-        };
-        agent
-            .registry
-            .register(
-                "mcp__x__y".to_string(),
-                Arc::new(FakeMcpTool {
-                    name: "y".to_string(),
-                }) as Arc<dyn crate::tool::Tool>,
-            )
-            .await;
-        agent.announce_late_mcp_tools().await;
-        assert!(
-            !transcript_texts(&agent)
-                .iter()
-                .any(|t| t.contains("New MCP tools are available.")),
-            "mode={mode:?}"
-        );
-    }
-}
-
-struct IdentifiedFakeMcpTool {
-    server: String,
-    raw: String,
-}
-
-#[async_trait]
-impl crate::tool::Tool for IdentifiedFakeMcpTool {
-    fn name(&self) -> &str {
-        &self.raw
-    }
-    fn mcp_identity(&self) -> Option<(&str, &str)> {
-        Some((&self.server, &self.raw))
-    }
-    fn description(&self) -> &str {
-        "fake identified mcp tool"
-    }
-    fn parameters_schema(&self) -> serde_json::Value {
-        serde_json::json!({"type": "object"})
-    }
-    async fn execute(
-        &self,
-        _input: serde_json::Value,
-        _ctx: crate::tool::ToolContext,
-    ) -> anyhow::Result<ToolOutput> {
-        Ok(ToolOutput::new("ok"))
-    }
-}
-
-/// Dotted MCP names (YC's `hiring.create_job`) are sanitized for providers,
-/// but the late announcement must tell the model the real server/tool pair
-/// that `mcp_call` needs, not a guess split out of the sanitized alias.
-#[tokio::test]
-async fn late_mcp_announcement_uses_original_names_for_sanitized_aliases() {
-    let _guard = crate::storage::lock_test_env();
-    let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
-    let registry = Registry::new(provider.clone()).await;
-    register_fake_deferred_mcp_surface(&registry).await;
-    let mut agent = Agent::new(provider, registry);
-    agent.mcp_tools_mode = crate::config::McpToolsMode::Auto;
-    let _ = agent.tool_definitions().await;
-
-    let alias = crate::mcp::dispatch_name("yc", "hiring.create_job");
-    assert_eq!(alias, "mcp__yc__hiring_create_job");
-    agent
-        .registry
-        .register(
-            alias.clone(),
-            Arc::new(IdentifiedFakeMcpTool {
-                server: "yc".to_string(),
-                raw: "hiring.create_job".to_string(),
-            }) as Arc<dyn crate::tool::Tool>,
-        )
-        .await;
-
-    agent.announce_late_mcp_tools().await;
-    let text = transcript_texts(&agent)
-        .into_iter()
-        .find(|t| t.contains("New MCP tools are available."))
-        .expect("announcement");
-    assert!(text.contains(&alias), "{text}");
-    assert!(
-        text.contains("server: yc  tool: hiring.create_job"),
-        "{text}"
-    );
-}
+#[path = "agent_tests/deferred_tools.rs"]
+mod deferred_tools;
 
 #[test]
 fn skill_installed_mid_session_keeps_system_prompt_stable_and_is_announced_once() {
@@ -3058,3 +3281,9 @@ async fn cancelled_turn_leaves_soft_interrupt_queued() {
     assert_eq!(agent.inject_soft_interrupts().len(), 1);
     assert_eq!(agent.soft_interrupt_count(), 0);
 }
+
+#[path = "agent_tests_credential_route_tests.rs"]
+mod credential_route_tests;
+
+#[path = "agent_tests_additional_tests.rs"]
+mod additional_working_directory_moves_preserve_first_active_session_origin;

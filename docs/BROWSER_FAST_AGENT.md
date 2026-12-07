@@ -56,6 +56,65 @@ or switch your main coding model.
   180-second wall-clock budget. `timeout_ms` controls individual operations,
   defaults to 20,000, and is clamped to 1 through 60,000 milliseconds and the
   remaining total budget.
+Handoff is disabled by default. Opt in with `browser_handoff = true` under
+`[tools]` in `~/.jcode/config.toml`, or `JCODE_BROWSER_HANDOFF=1`.
+`JCODE_BROWSER_HANDOFF=0` disables it, and the legacy
+`JCODE_BROWSER_HANDOFF_DISABLED=1` kill switch overrides any opt-in.
+When disabled, handoff and its arguments are omitted from the tool schema and
+handoff calls are rejected before browser setup. Direct actions remain available.
+When enabled, the tool instructions prefer handoff for browser tasks.
+The implementation lives in the shared
+runtime, so Desktop and the TUI use the same controller.
+
+## Setup
+
+Check `browser` with `action: "status"` first and run setup only if not ready.
+Sign in with `jcode account login` for subscription access. The browser client
+prefers the Jcode subscription credential, verifies the live `/v1/me`
+`browser_jev` capability, then sends bounded choice requests to `/v1/decisions`.
+This requires the gateway browser rollout and its upstream service configuration.
+A saved login alone is not proof of entitlement or deployed support.
+
+`JCODE_BROWSER_JEV_PROVIDER` can explicitly select `jcode`, `openrouter`,
+`typesafe`, or `aimlapi`. Its default is `auto`: Jcode, then OpenRouter, TypeSafe,
+and AI/ML API, choosing the first configured credential. This setting is separate
+from memory's Jev provider. An entitlement, billing, or network error never
+silently switches to a personal paid key. Direct browser actions remain available.
+
+For OpenRouter BYOK, connect using `jcode login openrouter`. Credentials remain
+bound to the selected provider, never the shared OpenAI-compatible credential.
+The OpenRouter route uses `POST https://openrouter.ai/api/alpha/decisions`, not
+chat completions, and uses that key's credits and cap. Jcode does not buy credits
+or switch your main coding model.
+
+## Interface and control boundary
+
+```json
+{
+  "action": "handoff",
+  "tab_id": 301,
+  "window_id": 710,
+  "frame_id": 0,
+  "goal": "Open Documentation, then Browser controls. Finish when the verification message is visible.",
+  "max_steps": 8,
+  "confidence_threshold": 0.8,
+  "text_values": [],
+  "candidates": []
+}
+```
+
+- `tab_id` and a nonempty `goal` are required. Frame 0 is the default.
+  `window_id`, when supplied, is checked against the selected tab.
+- `max_steps` defaults to 40 and must be 1 through 100. The controller has a
+  600-second wall-clock budget. `timeout_ms` controls individual operations,
+  defaults to 20,000, and is clamped to 1 through 60,000 milliseconds and the
+  remaining total budget. Read-only observation reconnect retries have an
+  additional eight-second cap (or the smaller `timeout_ms`). Post-action
+  navigation settling also retains its internal eight-second cap. A larger
+  `timeout_ms` does not extend these caps. If reconnecting fails, handback
+  preserves the last connection error. Blank or restricted pages may have no
+  content script: navigate to a supported page before handing off. Only a
+  dispatched action failure carries the in-flight action warning.
 - `confidence_threshold` defaults to 0.8. The transport validates the typed
   choice, offered IDs, probability distribution, and confidence. It uses the
   lower of the selected probability and reported confidence.

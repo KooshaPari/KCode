@@ -34,6 +34,8 @@ impl ServerEvent {
             server_git_hash: identity.git_hash,
             server_pid: identity.pid,
             server_binary_sha256: identity.binary_sha256,
+            user_connected_session_ids: None,
+            user_connected_session_dirs: None,
         }
     }
 
@@ -51,5 +53,23 @@ impl ServerEvent {
             capabilities,
             DaemonIdentity::default(),
         )
+    }
+
+    /// Attach connection-presence metadata to a pong built by a constructor.
+    pub fn with_user_connected_sessions(
+        mut self,
+        user_connected_session_ids: Option<Vec<String>>,
+        user_connected_session_dirs: Option<std::collections::BTreeMap<String, String>>,
+    ) -> Self {
+        if let Self::Pong {
+            user_connected_session_ids: ids,
+            user_connected_session_dirs: dirs,
+            ..
+        } = &mut self
+        {
+            *ids = user_connected_session_ids;
+            *dirs = user_connected_session_dirs;
+        }
+        self
     }
 }

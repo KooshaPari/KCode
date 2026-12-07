@@ -430,6 +430,7 @@ pub struct ToggleKeys {
     pub diagram_pane_visibility: ToggleBinding,
     pub typing_scroll_lock: ToggleBinding,
     pub diff_mode_cycle: ToggleBinding,
+    pub commit_log: ToggleBinding,
     pub info_widget: ToggleBinding,
     pub todo_card: ToggleBinding,
     pub swarm_panel_focus: ToggleBinding,
@@ -457,6 +458,7 @@ pub fn load_toggle_keys() -> ToggleKeys {
         ),
         typing_scroll_lock: ToggleBinding::load(&cfg.keybindings.typing_scroll_lock_toggle, 's'),
         diff_mode_cycle: ToggleBinding::load(&cfg.keybindings.diff_mode_cycle, 'g'),
+        commit_log: ToggleBinding::load(&cfg.keybindings.commit_log, 'g'),
         info_widget: ToggleBinding::load(&cfg.keybindings.info_widget_toggle, 'i'),
         todo_card: ToggleBinding::load(&cfg.keybindings.todo_card_toggle, 'x'),
         swarm_panel_focus: ToggleBinding::load_with_default(
@@ -512,19 +514,6 @@ pub(crate) fn swarm_page_hint() -> String {
         alt_chord_lower("↑/↓"),
         alt_chord_lower("o"),
     )
-}
-
-/// Human-friendly label for the configured swarm-panel focus chord (e.g.
-/// "Alt+N"), used in the inline swarm strip's enter-controls hint.
-pub(crate) fn swarm_panel_focus_key_label() -> String {
-    let cfg = config();
-    let default = swarm_panel_focus_default();
-    let default_label = format_binding(&default);
-    let (binding, _) = parse_optional(&cfg.keybindings.swarm_panel_focus, default, &default_label);
-    match binding {
-        Some(b) => format_binding(&b),
-        None => default_label,
-    }
 }
 
 /// Human-friendly label for the configured todo-card toggle chord (e.g.
