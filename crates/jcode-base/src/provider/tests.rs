@@ -1218,6 +1218,10 @@ fn jcode_subscription_model_prefix_parses_explicit_specs() {
         super::jcode_subscription_model_prefix("jcode-subscription: gpt-5.5 "),
         Some("gpt-5.5")
     );
+    assert_eq!(
+        super::jcode_subscription_model_prefix("kcode-subscription: gpt-5.5 "),
+        Some("gpt-5.5")
+    );
     assert_eq!(super::jcode_subscription_model_prefix("jcode:"), None);
     assert_eq!(super::jcode_subscription_model_prefix("gpt-5.5"), None);
     assert_eq!(
@@ -1275,22 +1279,4 @@ fn stale_credential_route_fallback_follows_runtime_pin_or_drops_to_auto() {
         assert!(stale_credential_route_fallback("claude-sonnet-5").is_none());
         assert!(stale_credential_route_fallback("openrouter:z-ai/glm-5.2@Novita").is_none());
     });
-}
-
-#[test]
-fn jcode_subscription_model_prefix_parses_explicit_specs() {
-    assert_eq!(
-        super::jcode_subscription_model_prefix("jcode:gpt-5.5"),
-        Some("gpt-5.5")
-    );
-    assert_eq!(
-        super::jcode_subscription_model_prefix("kcode-subscription: gpt-5.5 "),
-        Some("gpt-5.5")
-    );
-    assert_eq!(super::jcode_subscription_model_prefix("jcode:"), None);
-    assert_eq!(super::jcode_subscription_model_prefix("gpt-5.5"), None);
-    assert_eq!(
-        super::jcode_subscription_model_prefix("openai:gpt-5.5"),
-        None
-    );
 }

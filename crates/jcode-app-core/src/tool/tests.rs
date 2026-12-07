@@ -82,7 +82,6 @@ async fn register_empty_mcp_tools(registry: &Registry, working_dir: &std::path::
 }
 
 #[tokio::test]
-#[tokio::test]
 async fn mcp_list_remains_available_while_background_connect_is_handshaking() {
     let _env_lock = crate::storage::lock_test_env();
     let home = tempfile::tempdir().expect("create isolated KCODE_HOME");

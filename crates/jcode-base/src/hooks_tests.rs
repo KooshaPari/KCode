@@ -548,7 +548,7 @@ fn observer_dispatch_runs_each_configured_command() {
 #[tokio::test]
 async fn concurrent_client_terminal_environments_remain_isolated() {
     async fn pane_id(env: Vec<(String, String)>) -> Option<String> {
-        with_client_terminal_env(env, async {
+        with_client_terminal_env(Some(env), async {
             let event = HookEvent::new("session_start");
             let command = build_hook_process("hook", &event).unwrap();
             command.get_envs().find_map(|(key, value)| {
@@ -589,10 +589,10 @@ async fn hook_process_replaces_daemon_terminal_env_with_client_snapshot() {
     let run_for_pane = |tmux: &'static str, herdr: &'static str| {
         let script = script.clone();
         with_client_terminal_env(
-            vec![
+            Some(vec![
                 ("TMUX_PANE".to_string(), tmux.to_string()),
                 ("HERDR_PANE_ID".to_string(), herdr.to_string()),
-            ],
+            ]),
             async move {
                 tokio::task::yield_now().await;
                 build_hook_process(&script.to_string_lossy(), &HookEvent::new("turn_start"))

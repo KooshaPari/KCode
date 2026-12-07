@@ -66,7 +66,7 @@ pub(super) async fn reconcile_processing_completions(
 
 pub(super) async fn record_processing_completion(
     done_session: Option<&str>,
-    result: Result<()>,
+    result: anyhow::Result<()>,
     completion_report: Option<String>,
     swarm: &SwarmStatusRefs<'_>,
 ) {
@@ -631,7 +631,8 @@ pub(super) async fn cancel_processing_message(
         session_control.reset_cancel_if_epoch(cancel_epoch);
         *state.task = None;
         *state.client_is_processing = false;
-        if let Some(session_id) = state.session_id.take() {
+        let taken_session: Option<String> = state.session_id.take();
+        if let Some(session_id) = taken_session {
             update_member_status(
                 &session_id,
                 "stopped",

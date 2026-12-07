@@ -28,12 +28,6 @@ const MACOS_NOTIFICATION_BUNDLE_ID: &str = "com.kcode.notifications";
 /// `com.kcode.app` is the original `kcode.app`, `com.kcode.launcher` the later
 /// `kcode.app` Terminal launcher.
 const LEGACY_LAUNCHER_BUNDLE_IDS: &[&str] = &["com.kcode.app", "com.kcode.launcher"];
-const MACOS_NOTIFICATION_BUNDLE_ID: &str = "com.jcode.notifications";
-
-/// Bundle identifiers of CLI-generated launchers that must be removed.
-/// `com.jcode.app` is the original `jcode.app`, `com.jcode.launcher` the later
-/// `Jcode.app` Terminal launcher.
-const LEGACY_LAUNCHER_BUNDLE_IDS: &[&str] = &["com.jcode.app", "com.jcode.launcher"];
 
 pub(super) fn should_refresh_macos_app_launcher(state: &SetupHintsState) -> bool {
     let (Ok(broker_dir), Ok(applications)) =

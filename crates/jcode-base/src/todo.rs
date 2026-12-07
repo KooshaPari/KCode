@@ -350,7 +350,7 @@ mod tests {
             TODO_CLOSED_FEEDBACK_LOOP_CONTINUATION_MESSAGE
         ));
         assert!(is_auto_poke_message(
-            LEGACY_TODO_ALIGNMENT_CONTINUATION_MESSAGE
+            "Your alignment score is not high enough. Build a requirement inventory"
         ));
         assert!(is_auto_poke_message(
             TODO_INTENT_UNDERSTANDING_CONTINUATION_MESSAGE
@@ -367,8 +367,10 @@ mod tests {
             auto_poke_display_summary(TODO_FINAL_RESPONSE_CONTINUATION_MESSAGE),
             Some("✅ Preparing the final response...")
         );
-        assert!(is_auto_poke_message(LEGACY_TODO_CONFIDENCE_SUMMARY_PREFIX));
-        assert!(is_auto_poke_message(LABELED_TODO_GATE_DIGEST_PREFIX));
+        assert!(is_auto_poke_message("All todos are done. Todo confidence summary:"));
+        assert!(is_auto_poke_message(
+            "[automated todo quality review - not a user message] Before you treat this turn as finished"
+        ));
     }
 
     #[test]
@@ -538,6 +540,8 @@ mod tests {
     /// A 40-item plan must not turn one gate nudge into a wall of text.
     #[test]
     fn completion_continuation_caps_named_todos() {
+        // Mirrors jcode-todo-policy's private GATE_NAMED_TODO_LIMIT.
+        const GATE_NAMED_TODO_LIMIT: usize = 6;
         let todos: Vec<TodoItem> = (0..40)
             .map(|index| {
                 let mut item = todo(&format!("task {index}"), "completed", None);
@@ -679,9 +683,9 @@ mod tests {
         assert!(!TODO_FINAL_RESPONSE_CONTINUATION_MESSAGE.contains("checks passed"));
         for message in [
             TODO_FINAL_RESPONSE_CONTINUATION_MESSAGE,
-            PRE_NARROWED_TODO_FINAL_RESPONSE_CONTINUATION_MESSAGE,
-            PRE_COMPACT_TODO_FINAL_RESPONSE_CONTINUATION_MESSAGE,
-            PRE_BUDGET_TODO_FINAL_RESPONSE_CONTINUATION_MESSAGE,
+            "[auto] Quality checks passed. Give the user a concise final response now.",
+            "[automated follow-up - not a user message] Quality checks passed. Give the user a concise final response now.",
+            "[automated follow-up - not a user message] All work and quality checks are complete. Give the user the final response now.",
         ] {
             assert!(is_auto_poke_message(message));
             assert_eq!(
@@ -771,8 +775,8 @@ mod tests {
 
         for delivery in [
             None,
-            Some(DeliveryState::ChangeMade),
-            Some(DeliveryState::Integrated),
+            Some(DeliveryState::Undelivered),
+            Some(DeliveryState::PartiallyDelivered),
         ] {
             assert!(!newly_completed_groups_have_sufficient_delivery(
                 &previous,
@@ -785,7 +789,7 @@ mod tests {
             &completed,
             &[delivery_goal(
                 Some("ship"),
-                Some(DeliveryState::WorkflowValidated)
+                Some(DeliveryState::Delivered)
             )],
         ));
     }
@@ -797,26 +801,27 @@ mod tests {
         let previous = vec![todo("work", "in_progress", Some("ship"))];
         let completed = vec![todo("work", "completed", Some("ship"))];
 
-        let mut hard = delivery_goal(Some("ship"), Some(DeliveryState::WorkflowValidated));
+        // Difficulty and end-to-end verification cannot substitute for delivery.
+        let mut hard = delivery_goal(Some("ship"), Some(DeliveryState::PartiallyDelivered));
+        hard.verification_state = Some(VerificationState::CheckedEndToEnd);
         hard.difficulty = Some(Difficulty::Hard);
         hard.feedback_loop_relevance = Some(FeedbackLoopRelevance::AcceptanceAligned);
         hard.feedback_loop_coverage = Some(FeedbackLoopCoverage::EdgeAndIntegrationPaths);
-        assert!(newly_completed_groups_have_sufficient_delivery(
+        assert!(!newly_completed_groups_have_sufficient_delivery(
             &previous,
             &completed,
             &[hard.clone()],
         ));
-        hard.delivery_state = Some(DeliveryState::OutcomeDelivered);
+        hard.delivery_state = Some(DeliveryState::Delivered);
         assert!(newly_completed_groups_have_sufficient_delivery(
             &previous,
             &completed,
             &[hard],
         ));
 
-        // A trivial goal, and one with no difficulty at all, pass at
-        // workflow_validated: absent difficulty is never punished.
+        // Delivered work passes regardless of difficulty.
         for difficulty in [None, Some(Difficulty::Trivial), Some(Difficulty::Routine)] {
-            let mut goal = delivery_goal(Some("ship"), Some(DeliveryState::WorkflowValidated));
+            let mut goal = delivery_goal(Some("ship"), Some(DeliveryState::Delivered));
             goal.difficulty = difficulty;
             assert!(newly_completed_groups_have_sufficient_delivery(
                 &previous,
@@ -827,17 +832,17 @@ mod tests {
 
         assert_eq!(
             required_delivery_state(Some(Difficulty::Involved)),
-            DeliveryState::WorkflowValidated
+            DeliveryState::Delivered
         );
         assert_eq!(
             required_delivery_state(None),
-            DeliveryState::WorkflowValidated
+            DeliveryState::Delivered
         );
     }
 
     #[test]
     fn feedback_loop_completion_bar_scales_at_involved_difficulty() {
-        let mut ordinary = delivery_goal(None, Some(DeliveryState::WorkflowValidated));
+        let mut ordinary = delivery_goal(None, Some(DeliveryState::Delivered));
         assert!(delivery_state_passes(&ordinary));
         ordinary.feedback_loop_relevance = Some(FeedbackLoopRelevance::Indirect);
         assert!(!delivery_state_passes(&ordinary));
@@ -845,7 +850,7 @@ mod tests {
         ordinary.feedback_loop_coverage = Some(FeedbackLoopCoverage::Narrow);
         assert!(!delivery_state_passes(&ordinary));
 
-        let mut involved = delivery_goal(None, Some(DeliveryState::WorkflowValidated));
+        let mut involved = delivery_goal(None, Some(DeliveryState::Delivered));
         involved.difficulty = Some(Difficulty::Involved);
         assert!(!delivery_state_passes(&involved));
         involved.feedback_loop_relevance = Some(FeedbackLoopRelevance::AcceptanceAligned);
@@ -861,7 +866,7 @@ mod tests {
 
     #[test]
     fn feedback_loop_traceability_scales_at_involved_difficulty() {
-        let mut goal = delivery_goal(None, Some(DeliveryState::WorkflowValidated));
+        let mut goal = delivery_goal(None, Some(DeliveryState::Delivered));
         goal.feedback_loop_traceability = Some(FeedbackLoopTraceability::Partial);
         assert!(delivery_state_passes(&goal));
 
@@ -880,7 +885,7 @@ mod tests {
     fn research_completion_requires_stopping_evidence() {
         let previous = vec![todo("work", "in_progress", Some("ship"))];
         let completed = vec![todo("work", "completed", Some("ship"))];
-        let mut goal = delivery_goal(Some("ship"), Some(DeliveryState::WorkflowValidated));
+        let mut goal = delivery_goal(Some("ship"), Some(DeliveryState::Delivered));
         goal.difficulty = Some(Difficulty::Research);
         goal.feedback_loop_relevance = Some(FeedbackLoopRelevance::AcceptanceAligned);
         goal.feedback_loop_coverage = Some(FeedbackLoopCoverage::EdgeAndIntegrationPaths);
@@ -905,7 +910,7 @@ mod tests {
         let previous = vec![todo("work", "in_progress", Some("ship"))];
         let completed = vec![todo("work", "completed", Some("ship"))];
         for autonomy in [None, Some(Autonomy::RequestedOnly)] {
-            let mut goal = delivery_goal(Some("ship"), Some(DeliveryState::WorkflowValidated));
+            let mut goal = delivery_goal(Some("ship"), Some(DeliveryState::Delivered));
             goal.autonomy = autonomy;
             assert!(!newly_completed_groups_have_sufficient_delivery(
                 &previous,
@@ -918,7 +923,7 @@ mod tests {
             Autonomy::Proactive,
             Autonomy::Stewardship,
         ] {
-            let mut goal = delivery_goal(Some("ship"), Some(DeliveryState::WorkflowValidated));
+            let mut goal = delivery_goal(Some("ship"), Some(DeliveryState::Delivered));
             goal.autonomy = Some(autonomy);
             assert!(newly_completed_groups_have_sufficient_delivery(
                 &previous,
@@ -939,7 +944,7 @@ mod tests {
             Some(IterationMaturity::Improving),
             Some(IterationMaturity::PlateauUnproven),
         ] {
-            let mut goal = delivery_goal(Some("search"), Some(DeliveryState::WorkflowValidated));
+            let mut goal = delivery_goal(Some("search"), Some(DeliveryState::Delivered));
             goal.iteration_maturity = maturity;
             assert!(!newly_completed_groups_have_sufficient_delivery(
                 &previous,
@@ -948,7 +953,7 @@ mod tests {
             ));
         }
 
-        let mut plateau = delivery_goal(Some("search"), Some(DeliveryState::WorkflowValidated));
+        let mut plateau = delivery_goal(Some("search"), Some(DeliveryState::Delivered));
         plateau.iteration_maturity = Some(IterationMaturity::PlateauConfirmed);
         assert!(!newly_completed_groups_have_sufficient_delivery(
             &previous,
@@ -964,7 +969,7 @@ mod tests {
             &[plateau],
         ));
 
-        let outcome = delivery_goal(Some("search"), Some(DeliveryState::WorkflowValidated));
+        let outcome = delivery_goal(Some("search"), Some(DeliveryState::Delivered));
         assert!(newly_completed_groups_have_sufficient_delivery(
             &previous,
             &completed,
@@ -993,7 +998,7 @@ mod tests {
             &completed,
             &[delivery_goal(
                 Some(" ship"),
-                Some(DeliveryState::OutcomeDelivered)
+                Some(DeliveryState::Delivered)
             )],
         ));
 
@@ -1002,7 +1007,7 @@ mod tests {
         assert!(newly_completed_groups_have_sufficient_delivery(
             &previous,
             &completed,
-            &[delivery_goal(None, Some(DeliveryState::OutcomeDelivered))],
+            &[delivery_goal(None, Some(DeliveryState::Delivered))],
         ));
     }
 
@@ -1034,14 +1039,14 @@ mod tests {
     #[test]
     fn ownership_continuation_identifies_each_failing_field_and_goal() {
         let todos = vec![todo("work", "completed", Some("ship"))];
-        let mut goal = delivery_goal(Some("ship"), Some(DeliveryState::Integrated));
+        let mut goal = delivery_goal(Some("ship"), Some(DeliveryState::PartiallyDelivered));
         goal.autonomy = Some(Autonomy::RequestedOnly);
         goal.iteration_maturity = Some(IterationMaturity::PlateauConfirmed);
         goal.stopping_evidence = None;
 
         let message = build_todo_ownership_continuation_message(&todos, &[goal]);
         assert!(message.contains("Goal \"ship\""));
-        assert!(message.contains("complete workflow"));
+        assert!(message.contains("deliver the requested outcome"));
         assert!(!message.contains("ownership of the necessary follow-through"));
         assert!(message.contains("evidence about whether the work should stop"));
         assert!(!message.contains("workflow_validated"));
@@ -1067,8 +1072,8 @@ mod tests {
 
         let completed = vec![todo("work", "completed", Some("ship"))];
         for delivery in [
-            Some(DeliveryState::ChangeMade),
-            Some(DeliveryState::Integrated),
+            Some(DeliveryState::Undelivered),
+            Some(DeliveryState::PartiallyDelivered),
         ] {
             assert!(!completed_groups_have_sufficient_delivery(
                 &completed,
@@ -1079,7 +1084,7 @@ mod tests {
             &completed,
             &[delivery_goal(
                 Some("ship"),
-                Some(DeliveryState::WorkflowValidated)
+                Some(DeliveryState::Delivered)
             )],
         ));
     }
@@ -1092,7 +1097,7 @@ mod tests {
             &todos,
             &[TodoGoal::default()]
         ));
-        let mut goal = delivery_goal(None, Some(DeliveryState::WorkflowValidated));
+        let mut goal = delivery_goal(None, Some(DeliveryState::Delivered));
         goal.autonomy = Some(Autonomy::RequestedOnly);
         goal.difficulty = Some(Difficulty::Hard);
         goal.feedback_loop_traceability = Some(FeedbackLoopTraceability::Partial);
@@ -1118,7 +1123,7 @@ mod tests {
             IterationMaturity::BudgetExhausted,
             IterationMaturity::PlateauConfirmed,
         ] {
-            let mut goal = delivery_goal(None, Some(DeliveryState::Integrated));
+            let mut goal = delivery_goal(None, Some(DeliveryState::PartiallyDelivered));
             goal.iteration_maturity = Some(maturity);
             goal.feedback_loop_relevance = Some(FeedbackLoopRelevance::AcceptanceBlocked);
             for evidence in [None, Some("".into()), Some("  ".into())] {
@@ -1156,15 +1161,15 @@ mod tests {
         unfinished.iteration_maturity = Some(IterationMaturity::Improving);
         let goals = [
             unfinished,
-            delivery_goal(Some("done"), Some(DeliveryState::WorkflowValidated)),
-            delivery_goal(Some("open"), Some(DeliveryState::ChangeMade)),
+            delivery_goal(Some("done"), Some(DeliveryState::Delivered)),
+            delivery_goal(Some("open"), Some(DeliveryState::Undelivered)),
         ];
         assert!(!completed_groups_have_sufficient_delivery(&todos, &goals));
         let message = build_todo_ownership_continuation_message(&todos, &goals);
         assert!(message.contains("Goal \"unfinished\": keep iterating"));
         assert!(!message.contains("Goal \"done\""));
         assert!(!message.contains("Goal \"open\""));
-        assert!(!message.contains("complete workflow"));
+        assert!(!message.contains("deliver the requested outcome"));
     }
 
     #[test]
@@ -1174,8 +1179,8 @@ mod tests {
             todo("a", "completed", Some("a")),
         ];
         let mut goals = [
-            delivery_goal(Some("b"), Some(DeliveryState::Integrated)),
-            delivery_goal(Some("a"), Some(DeliveryState::ChangeMade)),
+            delivery_goal(Some("b"), Some(DeliveryState::PartiallyDelivered)),
+            delivery_goal(Some("a"), Some(DeliveryState::Undelivered)),
         ];
         let message = build_todo_ownership_continuation_message(&todos, &goals);
         todos.reverse();

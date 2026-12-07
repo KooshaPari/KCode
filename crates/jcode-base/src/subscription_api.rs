@@ -1090,6 +1090,39 @@ mod login_request_tests {
 #[cfg(test)]
 mod device_authorization_request_tests {
     use super::*;
+    use std::io::{Read, Write};
+
+    /// (status, extra headers, body) for one canned HTTP response.
+    type CannedResponse = (u16, Vec<(&'static str, &'static str)>, String);
+
+    fn client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .expect("client")
+    }
+
+    fn spawn_server(responses: Vec<CannedResponse>) -> String {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        std::thread::spawn(move || {
+            for (status, headers, body) in responses {
+                let (mut stream, _) = listener.accept().expect("accept");
+                let mut request = [0u8; 8192];
+                let _ = stream.read(&mut request);
+                let extra = headers
+                    .into_iter()
+                    .map(|(name, value)| format!("{name}: {value}\r\n"))
+                    .collect::<String>();
+                let response = format!(
+                    "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).expect("write");
+            }
+        });
+        format!("http://{addr}/v1")
+    }
 
     #[test]
     fn metadata_matches_exact_legacy_wire_for_every_tier() {

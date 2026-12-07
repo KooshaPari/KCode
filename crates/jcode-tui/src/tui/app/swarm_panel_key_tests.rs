@@ -287,7 +287,7 @@ fn swarm_popout_daemon_client_preserves_runtime_and_ssh_stays_context_free() {
         assert!(context.kind.is_none());
         assert!(context.extra_env.is_empty());
         assert!(context.runtime_env.is_empty());
-        assert!(context.client_terminal_env.is_empty());
+        assert!(context.client_terminal_env.as_ref().is_none_or(|v| v.is_empty()));
         println!("SWARM_POPOUT_ssh_VERIFIED");
     } else {
         let runtime = std::env::var("JCODE_RUNTIME_DIR").unwrap();
@@ -332,7 +332,7 @@ fn plain_typing_is_not_captured() {
             KeyModifiers::NONE
         };
         assert_eq!(
-            swarm_panel_action_for_key(code, mods),
+            swarm_panel_action_for_key(code, mods, false, false, false),
             None,
             "{code:?} must pass through to the chat input"
         );
@@ -342,39 +342,51 @@ fn plain_typing_is_not_captured() {
 #[test]
 fn alt_chords_drive_the_panel() {
     assert_eq!(
-        swarm_panel_action_for_key(KeyCode::Down, KeyModifiers::ALT),
+        swarm_panel_action_for_key(KeyCode::Down, KeyModifiers::ALT, false, false, false),
         Some(SwarmPanelAction::SelectNext)
     );
     assert_eq!(
-        swarm_panel_action_for_key(KeyCode::Up, KeyModifiers::ALT),
+        swarm_panel_action_for_key(KeyCode::Up, KeyModifiers::ALT, false, false, false),
         Some(SwarmPanelAction::SelectPrev)
     );
     assert_eq!(
-        swarm_panel_action_for_key(KeyCode::Char('j'), KeyModifiers::ALT),
+        swarm_panel_action_for_key(KeyCode::Char('j'), KeyModifiers::ALT, false, false, false),
         Some(SwarmPanelAction::SelectNext)
     );
     assert_eq!(
-        swarm_panel_action_for_key(KeyCode::Char('k'), KeyModifiers::ALT),
+        swarm_panel_action_for_key(KeyCode::Char('k'), KeyModifiers::ALT, false, false, false),
         Some(SwarmPanelAction::SelectPrev)
     );
     assert_eq!(
-        swarm_panel_action_for_key(KeyCode::Char('o'), KeyModifiers::ALT),
+        swarm_panel_action_for_key(KeyCode::Char('o'), KeyModifiers::ALT, false, false, false),
         Some(SwarmPanelAction::PopOut)
     );
     assert_eq!(
-        swarm_panel_action_for_key(KeyCode::Enter, KeyModifiers::ALT),
+        swarm_panel_action_for_key(KeyCode::Enter, KeyModifiers::ALT, false, false, false),
         Some(SwarmPanelAction::PopOut)
     );
     assert_eq!(
-        swarm_panel_action_for_key(KeyCode::Char('P'), KeyModifiers::ALT | KeyModifiers::SHIFT),
+        swarm_panel_action_for_key(
+            KeyCode::Char('P'),
+            KeyModifiers::ALT | KeyModifiers::SHIFT,
+            false,
+            false,
+            false,
+        ),
         Some(SwarmPanelAction::OpenPrompt)
     );
     assert_eq!(
-        swarm_panel_action_for_key(KeyCode::Char('p'), KeyModifiers::ALT | KeyModifiers::SHIFT),
+        swarm_panel_action_for_key(
+            KeyCode::Char('p'),
+            KeyModifiers::ALT | KeyModifiers::SHIFT,
+            false,
+            false,
+            false,
+        ),
         Some(SwarmPanelAction::OpenPrompt)
     );
     assert_eq!(
-        swarm_panel_action_for_key(KeyCode::Esc, KeyModifiers::NONE),
+        swarm_panel_action_for_key(KeyCode::Esc, KeyModifiers::NONE, false, false, false),
         Some(SwarmPanelAction::Exit)
     );
 }
@@ -383,7 +395,7 @@ fn alt_chords_drive_the_panel() {
 fn ctrl_chords_pass_through() {
     for code in [KeyCode::Char('j'), KeyCode::Char('o'), KeyCode::Down] {
         assert_eq!(
-            swarm_panel_action_for_key(code, KeyModifiers::CONTROL),
+            swarm_panel_action_for_key(code, KeyModifiers::CONTROL, false, false, false),
             None,
             "{code:?}+ctrl belongs to other handlers"
         );

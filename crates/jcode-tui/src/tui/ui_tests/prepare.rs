@@ -42,6 +42,11 @@ fn chat_swarm_member(session_id: &str) -> crate::protocol::SwarmMemberStatus {
             },
         ],
         runtime: crate::protocol::SwarmMemberRuntime {
+            live_status: None,
+            wait_reason: None,
+            todo_blocked_reason: None,
+            wait_age_secs: None,
+            todo_statuses: Vec::new(),
             model: Some("openai:gpt-5.6-sol".to_string()),
             provider: Some("OpenAI".to_string()),
             auth_method: Some("OAuth".to_string()),
@@ -52,6 +57,8 @@ fn chat_swarm_member(session_id: &str) -> crate::protocol::SwarmMemberStatus {
             queue_depth: None,
             cost_cents: None,
             activity_age_secs: None,
+            context_tokens: None,
+            context_limit: None,
         },
     }
 }

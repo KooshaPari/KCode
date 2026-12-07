@@ -1124,7 +1124,7 @@ mod tests {
             );
         }
         for width in [16, 24, 40, 80] {
-            for line in render_swarm_page_lines(&members, 0, 0, width, 8) {
+            for line in render_swarm_page_lines(&members, 0, 0, width, 8, &[]) {
                 assert!(line.width() <= width, "row exceeds {width} cells: {line:?}");
             }
         }

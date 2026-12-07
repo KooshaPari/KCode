@@ -20,6 +20,29 @@ fn invoke(args: &[&str]) -> Output {
     output
 }
 
+/// Strip stderr lines that macOS `codesign`/`xattr` emit when the freshly
+/// built binary is ad-hoc signed on first execution. They are a property of
+/// the build host, not of the CLI, and they make a strict "stderr is empty"
+/// assertion fail on macOS while passing on Linux CI.
+fn stderr_excluding_codesign_noise(bytes: &[u8]) -> String {
+    let bin = env!("CARGO_BIN_EXE_kcode");
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter(|line| {
+            if line.starts_with("xattr: ") || line.contains(": replacing existing signature") {
+                return false;
+            }
+            // Parallel tests launch the same binary at once; the ad-hoc
+            // re-sign step races and reports the path as missing.
+            if line.starts_with(bin) && line.ends_with(": No such file or directory") {
+                return false;
+            }
+            true
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[test]
 fn unknown_subcommand_exits_with_usage_error() {
     let output = invoke(&["definitely-not-a-command"]);

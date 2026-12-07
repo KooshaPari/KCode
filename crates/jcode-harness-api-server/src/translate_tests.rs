@@ -118,10 +118,7 @@ fn runtime_commands_are_capability_gated_and_never_send_a_prompt() {
     let output = state.api_request_to_legacy(&request);
     assert!(matches!(
         &output[..],
-        [Outbound::Reply(ServerFrame {
-            event: ApiEvent::Error { .. },
-            ..
-        })]
+        [Outbound::Reply(frame)] if matches!(frame.as_ref().event, ApiEvent::Error { .. })
     ));
     state.runtime_commands_supported = true;
     let output = state.api_request_to_legacy(&request);
@@ -155,10 +152,7 @@ fn runtime_commands_reject_wrong_session_unknown_commands_and_malformed_args() {
         let output = state.api_request_to_legacy(&request);
         assert!(matches!(
             &output[..],
-            [Outbound::Reply(ServerFrame {
-                event: ApiEvent::Error { .. },
-                ..
-            })]
+            [Outbound::Reply(frame)] if matches!(frame.as_ref().event, ApiEvent::Error { .. })
         ));
     }
     assert!(state.pending_simple.is_empty());
@@ -669,7 +663,6 @@ fn send_message_then_done_becomes_turn_done() {
     let done = state.legacy_event_to_api(&json!({"type": "done", "id": legacy_id}));
     assert!(matches!(
         &done[1].event,
-        &done[0].event,
         ApiEvent::TurnDone { session_id, .. } if session_id == "s1"
     ));
     assert!(matches!(&done[0].event, ApiEvent::TextDone { .. }));
@@ -1823,10 +1816,7 @@ fn set_session_env_requires_attachment_and_forwards_replacement() {
         }));
         assert!(matches!(
             &output[..],
-            [Outbound::Reply(ServerFrame {
-                event: ApiEvent::Error { .. },
-                ..
-            })]
+            [Outbound::Reply(frame)] if matches!(frame.as_ref().event, ApiEvent::Error { .. })
         ));
     }
     let output = BridgeState::default().api_request_to_legacy(&json!({
@@ -1834,10 +1824,7 @@ fn set_session_env_requires_attachment_and_forwards_replacement() {
     }));
     assert!(matches!(
         &output[..],
-        [Outbound::Reply(ServerFrame {
-            event: ApiEvent::Error { .. },
-            ..
-        })]
+        [Outbound::Reply(frame)] if matches!(frame.as_ref().event, ApiEvent::Error { .. })
     ));
 }
 
@@ -3927,7 +3914,7 @@ fn untitled_indexed_sessions_are_named_after_their_first_prompt_once() {
 
 #[test]
 fn todo_state_is_served_from_the_session_home_and_acked() {
-    let _lock = crate::translate::jcode_home_test_lock();
+    crate::test_env_lock::acquire();
     let home = std::env::temp_dir().join(format!("bridge-todo-state-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join("todos")).unwrap();

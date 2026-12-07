@@ -828,7 +828,6 @@ async fn assert_history_service_tier_and_pdf_capability(
             super::HistoryPayloadMode::Full,
             true,
             supports_pdf_panels,
-            supports_pdf_panels,
             false,
             None,
         );
@@ -1043,6 +1042,10 @@ async fn assert_model_catalog_service_tier(tier: Option<&'static str>, busy: boo
             provider_model,
             service_tier,
             reasoning_effort,
+            available_service_tiers,
+            side_panel,
+            activity,
+            messages,
             ..
         } => {
             assert_eq!(id, 43);
@@ -1065,6 +1068,8 @@ async fn assert_model_catalog_service_tier(tier: Option<&'static str>, busy: boo
                     Vec::new()
                 })
             );
+            let original_panel = crate::side_panel::snapshot_for_session(session_id).unwrap();
+            let supports_pdf_panels = false;
             assert_eq!(
                 side_panel,
                 super::super::client_writer::side_panel_for_client(

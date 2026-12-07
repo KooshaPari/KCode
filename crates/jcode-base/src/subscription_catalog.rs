@@ -42,6 +42,10 @@ pub fn cloud_not_entitled_message() -> String {
 pub const KCODE_PROVIDER_DISPLAY_NAME: &str = "Jcode Subscription";
 pub const KCODE_ROUTE_API_METHOD: &str = "jcode-subscription";
 
+/// Fork identity aliases for call sites/tests expecting JCODE_* names.
+pub const JCODE_PROVIDER_DISPLAY_NAME: &str = KCODE_PROVIDER_DISPLAY_NAME;
+pub const JCODE_ROUTE_API_METHOD: &str = KCODE_ROUTE_API_METHOD;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum JcodeTier {
     Plus,

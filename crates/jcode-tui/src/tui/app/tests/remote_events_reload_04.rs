@@ -426,6 +426,7 @@ fn test_remote_auth_error_arms_fallback_offer_with_resend_payload() {
         claude_oauth_route("claude-sonnet-4"),
     ];
     app.rate_limit_pending_message = Some(PendingRemoteMessage {
+        jarvis_voice: false,
         content: "hi".to_string(),
         images: vec![],
         is_system: false,
@@ -487,6 +488,7 @@ fn test_remote_fallback_offer_accept_stages_switch_and_resends() {
         claude_oauth_route("claude-sonnet-4"),
     ];
     app.rate_limit_pending_message = Some(PendingRemoteMessage {
+        jarvis_voice: false,
         content: "hi".to_string(),
         images: vec![],
         is_system: false,
@@ -531,6 +533,8 @@ fn test_remote_fallback_offer_accept_stages_switch_and_resends() {
             provider_name: Some("Anthropic".to_string()),
             error: None,
             resolved_credential: None,
+            provider_oauth_email: None,
+            provider_oauth_account_label: None,
             reasoning_effort: None,
         },
         &mut remote,
@@ -561,6 +565,7 @@ fn test_remote_fallback_resend_dropped_when_switch_fails() {
 
     app.is_remote = true;
     app.pending_fallback_resend = Some(crate::tui::app::FallbackResendPayload {
+        retry_attempts: 0,
         content: "hi".to_string(),
         images: vec![],
         is_system: false,
@@ -578,6 +583,8 @@ fn test_remote_fallback_resend_dropped_when_switch_fails() {
             provider_name: None,
             error: Some("switch failed".to_string()),
             resolved_credential: None,
+            provider_oauth_email: None,
+            provider_oauth_account_label: None,
             reasoning_effort: None,
         },
         &mut remote,
@@ -2586,6 +2593,8 @@ fn test_remote_model_changed_updates_resolved_credential() {
             provider_name: Some("Claude".to_string()),
             error: None,
             resolved_credential: Some(jcode_provider_core::ResolvedCredential::ApiKey),
+            provider_oauth_email: None,
+            provider_oauth_account_label: None,
             reasoning_effort: None,
         },
         &mut remote,
@@ -2613,6 +2622,8 @@ fn model_changed_event(
         provider_name: Some("OpenAI".to_string()),
         error: error.map(str::to_string),
         resolved_credential: None,
+        provider_oauth_email: None,
+        provider_oauth_account_label: None,
         reasoning_effort: reasoning_effort.map(str::to_string),
     }
 }
@@ -2655,6 +2666,8 @@ fn test_remote_model_changed_for_same_model_adopts_window_silently() {
         provider_name,
         error,
         resolved_credential,
+        provider_oauth_account_label,
+        provider_oauth_email,
         reasoning_effort,
         ..
     } = model_changed_event(None, None)
@@ -2669,6 +2682,8 @@ fn test_remote_model_changed_for_same_model_adopts_window_silently() {
             context_window: Some(1_000_000),
             error,
             resolved_credential,
+            provider_oauth_account_label,
+            provider_oauth_email,
             reasoning_effort,
         },
         &mut remote,

@@ -214,6 +214,32 @@ pub(crate) fn clamp_outbound_images(messages: &[Message]) -> Option<Vec<Message>
 /// True when the block cannot go on the wire as-is: the payload is not valid
 /// base64, its bytes are not a provider-accepted format, or the declared
 /// `media_type` disagrees with the magic bytes.
+/// Decode once for both header checks. In-limit images previously allocated and
+/// decoded their entire base64 payload twice even though only headers are read.
+fn decoded_image_needs_change(media_type: &str, data_b64: &str, max_edge: u32) -> bool {
+    let Some(bytes) = decode_b64(data_b64) else {
+        return true;
+    };
+    if probe_dimensions(&bytes).is_none_or(|(w, h)| w > max_edge || h > max_edge) {
+        return true;
+    }
+    match sniff_provider_media_type(&bytes) {
+        Some(actual) => !media_type.eq_ignore_ascii_case(actual),
+        None => true,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn preflight_probe(media: &str, data: Option<&str>, baseline: bool) -> bool {
+    let Some(data) = data else { return false };
+    data.len() > IMAGE_BASE64_BYTE_LIMIT
+        || if baseline {
+            image_exceeds_edge(data, 8000) || format_needs_fix(media, data)
+        } else {
+            decoded_image_needs_change(media, data, 8000)
+        }
+}
+
 fn format_needs_fix(media_type: &str, data_b64: &str) -> bool {
     let Some(bytes) = decode_b64(data_b64) else {
         return true;

@@ -156,7 +156,7 @@ fn session_tool_controls_require_attachment_and_negotiated_support() {
         ] {
             let actions = state.api_request_to_legacy(&request);
             assert!(
-                matches!(actions.as_slice(), [Outbound::Reply(ServerFrame { reply_to: Some(9), event: ApiEvent::Error { code: actual, .. }, .. })] if actual == &code)
+                matches!(actions.as_slice(), [Outbound::Reply(frame)] if frame.as_ref().reply_to == Some(9) && matches!(&frame.as_ref().event, ApiEvent::Error { code: actual, .. } if actual == &code))
             );
             assert!(state.pending_simple.is_empty());
         }
@@ -198,14 +198,8 @@ fn malformed_tool_controls_never_reach_daemon() {
         let actions = state.api_request_to_legacy(&request);
         assert!(matches!(
             actions.as_slice(),
-            [Outbound::Reply(ServerFrame {
-                reply_to: Some(10),
-                event: ApiEvent::Error {
-                    code: ErrorCode::InvalidRequest,
-                    ..
-                },
-                ..
-            })]
+            [Outbound::Reply(frame)] if frame.as_ref().reply_to == Some(10)
+                && matches!(frame.as_ref().event, ApiEvent::Error { code: ErrorCode::InvalidRequest, .. })
         ));
     }
 }
@@ -231,7 +225,7 @@ fn tool_controls_validate_pending_attachment_and_required_session() {
         let actions = state
             .api_request_to_legacy(&json!({"id":3,"req":"list_tools","session_id":session_id}));
         assert!(
-            matches!(actions.as_slice(), [Outbound::Reply(ServerFrame { event: ApiEvent::Error { code: actual, .. }, .. })] if actual == &code)
+            matches!(actions.as_slice(), [Outbound::Reply(frame)] if matches!(&frame.as_ref().event, ApiEvent::Error { code: actual, .. } if actual == &code))
         );
     }
 }
@@ -263,13 +257,7 @@ fn detach_waits_for_release_barrier_and_drops_late_callbacks() {
         state.api_request_to_legacy(&json!({"id":12,"req":"list_tools","session_id":"s1"}));
     assert!(matches!(
         actions.as_slice(),
-        [Outbound::Reply(ServerFrame {
-            event: ApiEvent::Error {
-                code: ErrorCode::UnknownSession,
-                ..
-            },
-            ..
-        })]
+        [Outbound::Reply(frame)] if matches!(frame.as_ref().event, ApiEvent::Error { code: ErrorCode::UnknownSession, .. })
     ));
 }
 

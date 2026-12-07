@@ -42,7 +42,7 @@ fn rehearsal_starts_the_real_first_run_flow_and_exits() {
         assert!(matches!(
             app.onboarding_phase(),
             Some(OnboardingPhase::LoginOpenAi {
-                yes_highlighted: true
+                choice: crate::tui::OnboardingLoginChoice::OpenAi
             })
         ));
 
@@ -52,7 +52,7 @@ fn rehearsal_starts_the_real_first_run_flow_and_exits() {
         assert!(matches!(
             app.onboarding_phase(),
             Some(OnboardingPhase::LoginOpenAi {
-                yes_highlighted: false
+                choice: crate::tui::OnboardingLoginChoice::Skip
             })
         ));
 
@@ -119,7 +119,7 @@ fn rehearsal_telemetry_choice_is_not_saved() {
         write_fake_gemini_cli_login();
         let mut app = create_test_app();
         app.start_onboarding_simulator();
-        let before = crate::tui::app::onboarding_flow::TelemetryLevel::current();
+        let before = crate::telemetry::is_enabled();
 
         // Open telemetry settings, pick "Send nothing".
         app.handle_key(KeyCode::Char('t'), KeyModifiers::NONE)
@@ -128,10 +128,7 @@ fn rehearsal_telemetry_choice_is_not_saved() {
         app.handle_key(KeyCode::Down, KeyModifiers::NONE).unwrap();
         app.handle_key(KeyCode::Enter, KeyModifiers::NONE).unwrap();
 
-        assert_eq!(
-            crate::tui::app::onboarding_flow::TelemetryLevel::current(),
-            before
-        );
+        assert_eq!(crate::telemetry::is_enabled(), before);
         let marker = std::path::Path::new(&std::env::var_os("KCODE_HOME").unwrap())
             .join("no_telemetry");
         assert!(!marker.exists(), "rehearsal must not write telemetry markers");
@@ -172,7 +169,7 @@ fn alt_5_restarts_the_rehearsal_from_a_pristine_first_screen() {
         assert!(matches!(
             app.onboarding_phase(),
             Some(OnboardingPhase::LoginOpenAi {
-                yes_highlighted: true
+                choice: crate::tui::OnboardingLoginChoice::OpenAi
             })
         ));
         assert!(app.onboarding_import_in_progress.is_none());

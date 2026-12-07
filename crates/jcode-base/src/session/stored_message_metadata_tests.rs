@@ -41,7 +41,7 @@ fn stored_metadata_all_options_exact_bytes_and_snapshot_sizes() {
                     for mask in 0..9 {
                         let mut message = message();
                         message.role = role.clone();
-                        message.display_role = display_role;
+                        message.display_role = display_role.clone();
                         message.timestamp = timestamp;
                         message.tool_duration_ms = duration;
                         message.token_usage = (mask != 8).then_some(StoredTokenUsage {

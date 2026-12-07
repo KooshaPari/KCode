@@ -1148,6 +1148,8 @@ mod tests;
 
 #[cfg(test)]
 mod real_catalog_tests {
+    use super::*;
+
     /// Snapshot of the real OpenRouter `/models` catalog (466 ids, Oct 2026).
     /// Includes the hazards a synthetic list misses: `:batch` variants,
     /// `~anthropic/claude-opus-latest` aliases, and newer non-Claude releases
@@ -1197,19 +1199,19 @@ mod real_catalog_tests {
         let _ = activate_auth_change(&AuthActivationRequest::new(None, Some(auth)));
 
         assert_eq!(
-            super::ranked_flagship_for_provider("openrouter", &refs).as_deref(),
-            Some("anthropic/claude-opus-5.5")
+            std::env::var("ANTHROPIC_API_KEY").as_deref(),
+            Ok("fresh-login-key")
+        );
+        assert_eq!(
+            crate::provider_catalog::load_api_key_from_env_or_config(
+                "ANTHROPIC_API_KEY",
+                "anthropic.env"
+            )
+            .as_deref(),
+            Some("fresh-login-key"),
+            "credential resolution must use the freshly saved key"
         );
     }
-}
-
-#[cfg(test)]
-mod real_catalog_tests {
-    /// Snapshot of the real OpenRouter `/models` catalog (466 ids, Oct 2026).
-    /// Includes the hazards a synthetic list misses: `:batch` variants,
-    /// `~anthropic/claude-opus-latest` aliases, and newer non-Claude releases
-    /// (`mistralai/mistral-large-4-0`) that recency alone would pick.
-    const OPENROUTER_IDS: &str = include_str!("openrouter_catalog_snapshot.json");
 
     #[test]
     fn real_openrouter_catalog_ranks_to_claude_opus_flagship() {

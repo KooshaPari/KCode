@@ -107,23 +107,6 @@ async fn bash_executes_with_null_optional_arguments() {
     assert!(output.output.contains("null-options-ok"));
 }
 
-#[tokio::test]
-async fn bash_executes_with_null_optional_arguments() {
-    let output = BashTool::new()
-        .execute(
-            json!({
-                "command": "printf null-options-ok",
-                "notify": null, "wake": null, "run_in_background": null,
-                "timeout": null, "stall_wake_seconds": null, "justification": null,
-                "intent": null, "accept_large_output": null
-            }),
-            make_ctx(None),
-        )
-        .await
-        .unwrap();
-    assert!(output.output.contains("null-options-ok"));
-}
-
 #[test]
 fn repository_commands_export_a_logged_cargo_function() {
     let fixture = tempfile::tempdir().expect("repo fixture");

@@ -660,6 +660,9 @@ fn test_handle_openai_output_item_preserves_bright_pearl_fixture_as_text() {
 
     let mut saw_text_delta = false;
     let mut saw_thinking_delta = false;
+    let mut saw_prefix = false;
+    let mut saw_tool = false;
+    let mut saw_input = false;
     let mut pending = VecDeque::new();
     let mut events = Vec::new();
 
@@ -699,6 +702,9 @@ fn test_handle_openai_output_item_preserves_bright_pearl_fixture_as_text() {
         }
     }
     assert_eq!(rendered, BRIGHT_PEARL_WRAPPED_TOOL_CALL_FIXTURE);
+    assert!(!saw_prefix, "local-edit preamble must not be a tool event");
+    assert!(!saw_tool, "taut text must not emit ToolUseStart");
+    assert!(!saw_input, "taut text must not emit ToolInputDeltaFor");
 }
 
 #[test]

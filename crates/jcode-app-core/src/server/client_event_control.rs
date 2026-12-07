@@ -3,7 +3,7 @@
 use super::*;
 
 /// Session and payload of a todo snapshot, for skipping identical resends.
-pub(super) fn todos_event_key(event: &ServerEvent) -> Option<(String, String)> {
+pub(in crate::server) fn todos_event_key(event: &ServerEvent) -> Option<(String, String)> {
     match event {
         ServerEvent::Todos {
             session_id,
@@ -14,7 +14,7 @@ pub(super) fn todos_event_key(event: &ServerEvent) -> Option<(String, String)> {
     }
 }
 
-pub(super) fn server_reload_starting() -> bool {
+pub(in crate::server) fn server_reload_starting() -> bool {
     matches!(
         crate::server::recent_reload_state(RELOAD_STARTING_GUARD_MAX_AGE),
         Some(state) if state.phase == crate::server::ReloadPhase::Starting
@@ -35,7 +35,7 @@ pub(super) fn compaction_server_event(event: crate::compaction::CompactionEvent)
     }
 }
 
-pub(super) async fn poll_agent_compaction_completion(
+pub(in crate::server) async fn poll_agent_compaction_completion(
     agent: Arc<Mutex<Agent>>,
 ) -> Option<ServerEvent> {
     let mut agent_guard = agent.lock().await;
@@ -44,7 +44,7 @@ pub(super) async fn poll_agent_compaction_completion(
         .map(compaction_server_event)
 }
 
-pub(super) async fn refresh_session_control_handle(
+pub(in crate::server) async fn refresh_session_control_handle(
     session_id: &str,
     agent: &Arc<Mutex<Agent>>,
     shutdown_signals: &Arc<RwLock<HashMap<String, InterruptSignal>>>,

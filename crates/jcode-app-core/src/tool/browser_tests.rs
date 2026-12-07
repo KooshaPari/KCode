@@ -539,7 +539,7 @@ async fn readiness_does_not_trust_a_stale_setup_marker() {
         jcode_base::env::remove_var("KCODE_BROWSER_AUTOLAUNCH");
     }
     match prev_auto_update {
-        Some(v) => jcode_base::env::set_var("KCODE_BROWSER_AUTO_UPDATE", v),
+        Some(ref v) => jcode_base::env::set_var("KCODE_BROWSER_AUTO_UPDATE", v),
         None => jcode_base::env::remove_var("KCODE_BROWSER_AUTO_UPDATE"),
     }
     match prev_auto_update {

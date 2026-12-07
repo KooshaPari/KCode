@@ -2932,6 +2932,7 @@ async fn sdk_custom_compile_remote_schema_survives_locked_refresh() {
                 description: "SDK override".into(),
                 parameters: serde_json::json!({"type":"object", "additionalProperties":false}),
             }],
+            allowed_mcp_tools: vec![],
         },
         tx,
     )

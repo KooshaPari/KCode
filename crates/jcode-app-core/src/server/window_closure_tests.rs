@@ -34,7 +34,7 @@ fn connection(id: &str) -> ClientConnectionInfo {
         last_seen: std::time::Instant::now(),
         is_processing: false,
         current_tool_name: None,
-        terminal_env: vec![],
+        terminal_env: Some(vec![]),
         disconnect_tx: mpsc::unbounded_channel().0,
     }
 }

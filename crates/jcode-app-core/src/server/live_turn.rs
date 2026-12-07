@@ -515,6 +515,7 @@ mod durable_error_tests {
                 None,
                 Some(crate::session::StoredDisplayRole::System),
                 None,
+                None,
                 swarm.clone(),
             )
             .await,
@@ -527,6 +528,7 @@ mod durable_error_tests {
                 &session_id,
                 agent.clone().lock_owned().await,
                 "wake worker".into(),
+                None,
                 None,
                 None,
                 None,

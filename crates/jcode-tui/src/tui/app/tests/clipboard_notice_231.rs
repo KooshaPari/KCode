@@ -174,7 +174,7 @@ fn unconfirmed_cut_keeps_the_input_and_never_claims_a_cut() {
     // it. Hand it over through a slot that can be taken at most once.
     let slot = std::cell::RefCell::new(Some(watch));
 
-    let cut = super::input::cut_input_line_to_clipboard_with(&mut app, |_text| {
+    let cut = super::clipboard_notice::cut_input_line_to_clipboard_with(&mut app, |_text| {
         ClipboardCopy::unconfirmed(slot.borrow_mut().take().expect("one copy attempt"))
     });
 

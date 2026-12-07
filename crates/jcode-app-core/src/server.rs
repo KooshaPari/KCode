@@ -55,8 +55,6 @@ mod live_status;
 mod live_turn;
 mod mobile_local;
 mod provider_control;
-#[cfg(test)]
-mod client_processing;
 mod reload;
 mod reload_recovery;
 mod reload_state;

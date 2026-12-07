@@ -680,6 +680,10 @@ fn test_native_ssh_pong_capability_is_backward_compatible() -> Result<()> {
         id: 7,
         native_ssh_protocol: Some(1),
         capabilities: vec!["session_tools".into()],
+        server_version: None,
+        server_git_hash: None,
+        server_pid: None,
+        server_binary_sha256: None,
         user_connected_session_ids: None,
         user_connected_session_dirs: None,
     };
@@ -743,16 +747,21 @@ fn test_subscribe_terminal_env_presence_roundtrip() -> Result<()> {
     let none_req = Request::Subscribe {
         system_prompt: None,
         supports_pdf_panels: false,
+        supports_user_response: false,
+        supports_server_failover: false,
+        supports_turn_identity: false,
         id: 203,
         working_dir: None,
         selfdev: None,
         target_session_id: None,
         client_instance_id: None,
         client_has_local_history: false,
+        history_base: None,
         allow_session_takeover: false,
         crash_on_disconnect: false,
         continue_on_disconnect: false,
         terminal_env: None,
+        client_name: None,
     };
     let none_json = serde_json::to_string(&none_req)?;
     assert!(
@@ -764,16 +773,21 @@ fn test_subscribe_terminal_env_presence_roundtrip() -> Result<()> {
     let empty_req = Request::Subscribe {
         system_prompt: None,
         supports_pdf_panels: false,
+        supports_user_response: false,
+        supports_server_failover: false,
+        supports_turn_identity: false,
         id: 204,
         working_dir: None,
         selfdev: None,
         target_session_id: None,
         client_instance_id: None,
         client_has_local_history: false,
+        history_base: None,
         allow_session_takeover: false,
         crash_on_disconnect: false,
         continue_on_disconnect: false,
         terminal_env: Some(Vec::new()),
+        client_name: None,
     };
     let empty_json = serde_json::to_string(&empty_req)?;
     assert!(

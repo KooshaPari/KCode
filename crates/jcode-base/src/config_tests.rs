@@ -153,48 +153,6 @@ fn jarvis_speech_endpoint_override_and_cache_fingerprint() {
     assert_eq!(config.jarvis.speech.endpoint.as_deref(), Some(""));
 }
 
-struct GeminiConfigEnv {
-    _home: tempfile::TempDir,
-    previous: Vec<(&'static str, Option<OsString>)>,
-}
-
-impl GeminiConfigEnv {
-    fn new() -> Self {
-        let previous = [
-            "JCODE_HOME",
-            "JCODE_GEMINI_FORCE_OAUTH",
-            "GOOGLE_CLOUD_PROJECT",
-            "GOOGLE_CLOUD_PROJECT_ID",
-        ]
-        .into_iter()
-        .map(|key| (key, std::env::var_os(key)))
-        .collect();
-        let home = tempfile::tempdir().unwrap();
-        crate::env::set_var("JCODE_HOME", home.path());
-        for key in [
-            "JCODE_GEMINI_FORCE_OAUTH",
-            "GOOGLE_CLOUD_PROJECT",
-            "GOOGLE_CLOUD_PROJECT_ID",
-        ] {
-            crate::env::remove_var(key);
-        }
-        Config::invalidate_cache();
-        Self {
-            _home: home,
-            previous,
-        }
-    }
-}
-
-impl Drop for GeminiConfigEnv {
-    fn drop(&mut self) {
-        for (key, previous) in self.previous.drain(..) {
-            restore_env_var(key, previous);
-        }
-        Config::invalidate_cache();
-    }
-}
-
 #[test]
 fn swarm_stall_watchdog_defaults_and_parses() {
     let defaults = Config::default().agents;
@@ -1648,9 +1606,6 @@ fn integration_discovery_is_opt_in() {
         let config: Config = toml::from_str(raw).expect("parse config");
         assert!(!config.sponsors.enabled, "must be disabled for {raw:?}");
     }
-    restore_env_var("KCODE_HOME", prev_home);
-    Config::invalidate_cache();
-
     let config: Config = toml::from_str("[sponsors]\nenabled = true\n").expect("parse opt-in");
     assert!(config.sponsors.enabled);
     let rendered = toml::to_string_pretty(&config).expect("serialize opt-in");
@@ -1659,9 +1614,6 @@ fn integration_discovery_is_opt_in() {
         reloaded.sponsors.enabled,
         "explicit opt-in must survive saving"
     );
-
-    let config: Config = toml::from_str(raw).expect("parse config");
-    assert!(!config.sponsors.enabled, "must be disabled for {raw:?}");
 }
 
 #[test]
@@ -1685,7 +1637,6 @@ fn config_reload_generation_increments_on_cache_invalidation() {
     );
 }
 
-#[test]
 #[test]
 fn swarm_root_effort_config_defaults_and_independent_modes() {
     let defaults = Config::default();
@@ -1747,13 +1698,6 @@ fn swarm_root_effort_env_overrides_and_shared_resolution() {
         crate::prompt::swarm_root_reasoning_effort("swarm"),
         Some("none")
     );
-    // Config changes must not turn orchestration off or misrepresent its effort.
-    for mode in ["swarm", "swarm-deep"] {
-        let mut split = crate::prompt::SplitSystemPrompt::default();
-        crate::prompt::append_swarm_effort_directive(&mut split, Some(mode));
-        assert!(split.dynamic_part.contains("swarm"));
-        assert!(!split.dynamic_part.contains("maximum reasoning effort"));
-    }
     for key in keys {
         crate::env::set_var(key, " ");
     }

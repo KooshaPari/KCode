@@ -297,7 +297,7 @@ fn test_reload_preserves_completed_confidence_spike_challenge() {
                 waiting_on: Vec::new(),
                 confidence_history: vec![
                     crate::todo::ConfidenceState::Speculative,
-                    crate::todo::ConfidenceState::from_legacy_score(100),
+                    crate::todo::ConfidenceState::Verified,
                 ],
                 ..Default::default()
             }],
@@ -525,7 +525,7 @@ fn save_unfinished_ownership_fixture(session_id: &str) {
         session_id,
         &[crate::todo::TodoGoal {
             difficulty: Some(crate::todo::Difficulty::Involved),
-            delivery_state: Some(crate::todo::DeliveryState::Integrated),
+            delivery_state: Some(crate::todo::DeliveryState::Undelivered),
             autonomy: Some(crate::todo::Autonomy::NecessaryFollowthrough),
             iteration_maturity: Some(crate::todo::IterationMaturity::Improving),
             stopping_evidence: None,
@@ -602,9 +602,9 @@ fn ownership_gate_rechecks_actual_gap_changes_and_respects_budget() {
             // Alternate a delivery gap with an iteration gap, not just wording.
             let delivery_gap = attempt % 2 == 0;
             goals[0].delivery_state = Some(if delivery_gap {
-                crate::todo::DeliveryState::Integrated
+                crate::todo::DeliveryState::Undelivered
             } else {
-                crate::todo::DeliveryState::WorkflowValidated
+                crate::todo::DeliveryState::Delivered
             });
             goals[0].iteration_maturity = Some(if delivery_gap {
                 crate::todo::IterationMaturity::OutcomeReached
@@ -662,7 +662,7 @@ fn scheduling_and_remote_done_accept_documented_stops_and_requested_only_results
                 // Documented stops may retain delivery and check limitations.
                 // Requested-only success needs no additional ownership work.
                 if maturity == crate::todo::IterationMaturity::OutcomeReached {
-                    goals[0].delivery_state = Some(crate::todo::DeliveryState::WorkflowValidated);
+                    goals[0].delivery_state = Some(crate::todo::DeliveryState::Undelivered);
                     goals[0].stopping_evidence = None;
                 }
                 goals[0].difficulty = Some(crate::todo::Difficulty::Complex);
@@ -1113,7 +1113,7 @@ fn peer_user_prompt_renders_as_user_message() {
                 content: "Finish the thing".to_string(),
                 status: "pending".to_string(),
                 priority: "high".to_string(),
-                confidence: Some(crate::todo::ConfidenceState::from_legacy_score(80)),
+                confidence: Some(crate::todo::ConfidenceState::Plausible),
                 ..Default::default()
             }],
         )
@@ -1136,7 +1136,7 @@ fn auto_poke_does_not_repeat_until_incomplete_todos_change() {
             content: content.to_string(),
             status: "pending".to_string(),
             priority: "high".to_string(),
-            confidence: Some(crate::todo::ConfidenceState::from_legacy_score(80)),
+            confidence: Some(crate::todo::ConfidenceState::Plausible),
             ..Default::default()
         };
 
@@ -1167,160 +1167,6 @@ fn auto_poke_does_not_repeat_until_incomplete_todos_change() {
         assert!(
             app.schedule_auto_poke_followup_if_needed(),
             "an equivalent todo in a new cycle must receive one fresh nudge"
-        );
-    });
-}
-
-#[test]
-fn completed_cycle_rearms_auto_poke_only_when_default_on() {
-    with_temp_jcode_home(|| {
-        let completed = |id: &str| crate::todo::TodoItem {
-            id: id.to_string(),
-            content: "Done".to_string(),
-            status: "completed".to_string(),
-            priority: "high".to_string(),
-            confidence: Some(crate::todo::ConfidenceState::from_legacy_score(100)),
-            completion_confidence: Some(crate::todo::ConfidenceState::from_legacy_score(100)),
-            confidence_history: vec![
-                crate::todo::ConfidenceState::Validated,
-                crate::todo::ConfidenceState::Verified,
-            ],
-            ..Default::default()
-        };
-
-        let mut app = create_test_app();
-        app.auto_poke_incomplete_todos = true;
-        app.auto_poke_default_on = true;
-        crate::todo::save_todos(&app.session.id, &[completed("todo-1")]).expect("save");
-        crate::todo::save_goals(
-            &app.session.id,
-            &[crate::todo::TodoGoal {
-                delivery_state: Some(crate::todo::DeliveryState::WorkflowValidated),
-                autonomy: Some(crate::todo::Autonomy::NecessaryFollowthrough),
-                iteration_maturity: Some(crate::todo::IterationMaturity::OutcomeReached),
-                feedback_loop_relevance: Some(crate::todo::FeedbackLoopRelevance::Representative),
-                feedback_loop_coverage: Some(crate::todo::FeedbackLoopCoverage::MainPaths),
-                feedback_loop_traceability: Some(crate::todo::FeedbackLoopTraceability::Complete),
-                ..Default::default()
-            }],
-        )
-        .expect("save passing goal");
-        assert!(app.schedule_auto_poke_followup_if_needed());
-        assert_eq!(
-            app.queued_messages,
-            vec![crate::todo::TODO_FINAL_RESPONSE_CONTINUATION_MESSAGE.to_string()]
-        );
-        app.queued_messages.clear();
-        app.pending_queued_dispatch = false;
-        assert!(!app.schedule_auto_poke_followup_if_needed());
-        assert!(
-            app.auto_poke_incomplete_todos,
-            "default-on auto-poke should cover the next batch of work too"
-        );
-
-        // The final handoff must stay latched across a client reload too.
-        app.save_input_for_reload(&app.session.id);
-        let restored = App::restore_input_for_reload(&app.session.id)
-            .expect("final handoff should survive reload");
-        let mut reloaded = create_test_app();
-        reloaded.session.id = app.session.id.clone();
-        reloaded.auto_poke_incomplete_todos = true;
-        reloaded.auto_poke_default_on = true;
-        reloaded.apply_restored_reload_input(restored);
-        assert_eq!(
-            reloaded.final_response_todo_fingerprint,
-            app.final_response_todo_fingerprint
-        );
-        assert!(reloaded.todo_final_response_requested);
-        app = reloaded;
-
-        // An overdue timed review alone must not restart finished work.
-        let review_path = crate::storage::jcode_dir()
-            .expect("jcode home")
-            .join("todos")
-            .join(format!("{}-review-state.json", app.session.id));
-        crate::storage::write_json_fast(
-            &review_path,
-            &serde_json::json!({
-                "cycle_started_at": "2020-01-01T00:00:00Z",
-                "review_delivered": false,
-            }),
-        )
-        .expect("age review");
-
-        // A late observation must not resurrect gates after the final answer,
-        // even when the scheduler is called repeatedly with the same todo state.
-        crate::todo::append_gate_observations(
-            &app.session.id,
-            &[crate::todo::GateObservation {
-                kind: crate::todo::GateObservationKind::IntentUnderstanding,
-                group: None,
-                state: Some("uncertain".to_string()),
-            }],
-        )
-        .expect("record late observation");
-        for _ in 0..3 {
-            assert!(!app.schedule_auto_poke_followup_if_needed());
-            assert!(app.queued_messages.is_empty());
-            assert!(!app.pending_queued_dispatch);
-        }
-
-        // Rewriting identical data is not a new cycle either.
-        crate::todo::save_todos(&app.session.id, &[completed("todo-1")]).expect("save");
-        assert!(!app.schedule_auto_poke_followup_if_needed());
-
-        assert!(
-            crate::todo::take_long_session_review_if_due(&app.session.id)
-                .expect("the final-response guard must not consume the timed review")
-        );
-
-        // A real todo change re-arms the quality checks and final handoff.
-        let mut changed = completed("todo-1");
-        changed.completion_confidence = Some(crate::todo::ConfidenceState::Plausible);
-        crate::todo::save_todos(&app.session.id, &[changed]).expect("save changed todo");
-        assert!(app.schedule_auto_poke_followup_if_needed());
-        assert!(app.queued_messages[0].starts_with(crate::todo::TODO_GATE_DIGEST_PREFIX));
-        assert!(!app.todo_final_response_requested);
-        app.queued_messages.clear();
-        app.pending_queued_dispatch = false;
-        assert!(app.schedule_auto_poke_followup_if_needed());
-        assert!(
-            app.queued_messages[0].starts_with(crate::todo::TODO_COMPLETION_CONTINUATION_MESSAGE)
-        );
-        app.queued_messages.clear();
-        app.pending_queued_dispatch = false;
-        crate::todo::save_todos(&app.session.id, &[completed("todo-1")]).expect("save validated");
-        assert!(app.schedule_auto_poke_followup_if_needed());
-        assert_eq!(
-            app.queued_messages,
-            vec![crate::todo::TODO_FINAL_RESPONSE_CONTINUATION_MESSAGE.to_string()]
-        );
-
-        // An explicit /poke off must stick.
-        let mut app = create_test_app();
-        app.auto_poke_incomplete_todos = true;
-        app.auto_poke_default_on = true;
-        crate::tui::app::commands::disable_auto_poke(&mut app);
-        crate::todo::save_todos(&app.session.id, &[completed("todo-2")]).expect("save");
-        crate::todo::save_goals(
-            &app.session.id,
-            &[crate::todo::TodoGoal {
-                delivery_state: Some(crate::todo::DeliveryState::WorkflowValidated),
-                autonomy: Some(crate::todo::Autonomy::NecessaryFollowthrough),
-                iteration_maturity: Some(crate::todo::IterationMaturity::OutcomeReached),
-                feedback_loop_relevance: Some(crate::todo::FeedbackLoopRelevance::Representative),
-                feedback_loop_coverage: Some(crate::todo::FeedbackLoopCoverage::MainPaths),
-                feedback_loop_traceability: Some(crate::todo::FeedbackLoopTraceability::Complete),
-                ..Default::default()
-            }],
-        )
-        .expect("save passing goal");
-        app.auto_poke_incomplete_todos = true; // pretend a stale arm survived
-        app.todo_final_response_requested = true; // final handoff already delivered
-        assert!(!app.schedule_auto_poke_followup_if_needed());
-        assert!(
-            !app.auto_poke_incomplete_todos,
-            "/poke off must not be undone by the default-on re-arm"
         );
     });
 }

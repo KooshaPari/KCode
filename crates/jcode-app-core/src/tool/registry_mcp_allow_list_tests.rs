@@ -15,11 +15,12 @@ fn allowing_mcp_also_allows_dynamic_server_tools() {
 fn disabling_mcp_also_disables_dynamic_server_tools() {
     let disabled = HashSet::from(["mcp".to_string()]);
 
-    assert!(tool_name_is_disabled(&disabled, "mcp"));
+    assert!(tool_name_is_disabled(&disabled, "mcp", &[]));
     assert!(tool_name_is_disabled(
         &disabled,
-        "mcp__filesystem__read_file"
+        "mcp__filesystem__read_file",
+        &[]
     ));
-    assert!(!tool_name_is_disabled(&disabled, "mcpish"));
-    assert!(!tool_name_is_disabled(&disabled, "bash"));
+    assert!(!tool_name_is_disabled(&disabled, "mcpish", &[]));
+    assert!(!tool_name_is_disabled(&disabled, "bash", &[]));
 }

@@ -204,9 +204,13 @@ use request_watchdog::{
     RequestHandlerWatchdog, RequestHandlerWatchdogContext, log_request_lifecycle_handled,
     reject_if_agent_busy_for_request, should_start_idle_soft_interrupt,
 };
+pub(super) use request_watchdog::send_agent_busy_error;
 #[path = "client_event_control.rs"]
 mod client_event_control;
-use client_event_control::*;
+pub(super) use client_event_control::{
+    poll_agent_compaction_completion, refresh_session_control_handle, server_reload_starting,
+    todos_event_key,
+};
 
 #[expect(
     clippy::too_many_arguments,

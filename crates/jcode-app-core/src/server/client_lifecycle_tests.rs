@@ -981,7 +981,7 @@ async fn terminal_reconciliation_waits_for_terminal_enqueue_for_done_and_error()
                 last_seen: Instant::now(),
                 is_processing: true,
                 current_tool_name: Some("old tool".into()),
-                terminal_env: Vec::new(),
+                terminal_env: Some(Vec::new()),
                 disconnect_tx,
             },
         )])));

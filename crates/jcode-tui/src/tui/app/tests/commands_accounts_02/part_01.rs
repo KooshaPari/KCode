@@ -9,8 +9,6 @@ fn remote_account_fixture(label: &str) -> crate::protocol::AccountUsageSnapshot 
         secondary_label: None,
         seven_day_ratio: None,
         resets_at: None,
-        openai_reset_credits: None,
-        anthropic_limit_reset: None,
         error: None,
         banked_resets: None,
         banked_expires_at: None,

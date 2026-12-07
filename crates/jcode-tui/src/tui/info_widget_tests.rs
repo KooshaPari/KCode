@@ -139,34 +139,6 @@ fn kv_cache_without_reuse_baseline_shows_observed_hit_rate() {
         last_read_tokens: Some(4_000),
         ..Default::default()
     };
-    let normal_text = lines_text(&render_todos_widget(&data, Rect::new(0, 0, 80, 8)).all_lines());
-    assert!(normal_text.contains("plausible"));
-    assert!(normal_text.contains("plausible"));
-    assert!(normal_text.contains("plausible"));
-
-    let expanded_text = lines_text(&render_todos_expanded(&data, Rect::new(0, 0, 80, 8)));
-    assert!(expanded_text.contains("plausible"));
-    assert!(expanded_text.contains("plausible"));
-    assert!(expanded_text.contains("plausible"));
-
-    let compact_text = lines_text(&render_todos_compact(&data, Rect::new(0, 0, 80, 2)));
-    assert!(compact_text.contains("plausible"));
-}
-
-#[test]
-fn todos_widgets_render_group_headers_when_groups_present() {
-    let mk = |group: Option<&str>, id: &str, status: &str| crate::todo::TodoItem {
-        group: group.map(|g| g.to_string()),
-        id: id.to_string(),
-        content: format!("task {id}"),
-        status: status.to_string(),
-        priority: "medium".to_string(),
-        confidence: Some(crate::todo::ConfidenceState::from_legacy_score(80)),
-        completion_confidence: None,
-        confidence_history: Vec::new(),
-        blocked_by: Vec::new(),
-        assigned_to: None,
-    };
     let data = InfoWidgetData {
         cache_hit_info: Some(cache.clone()),
         ..Default::default()
@@ -889,17 +861,19 @@ fn swarm_widget_dock_mode_lists_managed_agents() {
     let title = lines_text_concat(framed.title.as_slice());
     assert!(title.contains("1/2 active"), "got: {title}");
     let footer = lines_text_concat(framed.footer_right.as_slice());
-    assert!(
-        footer.contains("nodes 3/7"),
-        "plan meter on the border: {footer}"
-    );
+    assert!(footer.is_empty(), "plan meter must not render: {footer}");
+    assert!(!lines_text_concat(&framed.lines).contains("2/5"));
+    // One row per agent: working agents before finished ones.
+    assert_eq!(framed.lines.len(), 2, "one row per agent");
+    let rows: Vec<String> = framed
+        .lines
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+        .collect();
+    assert!(rows[0].contains("★ researcher"), "{rows:?}");
     assert!(
         !rows[0].contains("2/5"),
         "todo progress must not appear on the row: {rows:?}"
-    );
-    assert!(
-        footer.contains("nodes 3/7"),
-        "plan meter on the border: {footer}"
     );
     assert!(rows[1].starts_with("✓ reviewer"), "{rows:?}");
     for line in &framed.lines {
@@ -1365,7 +1339,7 @@ fn running_background_task_outranks_passive_stat_widgets() {
         assert!(bg < data.effective_priority(WidgetKind::KvCache));
         assert!(bg < data.effective_priority(WidgetKind::ModelInfo));
         assert!(bg < data.effective_priority(WidgetKind::UsageLimits));
-        assert!(bg > data.effective_priority(WidgetKind::Todos));
+        assert!(bg < data.effective_priority(WidgetKind::GitStatus));
     }
     let done = with(BackgroundTaskRowStatus::Completed);
     assert_eq!(
@@ -1642,19 +1616,8 @@ fn widget_gallery() {
         render_single_widget,
     };
     let now = Instant::now();
-    let mut todos = vec![
-        todo_item("a", "wire Framed into render path", "completed", None),
-        todo_item("b", "convert every widget", "completed", None),
-        todo_item("c", "fix tests after refactor", "in_progress", None),
-        todo_item("d", "build and reload", "pending", None),
-        todo_item("e", "show gallery", "pending", None),
-        todo_item("f", "commit", "pending", None),
-        todo_item("g", "celebrate", "pending", None),
-    ];
-    todos[0].completion_confidence = Some(crate::todo::ConfidenceState::from_legacy_score(95));
     let agent_file = std::path::PathBuf::from("/repo/src/tui/info_widget.rs");
     let data = InfoWidgetData {
-        todos,
         memory_info: Some(MemoryInfo {
             total_count: 42,
             project_count: 30,
@@ -1732,7 +1695,6 @@ fn widget_gallery() {
                     ),
                 ]
             },
-            plan_progress: Some((4, 2, 9)),
             ..Default::default()
         }),
         background_info: Some(BackgroundInfo {
@@ -1899,7 +1861,6 @@ fn widget_gallery() {
     };
 
     let kinds = [
-        WidgetKind::Todos,
         WidgetKind::MemoryActivity,
         WidgetKind::SwarmStatus,
         WidgetKind::BackgroundTasks,

@@ -11,9 +11,8 @@ use jcode_message_types::{ConnectionPhase, Message, StreamEvent, ToolDefinition}
 use jcode_provider_antigravity::{
     AVAILABLE_MODELS, CatalogModel, CatalogSnapshot, DEFAULT_FALLBACK_MODEL, PersistedCatalog,
     X_GOOG_API_CLIENT, antigravity_compatible_schema, antigravity_user_agent, catalog_is_stale,
-    catalog_model_detail, client_metadata_header, generate_content_api_url,
-    is_retryable_empty_turn, merge_antigravity_model_ids, remap_unsupported_model,
-    stream_generate_content_api_url,
+    catalog_model_detail, client_metadata_header, merge_antigravity_model_ids,
+    remap_unsupported_model, stream_generate_content_api_url,
 };
 #[cfg(test)]
 use jcode_provider_antigravity::{

@@ -638,13 +638,6 @@ fn message_start_warns_when_server_substitutes_a_different_model() {
     // Anthropic can silently alias an unavailable model id to a different model
     // (observed: claude-fable-5 -> claude-haiku-4-5). When the served model
     // differs from the requested base id, we must surface a StatusDetail warning
-}
-
-#[test]
-fn message_start_warns_when_server_substitutes_a_different_model() {
-    // Anthropic can silently alias an unavailable model id to a different model
-    // (observed: claude-fable-5 -> claude-haiku-4-5). When the served model
-    // differs from the requested base id, we must surface a StatusDetail warning
     // so the user is not misled about which model answered.
     let mut state = SseStreamState {
         requested_model_base: "claude-fable-5".to_string(),
@@ -961,9 +954,9 @@ async fn test_orphaned_tool_result_is_rewritten_as_text() {
     // repair answered it, then a late result for a tool_use that is not in the
     // transcript was persisted right after. Anthropic 400s on that orphan.
     let provider = AnthropicProvider::new();
-    let msg = |role, content| Message {
+    let msg = |role, content: Vec<ContentBlock>| Message {
         role,
-        content,
+        content: content.into(),
         timestamp: None,
         tool_duration_ms: None,
     };
@@ -1057,9 +1050,9 @@ async fn test_displaced_tool_result_still_answers_tool_use_in_place() {
     // rewrite turns the late result into text, so tool_x would otherwise be
     // left without a tool_result right after it (HTTP 400).
     let provider = AnthropicProvider::new();
-    let msg = |role, content| Message {
+    let msg = |role, content: Vec<ContentBlock>| Message {
         role,
-        content,
+        content: content.into(),
         timestamp: None,
         tool_duration_ms: None,
     };

@@ -122,7 +122,7 @@ pub(super) fn reject_if_agent_busy_for_request(
     true
 }
 
-pub(super) fn send_agent_busy_error(
+pub(in crate::server) fn send_agent_busy_error(
     request_id: u64,
     request_kind: &'static str,
     client_session_id: &str,
