@@ -93,6 +93,7 @@ members = [
     "crates/jcode-terminal-prompt",
     "crates/jcode-voice",
     "crates/jcode-desktop-open",
+    "crates/jcode-desktop-canvas",
     "crates/jcode-companion",
     "crates/jcode-telemetry-core",
     "crates/jcode-tui-workspace",

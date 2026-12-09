@@ -3928,6 +3928,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "jcode-desktop-canvas"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "jcode-desktop-open"
 version = "0.1.0"
 dependencies = [
