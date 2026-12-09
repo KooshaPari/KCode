@@ -98,6 +98,7 @@ members = [
     "crates/jcode-terminal-image",
     "crates/jcode-telemetry-core",
     "crates/jcode-tui-workspace",
+    "crates/jcode-desktop-canvas",
     "crates/jcode-render-core",
     "crates/jcode-permission-bubble",
     "crates/jcode-session-memory",
