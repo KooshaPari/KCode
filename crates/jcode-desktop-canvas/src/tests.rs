@@ -79,6 +79,25 @@ fn unknown_drop_target_does_not_remove_item() {
 }
 
 #[test]
+fn unknown_drop_target_restores_original_position() {
+    let mut canvas = CanvasState::new();
+    canvas.open_item("first", ItemKind::Chat);
+    let (_, item) = canvas.open_item("second", ItemKind::Chat);
+
+    assert!(!canvas.drop_item(
+        item,
+        DropTarget::TabStrip {
+            pane: 999,
+            index: 0
+        }
+    ));
+    let pane = canvas.pane(1).unwrap();
+    assert_eq!(pane.tabs.len(), 2);
+    assert_eq!(pane.position(item), Some(1));
+    assert_eq!(pane.active().unwrap().id, item);
+}
+
+#[test]
 fn move_prompt_always_ends_with_work_instruction() {
     for mode in [MoveMode::CopySession, MoveMode::FreshWithHandoff] {
         let prompt = move_prompt(mode, "handoff body");
