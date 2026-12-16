@@ -162,8 +162,8 @@ pub(crate) fn render_idle_animation_into(buf: &mut Buffer, area: Rect, elapsed: 
 // builds. They are imported under their original names so the call sites and
 // tests below are unchanged.
 use jcode_tui_anim::{
-    hsv_to_rgb, sample_black_hole, sample_donut, sample_gyroscope, sample_orbit_rings,
-    shape_char_3x3,
+    KEK_DOTS, KekVariant, hsv_to_rgb, sample_black_hole, sample_donut, sample_gyroscope,
+    sample_orbit_rings, shape_char_3x3,
 };
 
 fn animation_seed() -> u64 {
@@ -380,6 +380,54 @@ pub(crate) fn render_idle_animation(buf: &mut Buffer, area: Rect, elapsed: f32) 
         // optimized.
         blit_idle(buf, area, hit, lum_map, sw, time_hue);
     });
+
+    // The faint mark is drawn over finished text cells so it uses the same
+    // dot-matrix text grid as the saved samples and never changes toroid
+    // geometry. Reading the switch each frame makes it live-reloadable.
+    let variant = KekVariant::from_env();
+    overlay_kek_into_buffer(variant, buf, area);
+}
+
+/// Apply the faint `kek` glyphs to already-blitted animation cells.
+fn overlay_kek_into_buffer(variant: KekVariant, buf: &mut Buffer, area: Rect) {
+    if variant == KekVariant::Off || area.width < 4 || area.height < 7 {
+        return;
+    }
+
+    let scale = match variant {
+        KekVariant::Off => return,
+        KekVariant::Contained => 1,
+        KekVariant::Crack => 2,
+    };
+    let left = area.x + (area.width - 9 * scale as u16) / 2;
+    let top = area.y + (area.height - 7 * scale as u16) / 2;
+
+    for (row, dots) in KEK_DOTS.iter().enumerate() {
+        for (col, &dot) in dots.iter().enumerate() {
+            if dot == 0 {
+                continue;
+            }
+            for sy in 0..scale {
+                for sx in 0..scale {
+                    let x = left + (col * scale + sx) as u16;
+                    let y = top + (row * scale + sy) as u16;
+                    if x >= area.right() || y >= area.bottom() {
+                        continue;
+                    }
+
+                    let cell = &mut buf[(x, y)];
+                    // Contained is clipped to the toroid silhouette; crack
+                    // punches through it into previously blank cells.
+                    if variant == KekVariant::Contained && cell.symbol() == " " {
+                        continue;
+                    }
+                    cell.set_symbol(":");
+                    // Roughly 35% intensity relative to bright toroid cells.
+                    cell.set_fg(rgb(64, 64, 64));
+                }
+            }
+        }
+    }
 }
 
 /// Composite the subpixel `hit`/`lum_map` grids into terminal cells, writing
@@ -719,5 +767,72 @@ mod tests {
     #[test]
     fn three_rings_fit_small_viewports_without_touching_border() {
         assert_idle_sampler_stays_off_border_on_small_viewports("three_rings", sample_gyroscope);
+    }
+
+    /// Render the real TUI buffer to the same plain-text shape as the saved
+    /// samples, so the variants can be compared as text frames.
+    fn render_kek_tui_text(variant: KekVariant) -> Vec<String> {
+        let area = Rect::new(0, 0, 80, 24);
+        // Build the base frame with the same sampler and blit path as the
+        // samples. Applying the overlay here avoids mutating process-wide env
+        // in parallel tests.
+        const SUB: usize = 3;
+        let sw = area.width as usize * SUB;
+        let sh = area.height as usize * SUB;
+        let mut hit = vec![false; sw * sh];
+        let mut lum = vec![0.0f32; sw * sh];
+        let mut z = vec![0.0f32; sw * sh];
+        sample_donut(0.4, sw, sh, &mut hit, &mut lum, &mut z);
+        let mut buf = Buffer::empty(area);
+        blit_idle(&mut buf, area, &hit, &lum, sw, 0.4 * 40.0);
+        overlay_kek_into_buffer(variant, &mut buf, area);
+
+        (0..area.height)
+            .map(|y| {
+                (0..area.width)
+                    .map(|x| buf[(x, y)].symbol().chars().next().unwrap_or(' '))
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn kek_variants_produce_distinct_tui_text_frames() {
+        let off = render_kek_tui_text(KekVariant::Off);
+        let contained = render_kek_tui_text(KekVariant::Contained);
+        let crack = render_kek_tui_text(KekVariant::Crack);
+
+        assert_eq!(off.len(), 24);
+        assert!(off.iter().all(|line| line.chars().count() == 80));
+        assert_ne!(off, contained);
+        assert_ne!(off, crack);
+        assert_ne!(contained, crack);
+    }
+
+    #[test]
+    fn kek_contained_follows_the_toroid_silhouette_in_tui_frame() {
+        let contained = render_kek_tui_text(KekVariant::Contained);
+        assert!(contained.iter().any(|line| line.contains(':')));
+    }
+
+    #[test]
+    fn kek_crack_breaks_out_in_tui_frame() {
+        let contained = render_kek_tui_text(KekVariant::Contained);
+        let crack = render_kek_tui_text(KekVariant::Crack);
+        let changed = crack
+            .iter()
+            .zip(contained.iter())
+            .flat_map(|(a, b)| a.chars().zip(b.chars()))
+            .filter(|(a, b)| a != b)
+            .count();
+        let off = render_kek_tui_text(KekVariant::Off);
+        let escaped = crack
+            .iter()
+            .zip(off.iter())
+            .flat_map(|(a, b)| a.chars().zip(b.chars()))
+            .filter(|(a, b)| *a == ':' && *b == ' ')
+            .count();
+        assert!(changed > 0);
+        assert!(escaped > 0);
     }
 }
