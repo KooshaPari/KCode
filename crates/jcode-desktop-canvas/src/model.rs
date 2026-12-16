@@ -166,11 +166,11 @@ impl CanvasState {
 
         match target {
             DropTarget::TabStrip { pane, index } => {
-                let Some((_, item)) = self.remove_item(item_id) else {
+                let Some((source_pane, source_index, item)) = self.remove_item(item_id) else {
                     return false;
                 };
                 let Some(pane_state) = self.panes.iter_mut().find(|p| p.id == pane) else {
-                    self.restore_item(item_id, item);
+                    self.restore_item(source_pane, source_index, item);
                     return false;
                 };
                 pane_state.insert(index, item);
@@ -180,7 +180,7 @@ impl CanvasState {
                 if !self.panes.iter().any(|p| p.id == pane) {
                     return false;
                 }
-                let Some((_, item)) = self.remove_item(item_id) else {
+                let Some((_, _, item)) = self.remove_item(item_id) else {
                     return false;
                 };
                 if let Some(pane_state) = self.panes.iter_mut().find(|p| p.id == pane) {
@@ -192,7 +192,7 @@ impl CanvasState {
                 }
             }
             DropTarget::NewPane | DropTarget::AppWindow { .. } => {
-                let Some((_, item)) = self.remove_item(item_id) else {
+                let Some((_, _, item)) = self.remove_item(item_id) else {
                     return false;
                 };
                 let pane_id = self.new_pane();
@@ -213,24 +213,28 @@ impl CanvasState {
             .any(|pane| pane.position(item_id).is_some())
     }
 
-    fn remove_item(&mut self, item_id: ItemId) -> Option<(PaneId, CanvasItem)> {
+    fn remove_item(&mut self, item_id: ItemId) -> Option<(PaneId, usize, CanvasItem)> {
         for pane in &mut self.panes {
-            if let Some((_, item)) = pane.remove(item_id) {
-                return Some((pane.id, item));
+            if let Some((index, item)) = pane.remove(item_id) {
+                return Some((pane.id, index, item));
             }
         }
         None
     }
 
-    fn restore_item(&mut self, item_id: ItemId, item: CanvasItem) {
-        if self.panes.is_empty() {
-            self.new_pane();
-        }
-        if let Some(pane) = self.panes.first_mut() {
-            let max_index = pane.tabs.len() as u64;
-            let index = item_id.min(max_index) as usize;
+    /// Put an item back where it came from after a failed drop. The original
+    /// pane and tab index are authoritative; the item id is not a position.
+    fn restore_item(&mut self, pane_id: PaneId, index: usize, item: CanvasItem) {
+        if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == pane_id) {
             pane.insert(index, item);
+            return;
         }
+        let pane_id = self.new_pane();
+        self.panes
+            .iter_mut()
+            .find(|pane| pane.id == pane_id)
+            .expect("new_pane created a pane")
+            .insert(0, item);
     }
 }
 
