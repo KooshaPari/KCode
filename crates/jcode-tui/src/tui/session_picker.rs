@@ -25,6 +25,7 @@ pub use jcode_tui_session_picker::{
     SessionSource,
 };
 
+mod canvas;
 mod filter;
 mod loading;
 mod memory;
@@ -241,6 +242,9 @@ pub struct SessionPicker {
     crashed_session_ids: HashSet<String>,
     last_list_area: Option<Rect>,
     last_preview_area: Option<Rect>,
+    /// Positive-space reservation for the compact session/search card in the
+    /// full-frame resume canvas. `None` means the classic split-pane layout.
+    reserved_panel_area: Option<Rect>,
     /// Whether to show debug/test/canary sessions
     show_test_sessions: bool,
     /// Current list filter mode
@@ -321,6 +325,7 @@ impl SessionPicker {
             crashed_session_ids,
             last_list_area: None,
             last_preview_area: None,
+            reserved_panel_area: None,
             show_test_sessions: false,
             filter_mode: SessionFilterMode::All,
             search_query: String::new(),
@@ -366,6 +371,7 @@ impl SessionPicker {
             crashed_session_ids: HashSet::new(),
             last_list_area: None,
             last_preview_area: None,
+            reserved_panel_area: None,
             show_test_sessions: false,
             filter_mode: SessionFilterMode::All,
             search_query: String::new(),
@@ -443,6 +449,7 @@ impl SessionPicker {
             crashed_session_ids,
             last_list_area: None,
             last_preview_area: None,
+            reserved_panel_area: None,
             show_test_sessions: false,
             filter_mode: SessionFilterMode::All,
             search_query: String::new(),
@@ -1356,18 +1363,26 @@ impl SessionPicker {
 
         // Draw the bordered block first so we know the inner rect (which drives
         // wrapping width and the scrollbar decision) before building content.
+        // In resume-canvas mode the conversation owns the whole frame (no boxed
+        // second pane), so the transcript is wrapped at the full `area` width and
+        // the compact session card is painted over the right edge afterwards.
         let preview_border_color = if self.focus == PaneFocus::Preview {
             rgb(130, 130, 160)
         } else {
             rgb(70, 70, 70)
         };
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(" Preview ")
-            .border_style(Style::default().fg(preview_border_color));
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
+        let inner = if self.reserved_panel_area.is_some() {
+            area
+        } else {
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .title(" Preview ")
+                .border_style(Style::default().fg(preview_border_color));
+            let inner = block.inner(area);
+            frame.render_widget(block, area);
+            inner
+        };
         if inner.width == 0 || inner.height == 0 {
             return;
         }
@@ -2219,9 +2234,21 @@ impl SessionPicker {
         if has_onboarding && self.visible_sessions.is_empty() {
             self.last_list_area = None;
             self.last_preview_area = None;
+            self.reserved_panel_area = None;
             self.render_onboarding_band(frame, frame.area());
             return;
         }
+
+        // Resume canvas: the conversation owns the full frame and the session
+        // list/search live in a bounded card reserved over the right edge. This
+        // is the PR452 `d163248e6`/`f144d0c7f` behavior, adapted to master's
+        // simplified (image-free) preview core. The first-run onboarding and
+        // compact-terminal paths above keep their classic rendering.
+        if !has_onboarding {
+            self.render_resume_canvas(frame);
+            return;
+        }
+        self.reserved_panel_area = None;
 
         // Build vertical constraints
         let mut v_constraints = Vec::new();
