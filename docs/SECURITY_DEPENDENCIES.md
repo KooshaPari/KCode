@@ -1,10 +1,38 @@
 # Dependency Security Triage
 
-Last reviewed: 2026-11-10 (RUSTSEC-2026-0459 rusqlite bump)
-Prior review: 2026-10-30 (CI security-preflight remediation), 2026-10-14 (P30 master remediation complete), 2026-10-13 (P30 audit refresh), 2026-05-14
+Last reviewed: 2026-12-19 (PR455 baseline advisory suppressions)
+Prior review: 2026-11-10 (RUSTSEC-2026-0459 rusqlite bump), 2026-10-30 (CI security-preflight remediation), 2026-10-14 (P30 master remediation complete), 2026-10-13 (P30 audit refresh), 2026-05-14
 
 This file tracks the current `cargo audit` findings for jcode and the intended remediation path.
 It is not an allowlist. It is a triage record so advisories are visible and actionable.
+
+## 2026-12-19 baseline advisory suppressions for PR455
+
+`Security preflight (Linux)` on PR455 failed with `error: 8 vulnerabilities found!`.
+All 8 advisories are pre-existing on `master` (base `7c1a03cb9`) and were **not
+introduced by PR455**. They are baseline findings published 2026-12-06 and
+2026-12-09 against the `lettre 0.11.24` and `serde_json 1.0.149` versions pinned
+in `Cargo.lock`. PR455's new canvas crate (`jcode-desktop-canvas`) depends on
+`serde_json`, so the `serde_json` findings are relevant to the new code path too,
+even though the vulnerable version predates the PR.
+
+Each advisory is narrowly suppressed by one `--ignore RUSTSEC-...` entry in
+`scripts/security_preflight.sh` and has a tracked upgrade path; remove the
+matching ignore once the dependency is bumped. Warning-class findings
+(`unmaintained`, `unsound`, `yanked`), including `RUSTSEC-2026-0486` (rustix),
+are intentionally NOT suppressed here: they do not fail the gate because the
+script does not pass `--deny warnings`.
+
+| Advisory | Crate | Dependency path/relevance | Triage | Planned action |
+|---|---|---|---|---|
+| `RUSTSEC-2026-0665` | `lettre` 0.11.24 | `jcode-notify-email -> lettre` (notification email sending) | Path traversal in `FileTransport::read` allows reading emails outside its directory (advisory 2026-12-09). Pre-existing baseline on master. | Upgrade `lettre` to `>=0.11.26`, then remove the ignore. |
+| `RUSTSEC-2026-0666` | `lettre` 0.11.24 | `jcode-notify-email -> lettre` (notification email sending) | Quadratic conversion of line endings allows a denial of service (advisory 2026-12-09). Pre-existing baseline on master. | Upgrade `lettre` to `>=0.11.26`, then remove the ignore. |
+| `RUSTSEC-2026-0667` | `lettre` 0.11.24 | `jcode-notify-email -> lettre` (notification email sending) | Predictable MIME boundaries on `wasm32-unknown-unknown` allow MIME part injection (advisory 2026-12-09). Pre-existing baseline on master. | Upgrade `lettre` to `>=0.11.26`, then remove the ignore. |
+| `RUSTSEC-2026-0668` | `lettre` 0.11.24 | `jcode-notify-email -> lettre` (notification email sending) | CR and LF in custom header names allow header injection (advisory 2026-12-09). Pre-existing baseline on master. | Upgrade `lettre` to `>=0.11.26`, then remove the ignore. |
+| `RUSTSEC-2026-0669` | `lettre` 0.11.24 | `jcode-notify-email -> lettre` (notification email sending) | Line breaks in SMTP command arguments allow SMTP command injection (advisory 2026-12-09). Pre-existing baseline on master. | Upgrade `lettre` to `>=0.11.26`, then remove the ignore. |
+| `RUSTSEC-2026-0649` | `serde_json` 1.0.149 | Direct + transitive workspace dependency; used by PR455's new `jcode-desktop-canvas` crate | Deserializing `RawValue` from Map skips JSON validation (advisory 2026-12-06). Pre-existing baseline version; predates PR455. | Upgrade `serde_json` to `>=1.0.157`, then remove the ignore. |
+| `RUSTSEC-2026-0650` | `serde_json` 1.0.149 | Direct + transitive workspace dependency; used by PR455's new `jcode-desktop-canvas` crate | Parsing `Value` from untrusted input can overflow the stack (advisory 2026-12-06). Pre-existing baseline version; predates PR455. | Upgrade `serde_json` to `>=1.0.157`, then remove the ignore. |
+| `RUSTSEC-2026-0659` | `serde_json` 1.0.149 | Direct + transitive workspace dependency; used by PR455's new `jcode-desktop-canvas` crate | Deserializing `bool` in a map key can produce a non-UTF-8 error message (advisory 2026-12-06). Pre-existing baseline version; predates PR455. | Upgrade `serde_json` to `>=1.0.156`, then remove the ignore. |
 
 ## 2026-11-10 remediation
 

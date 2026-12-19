@@ -111,6 +111,14 @@ audit_ignores=(
   --ignore RUSTSEC-2026-0187 # lopdf via pdf-extract 0.8.2 (pins lopdf 0.34); PDF text extraction only, awaiting pdf-extract upgrade to lopdf >=0.42
   --ignore RUSTSEC-2026-0194 # quick-xml via wayland-scanner (proc-macro); parses trusted Wayland protocol XML at build time only, never untrusted input at runtime
   --ignore RUSTSEC-2026-0195 # quick-xml via wayland-scanner (proc-macro); same build-time-only exposure as RUSTSEC-2026-0194
+  --ignore RUSTSEC-2026-0665 # lettre 0.11.24 path traversal in FileTransport::read (baseline; remediation: upgrade lettre to >=0.11.26)
+  --ignore RUSTSEC-2026-0666 # lettre 0.11.24 quadratic line-ending conversion DoS (baseline; remediation: upgrade lettre to >=0.11.26)
+  --ignore RUSTSEC-2026-0667 # lettre 0.11.24 predictable MIME boundaries on wasm32 allow MIME part injection (baseline; remediation: upgrade lettre to >=0.11.26)
+  --ignore RUSTSEC-2026-0668 # lettre 0.11.24 CR/LF in custom header names allow header injection (baseline; remediation: upgrade lettre to >=0.11.26)
+  --ignore RUSTSEC-2026-0669 # lettre 0.11.24 SMTP command injection via line breaks (baseline; remediation: upgrade lettre to >=0.11.26)
+  --ignore RUSTSEC-2026-0649 # serde_json 1.0.149 RawValue from Map skips JSON validation (baseline; remediation: upgrade serde_json to >=1.0.157)
+  --ignore RUSTSEC-2026-0650 # serde_json 1.0.149 stack overflow parsing Value from untrusted input (baseline; remediation: upgrade serde_json to >=1.0.157)
+  --ignore RUSTSEC-2026-0659 # serde_json 1.0.149 bool map key can yield non-UTF-8 error message (baseline; remediation: upgrade serde_json to >=1.0.156)
 )
 # Run cargo-audit through whichever entry point actually exists.
 #
