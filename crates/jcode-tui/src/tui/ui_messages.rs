@@ -1,6 +1,8 @@
 use super::*;
 #[path = "ui_messages_cache.rs"]
 mod cache_support;
+#[path = "ui_messages_system_notice.rs"]
+mod system_notice;
 use crate::message::{
     ParsedBackgroundTaskNotification, ParsedBackgroundTaskProgressNotification,
     parse_background_task_notification_markdown,
@@ -9,6 +11,7 @@ use crate::message::{
 pub(super) use cache_support::get_cached_message_lines;
 use cache_support::{centered_wrap_width, left_pad_lines_for_centered_mode};
 use std::borrow::Cow;
+use system_notice::render_single_line_system_notice;
 use unicode_width::UnicodeWidthStr;
 
 const MAX_INLINE_DIFF_LINES: usize = 12;
@@ -45,60 +48,6 @@ fn normalize_system_content_for_display(content: &str) -> Cow<'_, str> {
         .replace("⏳ ", "... ")
         .replace("⏰ ", "* ");
     Cow::Owned(normalized)
-}
-
-fn render_single_line_system_notice(
-    msg: &DisplayMessage,
-    width: u16,
-) -> Option<Vec<Line<'static>>> {
-    let is_launch_hotkey_notice = msg.title.as_deref() == Some("Launch hotkeys");
-    let is_update_divergence_notice = msg.content.starts_with("Update diverged. Press ")
-        || msg.content.starts_with("Local and upstream have diverged");
-    let is_cold_cache_notice = msg.content.starts_with("🧊 Prompt cache went cold");
-    // Summarize internal reload directives for display only. The stored message
-    // and the model's instructions keep their full semantics. The new
-    // continuation message is multi-line; collapse it to one bounded line.
-    let is_reload_notice = ["Reload succeeded (", "Reload complete."]
-        .iter()
-        .any(|prefix| {
-            msg.content
-                .strip_prefix("[auto] ")
-                .unwrap_or(&msg.content)
-                .starts_with(prefix)
-        });
-    if !is_cold_cache_notice
-        && !is_launch_hotkey_notice
-        && !is_update_divergence_notice
-        && !is_reload_notice
-    {
-        return None;
-    }
-
-    let centered = markdown::center_code_blocks();
-    let line_width = centered_wrap_width(width.saturating_sub(4), centered, 96);
-    let display_content = normalize_system_content_for_display(&msg.content);
-    // Keep only the first sentence of a reload directive so a narrow viewport
-    // never turns the resume instructions into a paragraph.
-    let compact_source: &str = if is_reload_notice {
-        "Reload complete. Resuming your task."
-    } else {
-        display_content.as_ref()
-    };
-    let compact = compact_source
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let line = Line::from(Span::styled(compact, system_message_color()));
-    let mut lines = vec![super::truncate_line_with_ellipsis_to_width(
-        &line, line_width,
-    )];
-    if centered {
-        left_pad_lines_for_centered_mode(&mut lines, width);
-    }
-    for span in &mut lines[0].spans {
-        span.style.fg = Some(system_message_color());
-    }
-    Some(lines)
 }
 
 pub(crate) fn render_assistant_message(
