@@ -146,13 +146,10 @@ impl CanvasState {
         let pane_id = self.ensure_pane();
         let item_id = self.next_item_id;
         self.next_item_id += 1;
-        let pane = self
-            .panes
-            .iter_mut()
-            .find(|pane| pane.id == pane_id)
-            .expect("ensure_pane created a pane");
-        let index = pane.tabs.len();
-        pane.insert(index, CanvasItem::new(item_id, title, kind));
+        if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == pane_id) {
+            let index = pane.tabs.len();
+            pane.insert(index, CanvasItem::new(item_id, title, kind));
+        }
         (pane_id, item_id)
     }
 
@@ -196,13 +193,12 @@ impl CanvasState {
                     return false;
                 };
                 let pane_id = self.new_pane();
-                let pane_state = self
-                    .panes
-                    .iter_mut()
-                    .find(|p| p.id == pane_id)
-                    .expect("new_pane created a pane");
-                pane_state.insert(0, item);
-                true
+                if let Some(pane_state) = self.panes.iter_mut().find(|p| p.id == pane_id) {
+                    pane_state.insert(0, item);
+                    true
+                } else {
+                    false
+                }
             }
         }
     }
@@ -230,11 +226,9 @@ impl CanvasState {
             return;
         }
         let pane_id = self.new_pane();
-        self.panes
-            .iter_mut()
-            .find(|pane| pane.id == pane_id)
-            .expect("new_pane created a pane")
-            .insert(0, item);
+        if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == pane_id) {
+            pane.insert(0, item);
+        }
     }
 }
 
