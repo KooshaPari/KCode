@@ -15,4 +15,8 @@ publish = false
 name = "jcode_tui_anim"
 path = "src/lib.rs"
 
+[[bin]]
+name = "render-kek-samples"
+path = "src/bin/render_kek_samples.rs"
+
 [dependencies]
