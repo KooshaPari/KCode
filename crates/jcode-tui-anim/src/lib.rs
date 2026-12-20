@@ -19,6 +19,36 @@
 
 use std::sync::OnceLock;
 
+/// How the decorative `kek` mark is composed with the idle toroid.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum KekVariant {
+    /// Hide the mark entirely.
+    Off,
+    /// Clip the mark to the toroid silhouette.
+    #[default]
+    Contained,
+    /// Let the mark break through the toroid silhouette.
+    Crack,
+}
+
+impl KekVariant {
+    /// Parse the `JCODE_LOGO_KEK` switch. Unknown values fall back to the
+    /// documented default (`contained`), as do empty values.
+    pub fn from_env_value(value: Option<&str>) -> Self {
+        match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+            Some("off") => Self::Off,
+            Some("crack") => Self::Crack,
+            Some("contained") => Self::Contained,
+            _ => Self::default(),
+        }
+    }
+
+    /// Read the `JCODE_LOGO_KEK` switch from the process environment.
+    pub fn from_env() -> Self {
+        Self::from_env_value(std::env::var("JCODE_LOGO_KEK").ok().as_deref())
+    }
+}
+
 /// Build a `(cos, sin)` table for the angle sequence `0, step, 2*step, ...`
 /// produced by the original `while a < TAU { ...; a += step }` loops.
 ///
@@ -107,6 +137,139 @@ pub fn sample_donut(
             }
         }
     }
+}
+
+/// Seven rows of nine dot-matrix cells spell `kek` at the logo centre. Three
+/// columns form each letter and one blank column separates adjacent letters.
+pub const KEK_DOTS: [[u8; 9]; 7] = [
+    [1, 0, 1, 1, 1, 1, 1, 0, 1],
+    [1, 1, 0, 1, 0, 0, 1, 1, 0],
+    [1, 1, 0, 1, 0, 0, 1, 1, 0],
+    [1, 0, 1, 1, 1, 1, 1, 0, 1],
+    [1, 1, 0, 1, 0, 0, 1, 1, 0],
+    [1, 1, 0, 1, 0, 0, 1, 1, 0],
+    [1, 0, 1, 1, 1, 1, 1, 0, 1],
+];
+
+/// Render the `kek` mark over an existing toroid text frame.
+///
+/// `Contained` clips the mark to the toroid silhouette, like the Xbox X is
+/// bounded by the ball: strokes only replace dots already lit by the torus.
+/// `Crack` scales the same strokes up so they run past the shell into blank
+/// space, breaking out of the container. The mark is always faint (`:`).
+pub fn overlay_kek_text(variant: KekVariant, lines: &mut [String], display_width: usize) {
+    if variant == KekVariant::Off || lines.len() < 7 {
+        return;
+    }
+
+    let scale = match variant {
+        KekVariant::Contained => 1,
+        KekVariant::Crack => 2,
+        KekVariant::Off => unreachable!("Off was handled above"),
+    };
+    // Repeating each dot cell makes crack strokes twice as long without
+    // changing the letter shape. Narrow panes clamp to a zero origin and the
+    // per-cell bounds check below clips the glyph.
+    let glyph_w = 9 * scale;
+    let glyph_h = 7 * scale;
+    let left = display_width.saturating_sub(glyph_w) / 2;
+    let top = lines.len().saturating_sub(glyph_h) / 2;
+
+    for (row, dots) in KEK_DOTS.iter().enumerate() {
+        for (col, &dot) in dots.iter().enumerate() {
+            if dot == 0 {
+                continue;
+            }
+            for sy in 0..scale {
+                for sx in 0..scale {
+                    let x = left + col * scale + sx;
+                    let y = top + row * scale + sy;
+                    if y >= lines.len() || x >= display_width {
+                        continue;
+                    }
+
+                    // Find the character at cell `x`, accounting for UTF-8
+                    // widths in the existing toroid frame.
+                    let mut char_indices = lines[y].char_indices();
+                    let Some((byte, _)) = char_indices.nth(x) else {
+                        continue;
+                    };
+                    let ch = lines[y][byte..].chars().next().unwrap();
+                    let next_byte = byte + ch.len_utf8();
+                    // Contained respects the silhouette; crack punches through
+                    // it and may also light previously blank cells.
+                    if variant == KekVariant::Contained && ch == ' ' {
+                        continue;
+                    }
+                    lines[y].replace_range(byte..next_byte, ":");
+                }
+            }
+        }
+    }
+}
+
+/// Build a plain-text frame from the same hit map and glyph chooser used by the
+/// live TUI. Three subpixels map to one terminal cell.
+pub fn render_donut_text(elapsed: f32, cw: usize, ch: usize) -> Vec<String> {
+    const SUB_X: usize = 3;
+    const SUB_Y: usize = 3;
+    let (sw, sh) = (cw * SUB_X, ch * SUB_Y);
+    let mut hit = vec![false; sw * sh];
+    let mut lum = vec![0.0f32; sw * sh];
+    let mut z = vec![0.0f32; sw * sh];
+    sample_donut(elapsed, sw, sh, &mut hit, &mut lum, &mut z);
+
+    let mut lines = Vec::with_capacity(ch);
+    for row in 0..ch {
+        let mut line = String::with_capacity(cw);
+        for col in 0..cw {
+            let mut pattern = 0u16;
+            let mut total_lum = 0.0f32;
+            let mut count = 0u32;
+            for sy in 0..SUB_Y {
+                for sx in 0..SUB_X {
+                    let idx = (row * SUB_Y + sy) * sw + col * SUB_X + sx;
+                    if hit[idx] {
+                        pattern |= 1 << (sy * SUB_X + sx);
+                        total_lum += lum[idx];
+                        count += 1;
+                    }
+                }
+            }
+            let glyph = if count == 0 {
+                ' '
+            } else {
+                let t = (total_lum / count as f32 + 1.0) * 0.5;
+                shape_char_3x3(pattern, t)
+            };
+            line.push(glyph);
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// Render the three saved comparison text frames from one fixed animation frame.
+pub fn render_kek_samples(cw: usize, ch: usize) -> String {
+    const ELAPSED: f32 = 0.4;
+    let mut out = String::new();
+    for (name, variant) in [
+        ("off", KekVariant::Off),
+        ("contained", KekVariant::Contained),
+        ("crack", KekVariant::Crack),
+    ] {
+        out.push_str("=== ");
+        out.push_str(name);
+        out.push_str(" ===\n");
+        let mut lines = render_donut_text(ELAPSED, cw, ch);
+        overlay_kek_text(variant, &mut lines, cw);
+        for line in lines {
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out
 }
 
 pub fn sample_black_hole(
@@ -926,5 +1089,72 @@ mod tests {
     #[test]
     fn orbit_rings_table_is_bit_identical_to_reference() {
         assert_bit_identical("orbit_rings", ref_orbit_rings, sample_orbit_rings);
+    }
+
+    /// Render one text frame for a variant, as the saved samples do.
+    fn kek_text_frame(variant: KekVariant) -> Vec<String> {
+        let mut lines = render_donut_text(0.4, 80, 24);
+        overlay_kek_text(variant, &mut lines, 80);
+        lines
+    }
+
+    #[test]
+    fn kek_variant_parses_expected_values_and_defaults() {
+        assert_eq!(
+            KekVariant::from_env_value(Some("contained")),
+            KekVariant::Contained
+        );
+        assert_eq!(
+            KekVariant::from_env_value(Some(" CRACK ")),
+            KekVariant::Crack
+        );
+        assert_eq!(KekVariant::from_env_value(Some("OFF")), KekVariant::Off);
+        assert_eq!(KekVariant::from_env_value(None), KekVariant::Contained);
+        assert_eq!(
+            KekVariant::from_env_value(Some("nonsense")),
+            KekVariant::Contained
+        );
+    }
+
+    #[test]
+    fn kek_frames_are_distinct_and_preserve_toroid_geometry() {
+        let off = kek_text_frame(KekVariant::Off);
+        let contained = kek_text_frame(KekVariant::Contained);
+        let crack = kek_text_frame(KekVariant::Crack);
+
+        assert_eq!(off.len(), 24);
+        assert!(off.iter().all(|line| line.chars().count() == 80));
+        assert_ne!(off, contained);
+        assert_ne!(off, crack);
+        assert_ne!(contained, crack);
+
+        assert!(contained.iter().any(|line| line.contains(':')));
+    }
+
+    #[test]
+    fn kek_off_matches_the_untouched_toroid_frame() {
+        let plain = render_donut_text(0.4, 80, 24);
+        assert_eq!(kek_text_frame(KekVariant::Off), plain);
+    }
+
+    #[test]
+    fn kek_crack_breaks_out_of_the_contained_border() {
+        let off = kek_text_frame(KekVariant::Off);
+        let contained = kek_text_frame(KekVariant::Contained);
+        let crack = kek_text_frame(KekVariant::Crack);
+        let changed = crack
+            .iter()
+            .zip(contained.iter())
+            .flat_map(|(a, b)| a.chars().zip(b.chars()))
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(changed > 0, "crack should extend beyond the contained clip");
+        let crack_blank = crack
+            .iter()
+            .zip(off.iter())
+            .flat_map(|(a, b)| a.chars().zip(b.chars()))
+            .filter(|(a, b)| *a == ':' && *b == ' ')
+            .count();
+        assert!(crack_blank > 0, "crack should extend past the silhouette");
     }
 }
