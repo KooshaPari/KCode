@@ -12,6 +12,8 @@ use bytes::Bytes;
 use futures::StreamExt;
 use serde_json::Value;
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -62,7 +64,8 @@ where
                     }
                 })
                 .collect();
-            Some(PathBuf::from(dir).join(format!("{ms}-{safe_model}-sse.txt")))
+            let nonce = std::process::id() as u128 ^ (ms.wrapping_mul(6364136223846793005));
+            Some(PathBuf::from(dir).join(format!("{ms}-{nonce:x}-{safe_model}-sse.txt")))
         }
         _ => None,
     };
@@ -70,11 +73,11 @@ where
         if let Some(parent) = p.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(p)
-            .ok()
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        opts.open(p).ok()
     });
     if let Some(p) = capture_path.as_ref() {
         if file.is_some() {
@@ -126,11 +129,16 @@ fn dump_request_body(model: &str, request: &Value, dir: Option<&Path>) {
             }
         })
         .collect();
-    let path = dir.join(format!("{ms}-{safe_model}.json"));
+    let nonce = std::process::id() as u128 ^ (ms.wrapping_mul(6364136223846793005));
+    let path = dir.join(format!("{ms}-{nonce:x}-{safe_model}.json"));
 
     let write_result = (|| -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
-        let mut f = std::fs::File::create(&path)?;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        opts.mode(0o600);
+        let mut f = opts.open(&path)?;
         f.write_all(
             serde_json::to_string_pretty(request)
                 .unwrap_or_default()
@@ -162,6 +170,10 @@ mod sse_log_tests {
     #[tokio::test]
     async fn disabled_by_default_passes_chunks_through() {
         // No JCODE_PROVIDER_SSE_LOG: chunks pass through unchanged.
+        #[allow(unsafe_op_in_unsafe_fn)]
+        unsafe {
+            std::env::remove_var("JCODE_PROVIDER_SSE_LOG");
+        }
         let chunks: Vec<Result<bytes::Bytes, reqwest::Error>> = vec![
             Ok(bytes::Bytes::from_static(b"data: hello\n\n")),
             Ok(bytes::Bytes::from_static(b"data: world\n\n")),
@@ -227,7 +239,7 @@ mod sse_log_tests {
             .to_string_lossy()
             .to_string();
         assert!(
-            name.ends_with("minimax-m3-sse.txt"),
+            name.contains("-minimax-m3-sse.txt"),
             "sse capture name expected, got: {name}"
         );
         let written =
@@ -266,7 +278,7 @@ mod body_log_tests {
         entries.sort_by_key(|e| e.file_name());
         let name = entries[0].file_name().to_string_lossy().to_string();
         assert!(
-            name.ends_with("minimax-m3.json")
+            name.contains("-minimax-m3.json")
                 && name.chars().next().is_some_and(|c| c.is_ascii_digit()),
             "timestamped model name expected, got: {name}"
         );
@@ -294,7 +306,7 @@ mod body_log_tests {
         assert_eq!(entries.len(), 1);
         let name = entries[0].file_name().to_string_lossy().to_string();
         assert!(
-            name.ends_with("z-ai_glm_5.3.json"),
+            name.contains("-z-ai_glm_5.3.json"),
             "sanitized model expected, got: {name}"
         );
         let _ = std::fs::remove_dir_all(&dir);

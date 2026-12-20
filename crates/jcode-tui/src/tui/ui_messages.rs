@@ -520,7 +520,10 @@ pub(crate) fn render_system_message(
 
     if msg
         .content
-        .starts_with("◈ Server reload in progress - waiting for handoff")
+        .starts_with("⚡ Server reload in progress - waiting for handoff")
+        || msg
+            .content
+            .starts_with("◈ Server reload in progress - waiting for handoff")
         || msg.content.starts_with("⚡ Connection lost - retrying")
         || msg.content.starts_with("◈ Connection lost - retrying")
     {
