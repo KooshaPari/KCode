@@ -49,12 +49,42 @@ use std::sync::OnceLock;
 // Only the `#[cfg(not(test))]` delivery paths read these flags.
 #[cfg(not(test))]
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicUsize;
 #[cfg(not(test))]
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 
 const TELEMETRY_ENDPOINT: &str = "https://telemetry.jcode.sh/v1/event";
 const TELEMETRY_USAGE_ENDPOINT: &str = "https://telemetry.jcode.sh/v2/usage";
+
+/// Background payloads queued but not yet delivered (or abandoned).
+static TELEMETRY_IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+
+/// Block until queued background telemetry has been delivered, or `timeout`
+/// elapses. For short-lived processes that exit right after recording an event,
+/// this prevents a durable usage report from being lost on process exit.
+pub fn flush_pending(timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    #[cfg(not(test))]
+    usage_outbox::wake();
+    while (TELEMETRY_IN_FLIGHT.load(std::sync::atomic::Ordering::Acquire) > 0
+        || durable_usage_pending())
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn durable_usage_pending() -> bool {
+    #[cfg(not(test))]
+    {
+        usage_outbox::has_pending()
+    }
+    #[cfg(test)]
+    {
+        false
+    }
+}
 
 fn telemetry_endpoint(payload: &serde_json::Value) -> &'static str {
     // An old worker must reject new retryable usage without mutating legacy
@@ -1228,12 +1258,14 @@ fn send_payload(mut payload: serde_json::Value, mode: DeliveryMode) -> bool {
                 logging::warn("telemetry background worker unavailable; dropping payload");
                 return false;
             };
+            TELEMETRY_IN_FLIGHT.fetch_add(1, Ordering::AcqRel);
             match sender.try_send(payload) {
                 Ok(()) => {
                     TELEMETRY_QUEUE_OVERFLOW_WARNED.store(false, Ordering::Relaxed);
                     true
                 }
                 Err(TrySendError::Full(_)) => {
+                    TELEMETRY_IN_FLIGHT.fetch_sub(1, Ordering::AcqRel);
                     if !TELEMETRY_QUEUE_OVERFLOW_WARNED.swap(true, Ordering::Relaxed) {
                         logging::warn(&format!(
                             "telemetry background queue is full (capacity={BACKGROUND_QUEUE_CAPACITY}); dropping events until delivery catches up"
@@ -1242,6 +1274,7 @@ fn send_payload(mut payload: serde_json::Value, mode: DeliveryMode) -> bool {
                     false
                 }
                 Err(TrySendError::Disconnected(_)) => {
+                    TELEMETRY_IN_FLIGHT.fetch_sub(1, Ordering::AcqRel);
                     logging::warn("telemetry background worker stopped; dropping payload");
                     false
                 }
