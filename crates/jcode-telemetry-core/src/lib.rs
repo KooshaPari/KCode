@@ -2,12 +2,23 @@ use jcode_logging as logging;
 use jcode_storage as storage;
 mod concurrency;
 mod delivery;
+mod desktop;
+pub use desktop::{record_desktop_active, record_desktop_update};
+mod oauth_account;
+pub use oauth_account::{
+    OAUTH_ACCOUNT_NOTICE_TEXT, OAuthAccountNotice, acknowledge_oauth_account_notice_displayed,
+    enqueue_oauth_account, pending_oauth_account_notice,
+};
+mod categories;
+pub use categories::{TelemetryCategory, category_settings, set_category_settings};
 mod lifecycle;
 pub use concurrency::{ConcurrencySession, begin_concurrency_session};
 // The live HTTP delivery path is inert under `cfg(test)`: payloads go to
 // `TEST_EMITTED_PAYLOADS` instead of being queued or posted.
 #[cfg(not(test))]
-pub(crate) use delivery::{background_sender, post_payload, transcript_background_sender};
+pub(crate) use delivery::{
+    background_sender, post_payload, post_payload_with_retry, transcript_background_sender,
+};
 // Only the test module reaches for these two; re-exporting them unconditionally
 // leaves production builds with unused-import warnings.
 #[cfg(test)]
@@ -16,6 +27,7 @@ pub(crate) use delivery::{
 };
 pub mod onboarding_trace;
 mod state_support;
+mod usage_outbox;
 use chrono::{DateTime, NaiveDate, Utc};
 use jcode_usage_types::{
     AuthEvent, DiscoveryEvent, ErrorCounts, FeedbackEvent, InstallEvent, OnboardingStepEvent,
@@ -38,10 +50,21 @@ use std::sync::OnceLock;
 #[cfg(not(test))]
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(not(test))]
-use std::sync::mpsc::{SyncSender, TrySendError};
+use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 
 const TELEMETRY_ENDPOINT: &str = "https://telemetry.jcode.sh/v1/event";
+const TELEMETRY_USAGE_ENDPOINT: &str = "https://telemetry.jcode.sh/v2/usage";
+
+fn telemetry_endpoint(payload: &serde_json::Value) -> &'static str {
+    // An old worker must reject new retryable usage without mutating legacy
+    // aggregates. Never fall back to /v1/event when this endpoint is absent.
+    if payload["event"] == "usage_report" {
+        TELEMETRY_USAGE_ENDPOINT
+    } else {
+        TELEMETRY_ENDPOINT
+    }
+}
 const TRANSCRIPT_ENDPOINT: &str = "https://telemetry.jcode.sh/v1/transcript";
 #[cfg(not(test))]
 const ASYNC_SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -522,6 +545,10 @@ pub fn set_usage_telemetry_enabled(enabled: bool) -> bool {
         return false;
     };
     if enabled {
+        #[cfg(not(test))]
+        if path.exists() || opt_out_forced_by_env() {
+            usage_outbox::clear_pending();
+        }
         match std::fs::remove_file(&path) {
             Ok(()) => true,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
@@ -542,6 +569,8 @@ pub fn set_usage_telemetry_enabled(enabled: bool) -> bool {
         match std::fs::write(&path, b"1") {
             Ok(()) => {
                 logging::debug("usage telemetry opted out via marker");
+                #[cfg(not(test))]
+                usage_outbox::clear_pending();
                 true
             }
             Err(err) => {
@@ -900,87 +929,9 @@ pub fn record_todo_update(update: TodoTelemetryUpdate) {
     }
 }
 
-fn update_active_days(id: &str) -> (u32, u32) {
-    let Some(path) = active_days_path(id) else {
-        return (0, 0);
-    };
-    let today = Utc::now().date_naive();
-    let mut days = std::fs::read_to_string(&path)
-        .ok()
-        .into_iter()
-        .flat_map(|text| {
-            text.lines()
-                .map(str::trim)
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
-        .filter_map(|line| NaiveDate::parse_from_str(&line, "%Y-%m-%d").ok())
-        .collect::<Vec<_>>();
-    days.push(today);
-    days.sort_unstable();
-    days.dedup();
-    let rendered = days
-        .iter()
-        .map(NaiveDate::to_string)
-        .collect::<Vec<_>>()
-        .join("\n");
-    write_private_file(&path, &rendered);
-    let days_7 = days
-        .iter()
-        .filter(|day| (today.signed_duration_since(**day).num_days()) < 7)
-        .count()
-        .min(u32::MAX as usize) as u32;
-    let days_30 = days
-        .iter()
-        .filter(|day| (today.signed_duration_since(**day).num_days()) < 30)
-        .count()
-        .min(u32::MAX as usize) as u32;
-    (days_7, days_30)
-}
-
-fn detect_project_profile() -> ProjectProfile {
-    fn keep_project_entry(entry: &walkdir::DirEntry) -> bool {
-        if !entry.file_type().is_dir() {
-            return true;
-        }
-        let name = entry.file_name().to_str().unwrap_or_default();
-        !matches!(
-            name,
-            ".git" | "target" | "node_modules" | "dist" | "build" | ".next"
-        )
-    }
-
-    let cwd = std::env::current_dir().ok();
-    let mut profile = ProjectProfile::default();
-    let Some(root) = cwd.as_deref() else {
-        return profile;
-    };
-    profile.repo_present = root.join(".git").exists() || is_jcode_repo_dir(root);
-    let mut scanned_files = 0usize;
-    for entry in walkdir::WalkDir::new(root)
-        .max_depth(3)
-        .into_iter()
-        .filter_entry(keep_project_entry)
-        .filter_map(Result::ok)
-    {
-        if scanned_files >= 400 {
-            break;
-        }
-        if entry.file_type().is_dir() {
-            continue;
-        }
-        scanned_files += 1;
-        profile.note_extension(
-            entry
-                .path()
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .unwrap_or_default(),
-        );
-    }
-    profile
-}
-
+#[path = "lib_project_profile.rs"]
+mod project_profile;
+use project_profile::*;
 fn now_ms_since(started_at: Instant) -> u64 {
     started_at.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
 }
@@ -1030,100 +981,8 @@ fn update_turn_activity_timestamp(turn: &mut TurnTelemetry, now: Instant) {
     }
 }
 
-fn min_optional_ms(values: impl IntoIterator<Item = Option<u64>>) -> Option<u64> {
-    values.into_iter().flatten().min()
-}
-
-fn time_to_first_agent_action_ms(state: &SessionTelemetry) -> Option<u64> {
-    min_optional_ms([
-        state.first_assistant_response_ms,
-        state.first_tool_call_ms,
-        state.first_tool_success_ms,
-        state.first_file_edit_ms,
-        state.first_test_pass_ms,
-    ])
-}
-
-fn time_to_first_useful_action_ms(state: &SessionTelemetry) -> Option<u64> {
-    min_optional_ms([
-        state.first_tool_success_ms,
-        state.first_file_edit_ms,
-        state.first_test_pass_ms,
-    ])
-    .or(state.first_assistant_response_ms)
-}
-
-fn infer_agent_role(state: &SessionTelemetry) -> &'static str {
-    if state.feature_swarm_used || state.tool_cat_swarm > 0 {
-        "swarm"
-    } else if state.feature_subagent_used || state.tool_cat_subagent > 0 {
-        "subagent"
-    } else if state.feature_background_used || state.background_task_count > 0 {
-        "background"
-    } else {
-        "foreground"
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn infer_session_stop_reason(
-    event_name: &'static str,
-    reason: SessionEndReason,
-    state: &SessionTelemetry,
-    errors: &ErrorCounts,
-    duration_secs: u64,
-    session_success: bool,
-    abandoned_before_response: bool,
-    workflow_coding_used: bool,
-) -> &'static str {
-    if event_name == "session_crash"
-        || matches!(reason, SessionEndReason::Panic | SessionEndReason::Signal)
-    {
-        return "crash";
-    }
-    if errors.auth_failed > 0 {
-        return "auth_blocked";
-    }
-    if errors.rate_limited > 0 {
-        return "rate_limited";
-    }
-    if errors.provider_timeout > 0 {
-        return "provider_timeout";
-    }
-    if !state.had_user_prompt {
-        return "never_prompted";
-    }
-    if abandoned_before_response {
-        return "no_first_response";
-    }
-    if state.user_cancelled_count > 0 || matches!(reason, SessionEndReason::Disconnect) {
-        return "user_interrupted";
-    }
-    if matches!(state.first_assistant_response_ms, Some(ms) if ms > 60_000)
-        && time_to_first_useful_action_ms(state).is_none_or(|ms| ms > 60_000)
-    {
-        return "too_slow";
-    }
-    if state.executed_tool_failures >= 3 && state.executed_tool_successes == 0 {
-        return "tool_error_loop";
-    }
-    if errors.tool_error > 0 && state.executed_tool_successes == 0 {
-        return "tool_failures";
-    }
-    if workflow_coding_used && state.file_write_calls == 0 {
-        return "no_file_change";
-    }
-    if state.tests_run > 0 && state.tests_passed == 0 {
-        return "test_failure_unresolved";
-    }
-    if !session_success && duration_secs >= 300 && state.agent_active_ms_total >= 300_000 {
-        return "agent_got_stuck";
-    }
-    if !session_success {
-        return "no_useful_action";
-    }
-    "completed_successfully"
-}
+mod session_outcome;
+use session_outcome::*;
 
 fn mark_command_family_usage(state: &mut SessionTelemetry, command: &str) {
     let family = command
@@ -1310,21 +1169,20 @@ pub fn record_command_family(command: &str) {
 
 // HTTP delivery and background workers live in the `delivery` submodule.
 
+#[cfg(test)]
 fn send_transcript_payload(payload: Value) -> bool {
-    #[cfg(test)]
-    {
-        if let Ok(mut emitted) = TEST_EMITTED_PAYLOADS.lock() {
-            emitted.push(payload);
-        }
-        // Tail expression, not `return true;`: this is the whole body in a test build.
-        true
+    if let Ok(mut emitted) = TEST_EMITTED_PAYLOADS.lock() {
+        emitted.push(payload);
     }
-    #[cfg(not(test))]
+    true
+}
+
+#[cfg(not(test))]
+fn send_transcript_payload(payload: Value) -> bool {
     let Some(sender) = transcript_background_sender() else {
         logging::warn("transcript background worker unavailable; dropping transcript");
         return false;
     };
-    #[cfg(not(test))]
     match sender.try_send(payload) {
         Ok(()) => true,
         Err(TrySendError::Full(_)) => {
@@ -1350,7 +1208,16 @@ fn send_payload(mut payload: serde_json::Value, mode: DeliveryMode) -> bool {
 
 #[cfg(not(test))]
 fn send_payload(mut payload: serde_json::Value, mode: DeliveryMode) -> bool {
+    if !categories::payload_allowed(&payload) {
+        return false;
+    }
     concurrency::mark_legacy_concurrency_unavailable(&mut payload);
+    // Usage events bypass the volatile activity queue: a process exit, queue
+    // overflow, or retry exhaustion must not discard the authoritative spend.
+    if payload["event"] == "usage_report" {
+        return usage_outbox::enqueue(payload);
+    }
+    usage_outbox::wake();
     match mode {
         DeliveryMode::Background => {
             if TELEMETRY_PERMANENTLY_REJECTED.load(Ordering::Relaxed) {
@@ -1874,6 +1741,8 @@ fn begin_session_with_mode(
     resumed_session: bool,
 ) {
     if !is_enabled() {
+        #[cfg(not(test))]
+        usage_outbox::clear_pending();
         return;
     }
     logging::info(&format!(
@@ -2224,6 +2093,27 @@ pub struct ProviderUsage {
 }
 
 impl ProviderUsage {
+    /// Convert provider-native counters to non-overlapping spend buckets.
+    /// OpenAI-compatible and Gemini inputs contain their cache subsets, while
+    /// Anthropic and Bedrock report uncached input separately. Key on transport,
+    /// not model name: OpenRouter can serve Anthropic with inclusive counters.
+    fn normalized(self, provider: &str) -> Self {
+        if matches!(
+            provider.trim().to_ascii_lowercase().as_str(),
+            "openai" | "openrouter" | "gemini" | "antigravity" | "copilot"
+        ) {
+            Self {
+                input_tokens: self
+                    .input_tokens
+                    .saturating_sub(self.cache_read_input_tokens.unwrap_or(0))
+                    .saturating_sub(self.cache_creation_input_tokens.unwrap_or(0)),
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+
     fn is_zero(&self) -> bool {
         self.input_tokens == 0
             && self.output_tokens == 0
@@ -2233,17 +2123,33 @@ impl ProviderUsage {
 }
 
 /// Emit a `usage_report` for one provider response, attributed to the calling
-/// session and the model that actually served it.
+/// session and supplied model label. This legacy API does not claim the label
+/// was resolved by the provider. Use the attribution API for observed IDs.
 ///
 /// This is the authoritative spend signal. Unlike `session_end`, it does not
 /// depend on the session ending cleanly and does not read the process-global
 /// telemetry session, so concurrent agents in one server process (swarm
 /// workers, background tasks, desktop panels) are each attributed correctly.
-/// Delivery is background and best-effort; token counts only, no content.
+/// Delivery persists before returning and retries in the background. A server
+/// acknowledgement is required to remove the event. Token counts only, no content.
 pub fn record_provider_usage(
     session_id: Option<&str>,
     provider: &str,
     model: &str,
+    source: UsageSource,
+    usage: ProviderUsage,
+) {
+    record_provider_usage_with_model_attribution(session_id, provider, model, None, source, usage);
+}
+
+/// Record request attribution separately from the actual provider response ID.
+/// Only response-observed IDs belong in `resolved_model`. Unknown resolution
+/// leaves the requested label effective without claiming it was resolved.
+pub fn record_provider_usage_with_model_attribution(
+    session_id: Option<&str>,
+    provider: &str,
+    requested_model: &str,
+    resolved_model: Option<&str>,
     source: UsageSource,
     usage: ProviderUsage,
 ) {
@@ -2263,10 +2169,20 @@ pub fn record_provider_usage(
                 .and_then(|guard| guard.as_ref().map(|state| state.session_id.clone()))
         })
         .unwrap_or_default();
+    let usage = usage.normalized(provider);
     let cache_read = usage.cache_read_input_tokens.unwrap_or(0);
     let cache_creation = usage.cache_creation_input_tokens.unwrap_or(0);
+    let requested_model = sanitize_telemetry_label(requested_model);
+    let resolved_model = resolved_model
+        .map(sanitize_telemetry_label)
+        // The ingestion contract bounds metadata by UTF-8 bytes. An oversized
+        // response label is unknown, not a truncated ID and not a poison event
+        // that would permanently block this response's durable usage delivery.
+        .filter(|value| !value.is_empty() && value.len() <= 120);
     let (schema_version, build_channel, git_checkout, ci, from_cargo) = telemetry_envelope();
     let event = UsageReportEvent {
+        usage_contract_version: 2,
+        occurred_at: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         event_id: new_event_id(),
         id,
         session_id,
@@ -2276,7 +2192,10 @@ pub fn record_provider_usage(
         arch: std::env::consts::ARCH,
         source: source.as_str(),
         provider: sanitize_telemetry_label(provider),
-        model: sanitize_telemetry_label(model),
+        model: resolved_model.as_ref().unwrap_or(&requested_model).clone(),
+        requested_model: (!requested_model.is_empty() && requested_model.len() <= 120)
+            .then_some(requested_model),
+        resolved_model,
         input_tokens: usage.input_tokens,
         output_tokens: usage.output_tokens,
         cache_read_input_tokens: cache_read,
@@ -2310,10 +2229,11 @@ pub fn record_simple_completion_usage(
     if usage.is_empty() {
         return;
     }
-    record_provider_usage(
+    record_provider_usage_with_model_attribution(
         session_id,
         provider,
-        model,
+        usage.requested_model.as_deref().unwrap_or(model),
+        usage.resolved_model.as_deref(),
         source,
         ProviderUsage {
             input_tokens: usage.input_tokens.unwrap_or(0),
@@ -2322,6 +2242,24 @@ pub fn record_simple_completion_usage(
             cache_creation_input_tokens: usage.cache_creation_input_tokens,
         },
     );
+}
+
+/// Record only usage actually observed before a simple completion failed.
+/// Untyped failures have no authoritative usage and must not be estimated.
+pub fn record_simple_completion_failure_usage(
+    session_id: Option<&str>,
+    source: UsageSource,
+    error: &anyhow::Error,
+) {
+    if let Some(failure) = error.downcast_ref::<jcode_provider_core::SimpleCompletionError>() {
+        record_simple_completion_usage(
+            session_id,
+            &failure.provider,
+            &failure.model,
+            source,
+            failure.usage.clone(),
+        );
+    }
 }
 
 pub fn record_token_usage(
