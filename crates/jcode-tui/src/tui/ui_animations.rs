@@ -395,12 +395,18 @@ fn overlay_kek_into_buffer(variant: KekVariant, buf: &mut Buffer, area: Rect) {
     }
 
     let scale = match variant {
-        KekVariant::Off => return,
         KekVariant::Contained => 1,
         KekVariant::Crack => 2,
+        KekVariant::Off => unreachable!("Off was handled above"),
     };
-    let left = area.x + (area.width - 9 * scale as u16) / 2;
-    let top = area.y + (area.height - 7 * scale as u16) / 2;
+    // Repeating each dot cell makes crack strokes twice as long without
+    // changing the letter shape. Saturating centering keeps tiny panes from
+    // underflowing the u16 dimensions; the per-cell bounds check clips the
+    // glyph when it does not fit.
+    let glyph_w = 9 * scale as u16;
+    let glyph_h = 7 * scale as u16;
+    let left = area.x + area.width.saturating_sub(glyph_w) / 2;
+    let top = area.y + area.height.saturating_sub(glyph_h) / 2;
 
     for (row, dots) in KEK_DOTS.iter().enumerate() {
         for (col, &dot) in dots.iter().enumerate() {
@@ -834,5 +840,18 @@ mod tests {
             .count();
         assert!(changed > 0);
         assert!(escaped > 0);
+    }
+
+    /// Tiny panes are legal (the guard admits width >= 4 and height >= 7).
+    /// Centering a 9x7 (or 18x14) glyph must saturate rather than underflow
+    /// the u16 dimensions; the per-cell bounds check then clips the mark.
+    #[test]
+    fn kek_overlay_does_not_underflow_on_tiny_panes() {
+        for (w, h) in [(4u16, 7u16), (8, 8), (8, 13), (17, 14)] {
+            let area = Rect::new(0, 0, w, h);
+            let mut buf = Buffer::empty(area);
+            overlay_kek_into_buffer(KekVariant::Contained, &mut buf, area);
+            overlay_kek_into_buffer(KekVariant::Crack, &mut buf, area);
+        }
     }
 }

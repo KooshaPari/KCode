@@ -163,12 +163,13 @@ pub fn overlay_kek_text(variant: KekVariant, lines: &mut [String], display_width
     }
 
     let scale = match variant {
-        KekVariant::Off => return,
         KekVariant::Contained => 1,
         KekVariant::Crack => 2,
+        KekVariant::Off => unreachable!("Off was handled above"),
     };
     // Repeating each dot cell makes crack strokes twice as long without
-    // changing the letter shape.
+    // changing the letter shape. Narrow panes clamp to a zero origin and the
+    // per-cell bounds check below clips the glyph.
     let glyph_w = 9 * scale;
     let glyph_h = 7 * scale;
     let left = display_width.saturating_sub(glyph_w) / 2;
@@ -235,13 +236,13 @@ pub fn render_donut_text(elapsed: f32, cw: usize, ch: usize) -> Vec<String> {
                     }
                 }
             }
-            let ch = if count == 0 {
+            let glyph = if count == 0 {
                 ' '
             } else {
                 let t = (total_lum / count as f32 + 1.0) * 0.5;
                 shape_char_3x3(pattern, t)
             };
-            line.push(ch);
+            line.push(glyph);
         }
         lines.push(line);
     }
