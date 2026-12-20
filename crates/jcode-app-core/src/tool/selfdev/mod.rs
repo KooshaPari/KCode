@@ -23,6 +23,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 mod build_queue;
 mod launch;
 mod reload;
+#[cfg(test)]
+mod resume_reload_tests;
 mod setup;
 mod status;
 #[cfg(test)]
