@@ -25,11 +25,13 @@ pub use jcode_tui_session_picker::{
     SessionSource,
 };
 
+mod canvas;
 mod filter;
 mod loading;
 mod memory;
 mod navigation;
 mod render;
+mod sticky_header;
 
 #[cfg(test)]
 use loading::collect_recent_session_stems;
@@ -241,6 +243,14 @@ pub struct SessionPicker {
     crashed_session_ids: HashSet<String>,
     last_list_area: Option<Rect>,
     last_preview_area: Option<Rect>,
+    /// Positive-space reservation for the compact session/search card in the
+    /// full-frame resume canvas. `None` means the classic split-pane layout.
+    reserved_panel_area: Option<Rect>,
+    /// Whether this picker is the full resume overlay (as opposed to a
+    /// standalone picker built with `SessionPicker::new`). Only the resume
+    /// overlay uses the full-frame canvas; standalone pickers keep the classic
+    /// split-pane layout so the sticky preview header stays inside the pane.
+    canvas_mode: bool,
     /// Whether to show debug/test/canary sessions
     show_test_sessions: bool,
     /// Current list filter mode
@@ -321,6 +331,8 @@ impl SessionPicker {
             crashed_session_ids,
             last_list_area: None,
             last_preview_area: None,
+            reserved_panel_area: None,
+            canvas_mode: false,
             show_test_sessions: false,
             filter_mode: SessionFilterMode::All,
             search_query: String::new(),
@@ -366,6 +378,8 @@ impl SessionPicker {
             crashed_session_ids: HashSet::new(),
             last_list_area: None,
             last_preview_area: None,
+            reserved_panel_area: None,
+            canvas_mode: true,
             show_test_sessions: false,
             filter_mode: SessionFilterMode::All,
             search_query: String::new(),
@@ -443,6 +457,8 @@ impl SessionPicker {
             crashed_session_ids,
             last_list_area: None,
             last_preview_area: None,
+            reserved_panel_area: None,
+            canvas_mode: true,
             show_test_sessions: false,
             filter_mode: SessionFilterMode::All,
             search_query: String::new(),
@@ -1356,18 +1372,26 @@ impl SessionPicker {
 
         // Draw the bordered block first so we know the inner rect (which drives
         // wrapping width and the scrollbar decision) before building content.
+        // In resume-canvas mode the conversation owns the whole frame (no boxed
+        // second pane), so the transcript is wrapped at the full `area` width and
+        // the compact session card is painted over the right edge afterwards.
         let preview_border_color = if self.focus == PaneFocus::Preview {
             rgb(130, 130, 160)
         } else {
             rgb(70, 70, 70)
         };
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .title(" Preview ")
-            .border_style(Style::default().fg(preview_border_color));
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
+        let inner = if self.reserved_panel_area.is_some() {
+            area
+        } else {
+            let block = Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .title(" Preview ")
+                .border_style(Style::default().fg(preview_border_color));
+            let inner = block.inner(area);
+            frame.render_widget(block, area);
+            inner
+        };
         if inner.width == 0 || inner.height == 0 {
             return;
         }
@@ -1993,106 +2017,6 @@ impl SessionPicker {
         first_match
     }
 
-    /// Render the pinned "previous prompt" header for the preview pane. Mirrors
-    /// the main chat viewport's `prompt_preview`: find the last user prompt whose
-    /// wrapped start has scrolled above the viewport and draw it dimmed at the top.
-    fn render_preview_prompt_header(
-        &self,
-        frame: &mut Frame,
-        content_area: Rect,
-        scroll: usize,
-        user_color: Color,
-        user_text: Color,
-        align: Alignment,
-    ) {
-        // Read the prompt markers + wrap map from the cached preview content so
-        // the header costs nothing extra during a scroll burst.
-        let Some(cache) = self.preview_cache.as_ref() else {
-            return;
-        };
-        let prewrap_to_wrapped = &cache.prewrap_to_wrapped;
-        // The last prompt whose wrapped start index is above the current scroll.
-        let Some((_, prompt_num, text)) =
-            cache
-                .user_prompt_markers
-                .iter()
-                .rev()
-                .find(|(prewrap_idx, _, _)| {
-                    prewrap_to_wrapped
-                        .get(*prewrap_idx)
-                        .is_some_and(|wrapped_start| *wrapped_start < scroll)
-                })
-        else {
-            return;
-        };
-
-        let text_flat = text.replace('\n', " ");
-        let text_flat = text_flat.trim();
-        if text_flat.is_empty() {
-            return;
-        }
-
-        let num_str = format!("{}", prompt_num);
-        let prefix_len = num_str.len() + 2;
-        let content_width = (content_area.width as usize).saturating_sub(prefix_len + 1);
-        if content_width == 0 {
-            return;
-        }
-        let dim_style = Style::default().dim();
-        let dim_num = rgb(80, 80, 80);
-        let user_bg = rgb(30, 34, 42);
-
-        let text_chars: Vec<char> = text_flat.chars().collect();
-        let is_long = text_chars.len() > content_width;
-        let preview_lines: Vec<Line<'static>> = if !is_long {
-            vec![
-                Line::from(vec![
-                    Span::styled(num_str.clone(), dim_style.fg(dim_num).bg(user_bg)),
-                    Span::styled("› ", dim_style.fg(user_color).bg(user_bg)),
-                    Span::styled(text_flat.to_string(), dim_style.fg(user_text).bg(user_bg)),
-                ])
-                .alignment(align),
-            ]
-        } else {
-            let half = content_width.max(4);
-            let head: String = text_chars[..half.min(text_chars.len())].iter().collect();
-            let tail_start = text_chars.len().saturating_sub(half);
-            let tail: String = text_chars[tail_start..].iter().collect();
-            let first = Line::from(vec![
-                Span::styled(num_str.clone(), dim_style.fg(dim_num).bg(user_bg)),
-                Span::styled("› ", dim_style.fg(user_color).bg(user_bg)),
-                Span::styled(
-                    format!("{} ...", head.trim_end()),
-                    dim_style.fg(user_text).bg(user_bg),
-                ),
-            ])
-            .alignment(align);
-            let padding: String = " ".repeat(prefix_len);
-            let second = Line::from(vec![
-                Span::styled(padding, dim_style.bg(user_bg)),
-                Span::styled(
-                    format!("... {}", tail.trim_start()),
-                    dim_style.fg(user_text).bg(user_bg),
-                ),
-            ])
-            .alignment(align);
-            vec![first, second]
-        };
-
-        let line_count = (preview_lines.len() as u16).min(content_area.height);
-        if line_count == 0 {
-            return;
-        }
-        let header_area = Rect {
-            x: content_area.x,
-            y: content_area.y,
-            width: content_area.width,
-            height: line_count,
-        };
-        frame.render_widget(Clear, header_area);
-        frame.render_widget(Paragraph::new(preview_lines), header_area);
-    }
-
     /// Render the suggested first-run prompt as the primary centered action,
     /// with the current-directory session kept secondary in the bottom-right.
     fn render_onboarding_band(&self, frame: &mut Frame, area: Rect) {
@@ -2219,9 +2143,24 @@ impl SessionPicker {
         if has_onboarding && self.visible_sessions.is_empty() {
             self.last_list_area = None;
             self.last_preview_area = None;
+            self.reserved_panel_area = None;
             self.render_onboarding_band(frame, frame.area());
             return;
         }
+
+        // Resume canvas: the conversation owns the full frame and the session
+        // list/search live in a bounded card reserved over the right edge. This
+        // is the PR452 `d163248e6`/`f144d0c7f` behavior, adapted to master's
+        // simplified (image-free) preview core. Only the real resume overlay
+        // (built through `new_grouped`/`loading`) opts in; standalone pickers
+        // keep the classic split pane so the sticky preview header stays pinned
+        // inside the preview border. The first-run onboarding and
+        // compact-terminal paths above keep their classic rendering.
+        if self.canvas_mode && !has_onboarding {
+            self.render_resume_canvas(frame);
+            return;
+        }
+        self.reserved_panel_area = None;
 
         // Build vertical constraints
         let mut v_constraints = Vec::new();
