@@ -83,11 +83,9 @@ fn merge_turn_reminders(a: Option<String>, b: Option<String>) -> Option<String> 
         (None, None) => None,
     }
 }
-
 pub(crate) fn extract_input_shell_command(input: &str) -> Option<&str> {
     input.trim().strip_prefix('!').map(str::trim)
 }
-
 fn build_input_shell_command(command: &str) -> std::process::Command {
     #[cfg(windows)]
     {
@@ -96,11 +94,13 @@ fn build_input_shell_command(command: &str) -> std::process::Command {
             Shell::PowerShell => {
                 let mut cmd = std::process::Command::new("pwsh.exe");
                 cmd.arg("-NoProfile").arg("-Command").arg(command);
+                jcode_app_core::no_console::hide_std_console(&mut cmd);
                 cmd
             }
             _ => {
                 let mut cmd = std::process::Command::new("cmd.exe");
                 cmd.arg("/C").arg(command);
+                jcode_app_core::no_console::hide_std_console(&mut cmd);
                 cmd
             }
         }
