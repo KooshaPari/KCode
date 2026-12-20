@@ -647,7 +647,6 @@ impl Drop for ProcessGroupKillGuard {
         }
     }
 }
-
 fn build_shell_command(cmd_str: &str) -> TokioCommand {
     #[cfg(windows)]
     {
@@ -664,6 +663,7 @@ fn build_shell_command(cmd_str: &str) -> TokioCommand {
         // selects the documented quote handling used with this form.
         cmd.args(["/D", "/S", "/C"])
             .raw_arg(format!("\"{cmd_str}\""));
+        crate::no_console::hide_tokio_console(&mut cmd);
         cmd
     }
     #[cfg(not(windows))]

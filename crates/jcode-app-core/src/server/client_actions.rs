@@ -23,7 +23,6 @@ type SessionAgents = Arc<RwLock<HashMap<String, Arc<Mutex<Agent>>>>>;
 type ChannelSubscriptions = Arc<RwLock<HashMap<String, HashMap<String, HashSet<String>>>>>;
 
 const INPUT_SHELL_MAX_OUTPUT_LEN: usize = 30_000;
-
 fn derive_subagent_description(prompt: &str) -> String {
     let words: Vec<&str> = prompt.split_whitespace().take(4).collect();
     if words.is_empty() {
@@ -32,7 +31,6 @@ fn derive_subagent_description(prompt: &str) -> String {
         words.join(" ")
     }
 }
-
 fn build_input_shell_command(command: &str) -> Command {
     #[cfg(windows)]
     {
@@ -41,11 +39,13 @@ fn build_input_shell_command(command: &str) -> Command {
             Shell::PowerShell => {
                 let mut cmd = Command::new("pwsh.exe");
                 cmd.arg("-NoProfile").arg("-Command").arg(command);
+                crate::no_console::hide_tokio_console(&mut cmd);
                 cmd
             }
             _ => {
                 let mut cmd = Command::new("cmd.exe");
                 cmd.arg("/C").arg(command);
+                crate::no_console::hide_tokio_console(&mut cmd);
                 cmd
             }
         }
