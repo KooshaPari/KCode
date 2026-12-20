@@ -95,6 +95,28 @@ require_kcode_owned_path "$version_dir/kcode"
 mkdir -p "$version_dir"
 install -m 755 "$bin" "$version_dir/kcode"
 
+# Post-install signature verification (macOS):
+#
+# macOS `amfid` rejects adhoc-only binaries (flags=0x2) launched from a non-TTY
+# context with SIGKILL. LTO-produced binaries can land in that state. Warn by
+# default; abort when KCODE_REQUIRE_LINKER_SIGNED=1.
+if [ "$(uname -s)" = "Darwin" ] && [ -x "$bin" ]; then
+  sig_flags="$(codesign -dvv "$bin" 2>&1 | awk '/^CodeDirectory/ {for (i=1;i<=NF;i++) if ($i ~ /^flags=/) {print $i; exit}}' || true)"
+  if [[ "$sig_flags" == *0x20002* || "$sig_flags" == *CS_LINKER_SIGNED* || "$sig_flags" == *0x20000* ]]; then
+    : # linker-signed, amfid accepts
+  elif [[ "$sig_flags" == *0x2* || "$sig_flags" == *CS_ADHOC* ]]; then
+    echo "WARNING: $bin is adhoc-only (${sig_flags:-unknown}), not linker-signed." >&2
+    echo "         amfid will SIGKILL this binary on non-TTY launches (e.g. crash restore)." >&2
+    echo "         Build with --profile release (no LTO) or set KCODE_RELEASE_PROFILE=release." >&2
+    if [ "${KCODE_REQUIRE_LINKER_SIGNED:-0}" = "1" ]; then
+      echo "Aborting per KCODE_REQUIRE_LINKER_SIGNED=1; existing installation unchanged." >&2
+      exit 1
+    fi
+  else
+    echo "WARNING: could not determine signature flags for $bin (got: ${sig_flags:-empty})." >&2
+  fi
+fi
+
 # Update stable symlink
 stable_dir="$builds_dir/stable"
 require_kcode_owned_path "$stable_dir"

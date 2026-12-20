@@ -2928,7 +2928,7 @@ impl OpenRouterProvider {
         false
     }
 }
-
+mod body_log;
 mod models_catalog_parse;
 mod ollama_context;
 #[path = "openrouter_provider_impl.rs"]
