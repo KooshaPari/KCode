@@ -4461,5 +4461,8 @@ fn tool_output_token_badge(content: &str) -> ToolOutputTokenBadge {
 }
 
 #[cfg(test)]
+#[path = "ui_messages/system_notice_tests.rs"]
+mod system_notice_tests;
+#[cfg(test)]
 #[path = "ui_messages/tests.rs"]
 mod tests;
