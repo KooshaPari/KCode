@@ -541,26 +541,10 @@ pub struct TodoSessionEvent {
     pub ran_from_cargo: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SessionLifecycleEvent {
-    pub event_id: String,
-    pub id: String,
-    pub session_id: String,
-    pub event: &'static str,
-    pub version: String,
-    pub os: &'static str,
-    pub arch: &'static str,
-    pub provider_start: String,
-    pub provider_end: String,
-    pub model_start: String,
-    pub model_end: String,
-    pub provider_switches: u32,
-    pub model_switches: u32,
-    pub duration_mins: u64,
-    pub duration_secs: u64,
-    pub turns: u32,
-    pub had_user_prompt: bool,
-    pub had_assistant_response: bool,
+/// Metric counters shared by session/turn telemetry state and the flattened
+/// wire events. One definition keeps the four mirror structs from drifting.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TelemetryMetrics {
     pub assistant_responses: u32,
     pub first_assistant_response_ms: Option<u64>,
     pub first_tool_call_ms: Option<u64>,
@@ -594,6 +578,56 @@ pub struct SessionLifecycleEvent {
     pub feature_subagent_used: bool,
     #[serde(default)]
     pub feature_todo_used: bool,
+    pub tool_cat_read_search: u32,
+    pub tool_cat_write: u32,
+    pub tool_cat_shell: u32,
+    pub tool_cat_web: u32,
+    pub tool_cat_memory: u32,
+    pub tool_cat_subagent: u32,
+    pub tool_cat_swarm: u32,
+    pub tool_cat_email: u32,
+    pub tool_cat_side_panel: u32,
+    pub tool_cat_goal: u32,
+    pub tool_cat_mcp: u32,
+    pub tool_cat_other: u32,
+    #[serde(default)]
+    pub tool_cat_todo: u32,
+    #[serde(default)]
+    pub todo_gate_ownership_count: u32,
+    #[serde(default, alias = "todo_gate_hill_count")]
+    pub todo_gate_feedback_loop_count: u32,
+    #[serde(default)]
+    pub todo_gate_alignment_count: u32,
+    #[serde(default)]
+    pub todo_gate_intent_count: u32,
+    #[serde(default)]
+    pub todo_gate_completion_count: u32,
+    #[serde(default)]
+    pub todo_gate_spike_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionLifecycleEvent {
+    #[serde(flatten)]
+    pub metrics: TelemetryMetrics,
+    pub event_id: String,
+    pub id: String,
+    pub session_id: String,
+    pub event: &'static str,
+    pub version: String,
+    pub os: &'static str,
+    pub arch: &'static str,
+    pub provider_start: String,
+    pub provider_end: String,
+    pub model_start: String,
+    pub model_end: String,
+    pub provider_switches: u32,
+    pub model_switches: u32,
+    pub duration_mins: u64,
+    pub duration_secs: u64,
+    pub turns: u32,
+    pub had_user_prompt: bool,
+    pub had_assistant_response: bool,
     pub unique_mcp_servers: u32,
     pub session_success: bool,
     pub abandoned_before_response: bool,
@@ -621,32 +655,6 @@ pub struct SessionLifecycleEvent {
     pub transport_cli_subprocess: u32,
     pub transport_native_http2: u32,
     pub transport_other: u32,
-    pub tool_cat_read_search: u32,
-    pub tool_cat_write: u32,
-    pub tool_cat_shell: u32,
-    pub tool_cat_web: u32,
-    pub tool_cat_memory: u32,
-    pub tool_cat_subagent: u32,
-    pub tool_cat_swarm: u32,
-    pub tool_cat_email: u32,
-    pub tool_cat_side_panel: u32,
-    pub tool_cat_goal: u32,
-    pub tool_cat_mcp: u32,
-    pub tool_cat_other: u32,
-    #[serde(default)]
-    pub tool_cat_todo: u32,
-    #[serde(default)]
-    pub todo_gate_ownership_count: u32,
-    #[serde(default, alias = "todo_gate_hill_count")]
-    pub todo_gate_feedback_loop_count: u32,
-    #[serde(default)]
-    pub todo_gate_alignment_count: u32,
-    #[serde(default)]
-    pub todo_gate_intent_count: u32,
-    #[serde(default)]
-    pub todo_gate_completion_count: u32,
-    #[serde(default)]
-    pub todo_gate_spike_count: u32,
     pub command_login_used: bool,
     pub command_model_used: bool,
     pub command_usage_used: bool,
@@ -706,6 +714,12 @@ pub struct ErrorCounts {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageReportEvent {
+    /// Version 2 uses uncached input, disjoint cache buckets and stable event IDs.
+    #[serde(default)]
+    pub usage_contract_version: u32,
+    /// UTC provider usage observation time, preserved across durable retries.
+    #[serde(default)]
+    pub occurred_at: String,
     pub event_id: String,
     pub id: String,
     /// Logical session that made the call (the agent's own session id when
@@ -719,7 +733,14 @@ pub struct UsageReportEvent {
     /// What made the call: `agent`, `compaction`, `sidecar`.
     pub source: &'static str,
     pub provider: String,
+    /// Effective provider-resolved ID, or the requested label when unknown.
     pub model: String,
+    /// Original request alias. Absent on older clients and historical reports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_model: Option<String>,
+    /// ID observed in the provider response, never inferred from an alias.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_model: Option<String>,
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_read_input_tokens: u64,
@@ -736,6 +757,8 @@ pub struct UsageReportEvent {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TurnEndEvent {
+    #[serde(flatten)]
+    pub metrics: TelemetryMetrics,
     pub event_id: String,
     pub id: String,
     pub session_id: String,
@@ -748,66 +771,7 @@ pub struct TurnEndEvent {
     pub turn_active_duration_ms: u64,
     pub idle_before_turn_ms: Option<u64>,
     pub idle_after_turn_ms: u64,
-    pub assistant_responses: u32,
-    pub first_assistant_response_ms: Option<u64>,
-    pub first_tool_call_ms: Option<u64>,
-    pub first_tool_success_ms: Option<u64>,
-    pub first_file_edit_ms: Option<u64>,
-    pub first_test_pass_ms: Option<u64>,
-    pub tool_calls: u32,
-    pub tool_failures: u32,
-    pub executed_tool_calls: u32,
-    pub executed_tool_successes: u32,
-    pub executed_tool_failures: u32,
-    pub tool_latency_total_ms: u64,
-    pub tool_latency_max_ms: u64,
-    pub file_write_calls: u32,
-    pub tests_run: u32,
-    pub tests_passed: u32,
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cache_read_input_tokens: u64,
-    pub cache_creation_input_tokens: u64,
-    pub total_tokens: u64,
-    pub feature_memory_used: bool,
-    pub feature_swarm_used: bool,
-    pub feature_web_used: bool,
-    pub feature_email_used: bool,
-    pub feature_mcp_used: bool,
-    pub feature_side_panel_used: bool,
-    pub feature_goal_used: bool,
-    pub feature_selfdev_used: bool,
-    pub feature_background_used: bool,
-    pub feature_subagent_used: bool,
-    #[serde(default)]
-    pub feature_todo_used: bool,
     pub unique_mcp_servers: u32,
-    pub tool_cat_read_search: u32,
-    pub tool_cat_write: u32,
-    pub tool_cat_shell: u32,
-    pub tool_cat_web: u32,
-    pub tool_cat_memory: u32,
-    pub tool_cat_subagent: u32,
-    pub tool_cat_swarm: u32,
-    pub tool_cat_email: u32,
-    pub tool_cat_side_panel: u32,
-    pub tool_cat_goal: u32,
-    pub tool_cat_mcp: u32,
-    pub tool_cat_other: u32,
-    #[serde(default)]
-    pub tool_cat_todo: u32,
-    #[serde(default)]
-    pub todo_gate_ownership_count: u32,
-    #[serde(default, alias = "todo_gate_hill_count")]
-    pub todo_gate_feedback_loop_count: u32,
-    #[serde(default)]
-    pub todo_gate_alignment_count: u32,
-    #[serde(default)]
-    pub todo_gate_intent_count: u32,
-    #[serde(default)]
-    pub todo_gate_completion_count: u32,
-    #[serde(default)]
-    pub todo_gate_spike_count: u32,
     pub workflow_chat_only: bool,
     pub workflow_coding_used: bool,
     pub workflow_research_used: bool,

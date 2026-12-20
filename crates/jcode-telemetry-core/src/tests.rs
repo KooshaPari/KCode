@@ -62,90 +62,6 @@ fn global_test_lock() -> TestEnvironment {
     }
 }
 
-#[test]
-fn permanent_telemetry_statuses_trip_the_process_breaker() {
-    assert!(telemetry_status_is_permanent(400));
-    assert!(telemetry_status_is_permanent(401));
-    assert!(telemetry_status_is_permanent(404));
-    assert!(!telemetry_status_is_permanent(408));
-    assert!(!telemetry_status_is_permanent(425));
-    assert!(!telemetry_status_is_permanent(429));
-    assert!(!telemetry_status_is_permanent(500));
-}
-
-#[test]
-fn background_delivery_queue_is_bounded() {
-    let (started_tx, started_rx) = std::sync::mpsc::sync_channel(1);
-    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
-    let sender = spawn_background_worker(1, move |_| {
-        let _ = started_tx.send(());
-        let _ = release_rx.recv();
-    })
-    .expect("start test telemetry worker");
-
-    sender
-        .send(serde_json::json!({"event": "first"}))
-        .expect("enqueue first payload");
-    started_rx.recv().expect("worker started first payload");
-    sender
-        .try_send(serde_json::json!({"event": "second"}))
-        .expect("bounded queue accepts one waiting payload");
-    assert!(matches!(
-        sender.try_send(serde_json::json!({"event": "third"})),
-        Err(std::sync::mpsc::TrySendError::Full(_))
-    ));
-
-    release_tx.send(()).expect("release telemetry worker");
-}
-
-#[test]
-fn telemetry_endpoint_uses_production_custom_domain() {
-    assert_eq!(TELEMETRY_ENDPOINT, "https://telemetry.jcode.sh/v1/event");
-    assert_eq!(
-        TRANSCRIPT_ENDPOINT,
-        "https://telemetry.jcode.sh/v1/transcript"
-    );
-}
-
-#[test]
-fn transcript_upload_requires_separate_content_consent() {
-    let _guard = lock_test_env();
-    TEST_EMITTED_PAYLOADS.lock().unwrap().clear();
-
-    assert!(!record_transcript(
-        "provider",
-        "model",
-        SessionEndReason::NormalExit,
-        serde_json::json!([{"role": "user", "content": "secret prompt"}]),
-    ));
-    assert!(TEST_EMITTED_PAYLOADS.lock().unwrap().is_empty());
-}
-
-#[test]
-fn opted_in_transcript_payload_contains_full_structured_messages() {
-    let _guard = lock_test_env();
-    TEST_EMITTED_PAYLOADS.lock().unwrap().clear();
-    assert!(set_content_sharing_enabled(true));
-    let messages = serde_json::json!([
-        {"role": "user", "content": [{"type": "text", "text": "secret prompt"}]},
-        {"role": "assistant", "content": [{"type": "reasoning", "text": "private reasoning"}]}
-    ]);
-
-    assert!(record_transcript(
-        "provider",
-        "model",
-        SessionEndReason::NormalExit,
-        messages.clone(),
-    ));
-    let payloads = TEST_EMITTED_PAYLOADS.lock().unwrap();
-    let payload = payloads.last().expect("transcript payload");
-    assert_eq!(payload["event"], "transcript");
-    assert_eq!(payload["consent_version"], 1);
-    assert_eq!(payload["message_count"], 2);
-    assert_eq!(payload["messages"], messages);
-    assert!(uuid::Uuid::parse_str(payload["upload_id"].as_str().unwrap()).is_ok());
-}
-
 fn lock_test_env() -> TestEnvironment {
     global_test_lock()
 }
@@ -509,6 +425,59 @@ fn test_discovery_event_serialization_excludes_free_text() {
 #[test]
 fn test_session_end_event_serialization() {
     let event = SessionLifecycleEvent {
+        metrics: TelemetryMetrics {
+            assistant_responses: 3,
+            first_assistant_response_ms: Some(1200),
+            first_tool_call_ms: Some(900),
+            first_tool_success_ms: Some(1500),
+            first_file_edit_ms: Some(2200),
+            first_test_pass_ms: Some(4100),
+            tool_calls: 4,
+            tool_failures: 1,
+            executed_tool_calls: 5,
+            executed_tool_successes: 4,
+            executed_tool_failures: 1,
+            tool_latency_total_ms: 3200,
+            tool_latency_max_ms: 1400,
+            file_write_calls: 2,
+            tests_run: 1,
+            tests_passed: 1,
+            input_tokens: 1234,
+            output_tokens: 567,
+            cache_read_input_tokens: 890,
+            cache_creation_input_tokens: 12,
+            total_tokens: 2703,
+            feature_memory_used: true,
+            feature_swarm_used: false,
+            feature_web_used: true,
+            feature_email_used: false,
+            feature_mcp_used: true,
+            feature_side_panel_used: true,
+            feature_goal_used: false,
+            feature_selfdev_used: false,
+            feature_background_used: false,
+            feature_subagent_used: true,
+            feature_todo_used: false,
+            tool_cat_read_search: 2,
+            tool_cat_write: 2,
+            tool_cat_shell: 1,
+            tool_cat_web: 1,
+            tool_cat_memory: 1,
+            tool_cat_subagent: 1,
+            tool_cat_swarm: 0,
+            tool_cat_email: 0,
+            tool_cat_side_panel: 1,
+            tool_cat_goal: 0,
+            tool_cat_mcp: 1,
+            tool_cat_other: 0,
+            tool_cat_todo: 0,
+            todo_gate_ownership_count: 0,
+            todo_gate_feedback_loop_count: 0,
+            todo_gate_alignment_count: 0,
+            todo_gate_intent_count: 0,
+            todo_gate_completion_count: 0,
+            todo_gate_spike_count: 0,
+        },
         event_id: "event-2".to_string(),
         id: "test-uuid".to_string(),
         session_id: "session-2".to_string(),
@@ -527,38 +496,6 @@ fn test_session_end_event_serialization() {
         turns: 23,
         had_user_prompt: true,
         had_assistant_response: true,
-        assistant_responses: 3,
-        first_assistant_response_ms: Some(1200),
-        first_tool_call_ms: Some(900),
-        first_tool_success_ms: Some(1500),
-        first_file_edit_ms: Some(2200),
-        first_test_pass_ms: Some(4100),
-        tool_calls: 4,
-        tool_failures: 1,
-        executed_tool_calls: 5,
-        executed_tool_successes: 4,
-        executed_tool_failures: 1,
-        tool_latency_total_ms: 3200,
-        tool_latency_max_ms: 1400,
-        file_write_calls: 2,
-        tests_run: 1,
-        tests_passed: 1,
-        input_tokens: 1234,
-        output_tokens: 567,
-        cache_read_input_tokens: 890,
-        cache_creation_input_tokens: 12,
-        total_tokens: 2703,
-        feature_memory_used: true,
-        feature_swarm_used: false,
-        feature_web_used: true,
-        feature_email_used: false,
-        feature_mcp_used: true,
-        feature_side_panel_used: true,
-        feature_goal_used: false,
-        feature_selfdev_used: false,
-        feature_background_used: false,
-        feature_subagent_used: true,
-        feature_todo_used: false,
         unique_mcp_servers: 2,
         session_success: true,
         abandoned_before_response: false,
@@ -586,25 +523,6 @@ fn test_session_end_event_serialization() {
         transport_cli_subprocess: 0,
         transport_native_http2: 0,
         transport_other: 0,
-        tool_cat_read_search: 2,
-        tool_cat_write: 2,
-        tool_cat_shell: 1,
-        tool_cat_web: 1,
-        tool_cat_memory: 1,
-        tool_cat_subagent: 1,
-        tool_cat_swarm: 0,
-        tool_cat_email: 0,
-        tool_cat_side_panel: 1,
-        tool_cat_goal: 0,
-        tool_cat_mcp: 1,
-        tool_cat_other: 0,
-        tool_cat_todo: 0,
-        todo_gate_ownership_count: 0,
-        todo_gate_feedback_loop_count: 0,
-        todo_gate_alignment_count: 0,
-        todo_gate_intent_count: 0,
-        todo_gate_completion_count: 0,
-        todo_gate_spike_count: 0,
         command_login_used: false,
         command_model_used: true,
         command_usage_used: false,
@@ -697,17 +615,17 @@ fn test_record_token_usage_aggregates_session_and_turn() {
     {
         let guard = SESSION_STATE.lock().unwrap();
         let state = guard.as_ref().expect("session telemetry state");
-        assert_eq!(state.input_tokens, 150);
-        assert_eq!(state.output_tokens, 30);
-        assert_eq!(state.cache_read_input_tokens, 200);
-        assert_eq!(state.cache_creation_input_tokens, 12);
-        assert_eq!(state.total_tokens, 392);
+        assert_eq!(state.metrics.input_tokens, 150);
+        assert_eq!(state.metrics.output_tokens, 30);
+        assert_eq!(state.metrics.cache_read_input_tokens, 200);
+        assert_eq!(state.metrics.cache_creation_input_tokens, 12);
+        assert_eq!(state.metrics.total_tokens, 392);
         let turn = state.current_turn.as_ref().expect("current turn");
-        assert_eq!(turn.input_tokens, 150);
-        assert_eq!(turn.output_tokens, 30);
-        assert_eq!(turn.cache_read_input_tokens, 200);
-        assert_eq!(turn.cache_creation_input_tokens, 12);
-        assert_eq!(turn.total_tokens, 392);
+        assert_eq!(turn.metrics.input_tokens, 150);
+        assert_eq!(turn.metrics.output_tokens, 30);
+        assert_eq!(turn.metrics.cache_read_input_tokens, 200);
+        assert_eq!(turn.metrics.cache_creation_input_tokens, 12);
+        assert_eq!(turn.metrics.total_tokens, 392);
     }
     if let Ok(mut session) = SESSION_STATE.lock() {
         *session = None;
@@ -764,12 +682,16 @@ fn usage_report_is_attributed_to_caller_session_not_global_slot() {
     assert_ne!(report["session_id"], global_session.as_str());
     assert_eq!(report["provider"], "OpenAI");
     assert_eq!(report["model"], "gpt-6-astra");
+    assert_eq!(report["requested_model"], "gpt-6-astra");
+    assert!(report.get("resolved_model").is_none());
     assert_eq!(report["source"], "agent");
-    assert_eq!(report["input_tokens"], 1_000);
+    assert_eq!(report["input_tokens"], 200);
     assert_eq!(report["output_tokens"], 200);
     assert_eq!(report["cache_read_input_tokens"], 800);
     assert_eq!(report["cache_creation_input_tokens"], 0);
-    assert_eq!(report["total_tokens"], 2_000);
+    assert_eq!(report["total_tokens"], 1_200);
+    assert_eq!(report["usage_contract_version"], 2);
+    assert!(chrono::DateTime::parse_from_rfc3339(report["occurred_at"].as_str().unwrap()).is_ok());
     assert_eq!(report["responses"], 1);
     assert!(report.get("build_channel").is_some());
     assert!(report.get("is_ci").is_some());
@@ -784,6 +706,59 @@ fn usage_report_is_attributed_to_caller_session_not_global_slot() {
     if let Ok(mut session) = SESSION_STATE.lock() {
         *session = None;
     }
+}
+
+#[test]
+fn usage_report_preserves_requested_alias_and_observed_resolution() {
+    let _guard = lock_telemetry_test_state();
+    TEST_EMITTED_PAYLOADS.lock().unwrap().clear();
+    let oversized = "a".repeat(121);
+    let oversized_unicode = "界".repeat(41);
+    for resolved in [
+        Some("vendor/future-model-2030"),
+        None,
+        Some(" \n "),
+        Some(oversized.as_str()),
+        Some(oversized_unicode.as_str()),
+    ] {
+        record_provider_usage_with_model_attribution(
+            Some("attribution-session"),
+            "OpenRouter",
+            "high",
+            resolved,
+            UsageSource::Agent,
+            ProviderUsage {
+                input_tokens: 10,
+                output_tokens: 2,
+                cache_read_input_tokens: None,
+                cache_creation_input_tokens: None,
+            },
+        );
+    }
+    let emitted = TEST_EMITTED_PAYLOADS.lock().unwrap();
+    let reports: Vec<_> = emitted
+        .iter()
+        .filter(|event| event["event"] == "usage_report")
+        .collect();
+    assert_eq!(reports.len(), 5);
+    assert_eq!(reports[0]["model"], "vendor/future-model-2030");
+    assert_eq!(reports[0]["requested_model"], "high");
+    assert_eq!(reports[0]["resolved_model"], "vendor/future-model-2030");
+    for report in &reports[1..] {
+        assert_eq!(report["model"], "high");
+        assert_eq!(report["requested_model"], "high");
+        assert!(report.get("resolved_model").is_none());
+    }
+    // Old durable outbox payloads must still deserialize without metadata.
+    let mut legacy = reports[0].clone();
+    legacy.as_object_mut().unwrap().remove("requested_model");
+    legacy.as_object_mut().unwrap().remove("resolved_model");
+    // Wire types contain &'static str labels, so the test fixture must outlive
+    // the decoded value just like their normal static event vocabulary.
+    let legacy: &'static str = Box::leak(serde_json::to_string(&legacy).unwrap().into_boxed_str());
+    let decoded: UsageReportEvent = serde_json::from_str(legacy).unwrap();
+    assert!(decoded.requested_model.is_none());
+    assert!(decoded.resolved_model.is_none());
 }
 
 #[test]
@@ -827,6 +802,7 @@ fn usage_report_falls_back_to_global_session_and_skips_zero_usage() {
             output_tokens: Some(400),
             cache_read_input_tokens: None,
             cache_creation_input_tokens: None,
+            ..Default::default()
         },
     );
     let emitted = TEST_EMITTED_PAYLOADS.lock().unwrap().clone();
@@ -842,6 +818,9 @@ fn usage_report_falls_back_to_global_session_and_skips_zero_usage() {
         *session = None;
     }
 }
+
+#[path = "tests_replay_usage.rs"]
+mod tests_replay_usage;
 
 #[test]
 fn usage_report_respects_opt_out() {
@@ -893,24 +872,24 @@ fn test_record_todo_tool_and_gates_aggregate_session_and_turn() {
     {
         let guard = SESSION_STATE.lock().unwrap();
         let state = guard.as_ref().expect("session telemetry state");
-        assert_eq!(state.tool_cat_todo, 2);
-        assert!(state.feature_todo_used);
-        assert_eq!(state.tool_cat_other, 0);
-        assert_eq!(state.todo_gate_ownership_count, 1);
-        assert_eq!(state.todo_gate_feedback_loop_count, 4);
-        assert_eq!(state.todo_gate_alignment_count, 1);
-        assert_eq!(state.todo_gate_intent_count, 1);
-        assert_eq!(state.todo_gate_completion_count, 1);
-        assert_eq!(state.todo_gate_spike_count, 1);
+        assert_eq!(state.metrics.tool_cat_todo, 2);
+        assert!(state.metrics.feature_todo_used);
+        assert_eq!(state.metrics.tool_cat_other, 0);
+        assert_eq!(state.metrics.todo_gate_ownership_count, 1);
+        assert_eq!(state.metrics.todo_gate_feedback_loop_count, 4);
+        assert_eq!(state.metrics.todo_gate_alignment_count, 1);
+        assert_eq!(state.metrics.todo_gate_intent_count, 1);
+        assert_eq!(state.metrics.todo_gate_completion_count, 1);
+        assert_eq!(state.metrics.todo_gate_spike_count, 1);
         let turn = state.current_turn.as_ref().expect("current turn");
-        assert_eq!(turn.tool_cat_todo, 2);
-        assert!(turn.feature_todo_used);
-        assert_eq!(turn.todo_gate_ownership_count, 1);
-        assert_eq!(turn.todo_gate_feedback_loop_count, 4);
-        assert_eq!(turn.todo_gate_alignment_count, 1);
-        assert_eq!(turn.todo_gate_intent_count, 1);
-        assert_eq!(turn.todo_gate_completion_count, 1);
-        assert_eq!(turn.todo_gate_spike_count, 1);
+        assert_eq!(turn.metrics.tool_cat_todo, 2);
+        assert!(turn.metrics.feature_todo_used);
+        assert_eq!(turn.metrics.todo_gate_ownership_count, 1);
+        assert_eq!(turn.metrics.todo_gate_feedback_loop_count, 4);
+        assert_eq!(turn.metrics.todo_gate_alignment_count, 1);
+        assert_eq!(turn.metrics.todo_gate_intent_count, 1);
+        assert_eq!(turn.metrics.todo_gate_completion_count, 1);
+        assert_eq!(turn.metrics.todo_gate_spike_count, 1);
     }
     if let Ok(mut session) = SESSION_STATE.lock() {
         *session = None;
@@ -1513,6 +1492,9 @@ fn concurrency_guard_paths_never_use_untrusted_session_ids() {
     let escape = home.join("escaped");
     let mut first = begin_concurrency_session("../../escaped", None);
     let mut second = begin_concurrency_session(escape.to_str().unwrap(), Some(".."));
+    // Registration is asynchronous; inspect the directory once it has run.
+    first.wait_registered();
+    second.wait_registered();
     assert!(!escape.exists());
     for entry in std::fs::read_dir(home.join("telemetry_concurrency_v2")).unwrap() {
         let path = entry.unwrap().path();
@@ -1596,3 +1578,6 @@ fn concurrency_crash_lifecycle_does_not_emit_untrusted_legacy_counts() {
     assert!(crash.get("active_sessions_at_start").is_none());
     assert!(crash.get("multi_sessioned").is_none());
 }
+
+#[path = "tests_additional_tests.rs"]
+mod additional_permanent_telemetry_statuses_trip_the_process_breaker;

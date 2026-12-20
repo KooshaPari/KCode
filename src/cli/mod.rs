@@ -24,3 +24,6 @@ pub mod startup;
 pub mod telemetry;
 pub mod terminal;
 pub mod tui_launch;
+
+#[cfg(test)]
+mod test_env_lock;

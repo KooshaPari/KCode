@@ -5,6 +5,7 @@ pub mod catalog_refresh;
 pub mod failover;
 pub mod fallback_pick;
 pub mod fingerprint;
+mod http_client;
 pub mod model_id;
 pub mod model_names;
 pub mod models;
@@ -16,6 +17,7 @@ pub mod selection;
 pub mod service_tier;
 pub mod transport;
 
+pub use http_client::{KCODE_USER_AGENT, fresh_transport_client, shared_http_client};
 pub use jcode_usage_types::{ModelUsage, compare_model_usage};
 pub use transport::is_transient_transport_error;
 
@@ -69,7 +71,6 @@ use jcode_message_types::{
 use serde::{Deserialize, Serialize};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Stream of events from a provider.
 pub type EventStream = Pin<Box<dyn Stream<Item = Result<StreamEvent>> + Send>>;
@@ -564,14 +565,60 @@ pub async fn collect_simple_completion<P: Provider + ?Sized>(
     Ok((result, usage))
 }
 
+/// A failed simple completion with the usage observed before the failure.
+///
+/// Dropping the completion future (for example on timeout) cannot return this
+/// snapshot. Cancellation accounting requires a separate observer lifecycle.
+#[derive(Debug)]
+pub struct SimpleCompletionError {
+    pub usage: SimpleCompletionUsage,
+    /// Request API transport, retained for correct usage/cache normalization.
+    /// This is not the upstream compute vendor returned by a gateway.
+    pub provider: String,
+    pub model: String,
+    source: anyhow::Error,
+}
+
+impl SimpleCompletionError {
+    pub fn new(
+        source: anyhow::Error,
+        usage: SimpleCompletionUsage,
+        provider: String,
+        model: String,
+    ) -> Self {
+        Self {
+            usage,
+            provider,
+            model,
+            source,
+        }
+    }
+}
+
+impl std::fmt::Display for SimpleCompletionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.source, f)
+    }
+}
+
+impl std::error::Error for SimpleCompletionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
 /// Provider-reported usage for a non-agent completion.
 ///
 /// Streams may report usage more than once (for example a start event with
 /// input tokens and a final event with output tokens). Each field keeps the
 /// latest value reported, matching how the agent turn loop treats repeated
 /// `TokenUsage` events (they are cumulative snapshots, not deltas).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SimpleCompletionUsage {
+    /// Model requested before the call, including private routing aliases.
+    pub requested_model: Option<String>,
+    /// Actual model explicitly reported by this response, never inferred.
+    pub resolved_model: Option<String>,
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub cache_read_input_tokens: Option<u64>,
@@ -706,9 +753,6 @@ impl NativeToolResult {
     }
 }
 
-/// Canonical User-Agent for generic outbound Jcode HTTP requests.
-pub const KCODE_USER_AGENT: &str = concat!("jcode/", env!("CARGO_PKG_VERSION"));
-
 /// Read an HTTP error body without hiding failures behind an empty string.
 ///
 /// This is useful after a non-success status when the response is about to be
@@ -719,72 +763,6 @@ pub async fn http_error_body(response: reqwest::Response, context: &str) -> Stri
         Ok(body) => body,
         Err(err) => format!("<failed to read {context} response body: {err}>"),
     }
-}
-
-/// Shared HTTP client for all generic provider requests. Creating a `reqwest::Client` is expensive
-/// (~10ms due to TLS init, connection pool setup), so we reuse a single instance. Provider-specific
-/// transports may override the User-Agent on individual requests when they intentionally need to
-/// match an official client.
-pub fn shared_http_client() -> reqwest::Client {
-    use std::sync::OnceLock;
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .user_agent(KCODE_USER_AGENT)
-                .connect_timeout(Duration::from_secs(15))
-                .tcp_keepalive(Some(Duration::from_secs(30)))
-                // Proactively detect half-dead pooled HTTP/2 connections before we
-                // reuse them. Without keepalive pings, a stale multiplexed connection
-                // (common behind NAT/VPN/proxy or flaky Wi-Fi) surfaces as
-                // "http2 error: stream error received: unspecific protocol error".
-                // Pinging while idle lets reqwest drop the connection instead.
-                .http2_keep_alive_interval(Some(Duration::from_secs(30)))
-                .http2_keep_alive_timeout(Duration::from_secs(15))
-                .http2_keep_alive_while_idle(true)
-                .pool_idle_timeout(Duration::from_secs(90))
-                .pool_max_idle_per_host(8)
-                .build()
-                .unwrap_or_else(|err| {
-                    eprintln!("jcode: failed to build shared provider HTTP client: {err}");
-                    match reqwest::Client::builder()
-                        .user_agent(KCODE_USER_AGENT)
-                        .build()
-                    {
-                        Ok(client) => client,
-                        Err(fallback_err) => {
-                            eprintln!(
-                                "jcode: failed to build fallback provider HTTP client: {fallback_err}"
-                            );
-                            reqwest::Client::new()
-                        }
-                    }
-                })
-        })
-        .clone()
-}
-
-/// Fresh HTTP client for transport-fault retries.
-///
-/// Retrying on the shared pooled client can reuse *other* idle connections
-/// established through the same broken network path (corrupting middlebox,
-/// flaky NAT/VPN) that produced a TLS fault like `BadRecordMac` - so the
-/// retry fails the same way. This client disables connection pooling, which
-/// guarantees the retry opens a brand-new TCP+TLS connection (the property
-/// that makes transport-fault retries actually succeed). Building a client
-/// costs ~10ms, which is fine on a retry path that already backs off >=1s.
-pub fn fresh_transport_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .user_agent(KCODE_USER_AGENT)
-        .connect_timeout(Duration::from_secs(15))
-        .tcp_keepalive(Some(Duration::from_secs(30)))
-        .http2_keep_alive_interval(Some(Duration::from_secs(30)))
-        .http2_keep_alive_timeout(Duration::from_secs(15))
-        .http2_keep_alive_while_idle(true)
-        // No pooled reuse: every request gets a fresh connection.
-        .pool_max_idle_per_host(0)
-        .build()
-        .unwrap_or_else(|_| shared_http_client())
 }
 
 #[derive(Debug, Clone)]

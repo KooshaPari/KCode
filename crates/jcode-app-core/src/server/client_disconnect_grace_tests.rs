@@ -196,7 +196,7 @@ fn connection(name: &str, id: &str) -> ClientConnectionInfo {
         last_seen: Instant::now(),
         is_processing: false,
         current_tool_name: None,
-        terminal_env: vec![],
+        terminal_env: None,
         disconnect_tx,
     }
 }

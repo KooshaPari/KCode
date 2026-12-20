@@ -367,9 +367,9 @@ impl RemoteConnection {
             crash_on_disconnect: false,
             continue_on_disconnect: super::is_ssh_remote(),
             terminal_env: if super::is_ssh_remote() {
-                Vec::new()
+                None
             } else {
-                crate::terminal_launch::snapshot_client_terminal_env()
+                Some(crate::terminal_launch::snapshot_client_terminal_env())
             },
         })
         .await?;

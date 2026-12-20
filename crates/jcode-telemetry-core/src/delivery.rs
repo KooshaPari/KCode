@@ -22,9 +22,9 @@ use serde_json::Value;
 
 #[cfg(not(test))]
 use super::{
-    ASYNC_SEND_TIMEOUT, BACKGROUND_QUEUE_CAPACITY, TELEMETRY_BACKGROUND_SENDER, TELEMETRY_ENDPOINT,
+    ASYNC_SEND_TIMEOUT, BACKGROUND_QUEUE_CAPACITY, TELEMETRY_BACKGROUND_SENDER,
     TELEMETRY_HTTP_CLIENT, TELEMETRY_PERMANENTLY_REJECTED, TRANSCRIPT_BACKGROUND_SENDER,
-    TRANSCRIPT_ENDPOINT,
+    TRANSCRIPT_ENDPOINT, telemetry_endpoint,
 };
 
 /// Lazily initialize and borrow the shared telemetry HTTP client. Returns `None`
@@ -57,13 +57,18 @@ pub(crate) fn post_payload(payload: serde_json::Value, timeout: Duration) -> boo
         logging::warn("telemetry HTTP client failed to build; dropping payload");
         return false;
     };
-    match client
-        .post(TELEMETRY_ENDPOINT)
-        .timeout(timeout)
-        .json(&payload)
-        .send()
-    {
-        Ok(response) if response.status().is_success() => true,
+    let is_usage_report = payload["event"] == "usage_report";
+    let endpoint = telemetry_endpoint(&payload);
+    match client.post(endpoint).timeout(timeout).json(&payload).send() {
+        Ok(response) if response.status().is_success() => {
+            // A durable spend receipt must match both IDs before the outbox may
+            // drop the event. A plain 2xx with no matching receipt is not an ack.
+            if is_usage_report {
+                super::usage_outbox::acknowledged(response, &payload)
+            } else {
+                true
+            }
+        }
         Ok(response) => {
             let status = response.status();
             if telemetry_status_is_permanent(status.as_u16()) && !breaker_exempt {
@@ -197,6 +202,7 @@ pub(crate) fn background_sender() -> Option<&'static SyncSender<Value>> {
         BACKGROUND_QUEUE_CAPACITY,
         |payload| {
             post_payload_with_retry(payload, ASYNC_SEND_TIMEOUT);
+            super::TELEMETRY_IN_FLIGHT.fetch_sub(1, Ordering::AcqRel);
         },
     )
 }

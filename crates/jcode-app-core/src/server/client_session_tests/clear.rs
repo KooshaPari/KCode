@@ -53,7 +53,7 @@ async fn handle_clear_session_replaces_runtime_handles_and_updates_shutdown_regi
             last_seen: now,
             is_processing: false,
             current_tool_name: None,
-            terminal_env: Vec::new(),
+            terminal_env: None,
             disconnect_tx: mpsc::unbounded_channel().0,
         },
     )])));

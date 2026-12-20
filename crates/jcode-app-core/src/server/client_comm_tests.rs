@@ -143,7 +143,7 @@ async fn comm_message_default_does_not_queue_soft_interrupt_for_connected_sessio
             last_seen: Instant::now(),
             is_processing: false,
             current_tool_name: None,
-            terminal_env: Vec::new(),
+            terminal_env: None,
             disconnect_tx: mpsc::unbounded_channel().0,
         },
     )])));
@@ -302,7 +302,7 @@ async fn comm_message_with_wake_queues_soft_interrupt_for_busy_connected_session
             last_seen: Instant::now(),
             is_processing: false,
             current_tool_name: None,
-            terminal_env: Vec::new(),
+            terminal_env: None,
             disconnect_tx: mpsc::unbounded_channel().0,
         },
     )])));
@@ -1062,4 +1062,82 @@ async fn comm_message_cross_swarm_dm_by_label() {
     ));
 
     crate::server::swarm_labels::reset_swarm_labels_for_test();
+}
+
+// Presence semantics: absent snapshot is skipped, explicit-empty stays authoritative.
+
+use crate::server::comm_session::client_terminal_env_for_session;
+
+type PresenceConnections = Arc<RwLock<HashMap<String, ClientConnectionInfo>>>;
+
+fn presence_conn(
+    session: &str,
+    tag: &str,
+    last_seen: Instant,
+    env: Option<Vec<(String, String)>>,
+) -> (String, ClientConnectionInfo) {
+    let id = format!("conn-{session}-{tag}");
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    (
+        id.clone(),
+        ClientConnectionInfo {
+            client_id: id,
+            session_id: session.to_string(),
+            client_instance_id: None,
+            debug_client_id: None,
+            connected_at: last_seen,
+            last_seen,
+            is_processing: false,
+            current_tool_name: None,
+            terminal_env: env,
+            disconnect_tx: tx,
+        },
+    )
+}
+
+fn presence_build(entries: Vec<(String, ClientConnectionInfo)>) -> PresenceConnections {
+    Arc::new(RwLock::new(entries.into_iter().collect::<HashMap<_, _>>()))
+}
+
+#[tokio::test]
+async fn selector_skips_absent_snapshot_even_when_most_recent() {
+    let now = Instant::now();
+    let connections = presence_build(vec![
+        presence_conn(
+            "s1",
+            "older-valued",
+            now,
+            Some(vec![("TMUX_PANE".to_string(), "%1".to_string())]),
+        ),
+        presence_conn("s1", "newer-absent", now + Duration::from_millis(5), None),
+    ]);
+    assert_eq!(
+        client_terminal_env_for_session("s1", &connections).await,
+        Some(vec![("TMUX_PANE".to_string(), "%1".to_string())]),
+        "an absent snapshot must be skipped so the older valued snapshot wins"
+    );
+}
+
+#[tokio::test]
+async fn selector_explicit_empty_wins_over_older_valued() {
+    let now = Instant::now();
+    let connections = presence_build(vec![
+        presence_conn(
+            "s2",
+            "older-valued",
+            now,
+            Some(vec![("TMUX_PANE".to_string(), "%9".to_string())]),
+        ),
+        presence_conn(
+            "s2",
+            "newer-empty",
+            now + Duration::from_millis(5),
+            Some(Vec::new()),
+        ),
+    ]);
+    assert_eq!(
+        client_terminal_env_for_session("s2", &connections).await,
+        Some(Vec::new()),
+        "an explicitly empty snapshot is authoritative and wins on recency"
+    );
 }

@@ -1492,7 +1492,7 @@ impl RawClient {
             allow_session_takeover: false,
             crash_on_disconnect: false,
             continue_on_disconnect: false,
-            terminal_env: Vec::new(),
+            terminal_env: None,
         })
         .await?;
         self.read_until(

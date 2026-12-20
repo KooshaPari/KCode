@@ -1,11 +1,14 @@
+use super::translate_test_support::{
+    ScopedJcodeHome, write_session_record, write_session_record_with_titles,
+};
 use super::*;
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
-use std::sync::MutexGuard;
+use std::path::Path;
 
 #[test]
 fn token_usage_preserves_cache_creation_and_missing_counters() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState {
         session_id: Some("s1".into()),
         ..Default::default()
@@ -34,6 +37,7 @@ fn token_usage_preserves_cache_creation_and_missing_counters() {
 
 #[test]
 fn kv_cache_miss_is_forwarded_with_session() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState {
         session_id: Some("s1".into()),
         ..Default::default()
@@ -61,74 +65,6 @@ fn jcode_protocol_like_kv_miss() -> Value {
         "missed_tokens": 46_000, "expected_tokens": 50_000, "read_tokens": 4_000,
         "message": "KV cache miss: ~46K tokens resent"
     })
-}
-
-struct ScopedJcodeHome {
-    path: PathBuf,
-    previous: Option<OsString>,
-    _guard: MutexGuard<'static, ()>,
-}
-
-impl ScopedJcodeHome {
-    fn new(label: &str) -> Self {
-        let guard = jcode_home_test_lock();
-        let previous = std::env::var_os("KCODE_HOME");
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "kcode-harness-api-{label}-{}-{unique}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&path).expect("create isolated KCODE_HOME");
-        // SAFETY: all tests in this module that mutate KCODE_HOME share `LOCK`,
-        // and this guard restores the prior value before it is released.
-        unsafe { std::env::set_var("KCODE_HOME", &path) };
-        Self {
-            path,
-            previous,
-            _guard: guard,
-        }
-    }
-}
-
-impl Drop for ScopedJcodeHome {
-    fn drop(&mut self) {
-        match self.previous.take() {
-            Some(value) => unsafe { std::env::set_var("KCODE_HOME", value) },
-            None => unsafe { std::env::remove_var("KCODE_HOME") },
-        }
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
-
-fn write_session_record(home: &Path, session_id: &str, working_dir: &Path) -> PathBuf {
-    write_session_record_with_titles(home, session_id, working_dir, None, None)
-}
-
-fn write_session_record_with_titles(
-    home: &Path,
-    session_id: &str,
-    working_dir: &Path,
-    title: Option<&str>,
-    custom_title: Option<&str>,
-) -> PathBuf {
-    let sessions = home.join("sessions");
-    std::fs::create_dir_all(&sessions).expect("create sessions directory");
-    let path = sessions.join(format!("{session_id}.json"));
-    std::fs::write(
-        &path,
-        json!({
-            "working_dir": working_dir,
-            "title": title,
-            "custom_title": custom_title,
-            "messages": [{"role": "user", "content": "hello"}],
-        })
-        .to_string(),
-    )
-    .expect("write session record");
-    path
 }
 
 #[test]
@@ -169,6 +105,10 @@ fn only_reply_event(outbound: Vec<Outbound>) -> ApiEvent {
 }
 
 fn state_with_session() -> BridgeState {
+    // Every bridge observes process env through home/config resolution, so hold
+    // the crate-wide guard for this whole test thread (re-entrant, so repeated
+    // calls are safe).
+    crate::test_env_lock::acquire();
     BridgeState {
         session_id: Some("s1".into()),
         ..Default::default()
@@ -216,6 +156,7 @@ fn wake_request_is_forwarded_with_explicit_session_and_payload() {
 
 #[test]
 fn create_session_maps_to_subscribe() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::default();
     let out = state.api_request_to_legacy(&json!({"req": "create_session", "id": 1}));
     let Outbound::Legacy(value) = &out[0] else {
@@ -228,6 +169,7 @@ fn create_session_maps_to_subscribe() {
 
 #[test]
 fn create_session_forwards_full_system_prompt_including_empty() {
+    crate::test_env_lock::acquire();
     for prompt in ["You are a helpful tutor.\nAnswer briefly.", ""] {
         let mut state = BridgeState::default();
         let out = state.api_request_to_legacy(&json!({
@@ -242,6 +184,7 @@ fn create_session_forwards_full_system_prompt_including_empty() {
 
 #[test]
 fn attach_session_does_not_forward_system_prompt_override() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::default();
     let out = state.api_request_to_legacy(&json!({
         "req": "attach_session", "id": 1, "session_id": "existing",
@@ -255,6 +198,7 @@ fn attach_session_does_not_forward_system_prompt_override() {
 
 #[test]
 fn create_session_preserves_explicit_working_dir() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::default();
     let out = state.api_request_to_legacy(&json!({
         "req": "create_session",
@@ -375,6 +319,7 @@ fn attach_session_unknown_target_error_is_correlated_and_clears_pending_attach()
 
 #[test]
 fn desktop_owned_session_requests_crash_on_disconnect() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::with_crash_on_disconnect(true);
     let out = state.api_request_to_legacy(&json!({"req": "create_session", "id": 1}));
     let Outbound::Legacy(value) = &out[0] else {
@@ -385,6 +330,7 @@ fn desktop_owned_session_requests_crash_on_disconnect() {
 
 #[test]
 fn detach_disarms_crash_on_disconnect() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::with_crash_on_disconnect(true);
     state.session_id = Some("abc".into());
     let out = state.api_request_to_legacy(&json!({
@@ -668,6 +614,7 @@ fn unknown_legacy_events_are_dropped() {
 
 #[test]
 fn unknown_api_request_gets_error_reply() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::default();
     let out = state.api_request_to_legacy(&json!({"req": "frobnicate", "id": 3}));
     let Outbound::Reply(frame) = &out[0] else {
@@ -700,6 +647,7 @@ fn error_routes_to_pending_request() {
 /// ask would show "unknown model" forever, which is what this fixes.
 #[test]
 fn attaching_probes_and_reports_the_model() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::default();
     let out = state.api_request_to_legacy(&json!({"req": "create_session", "id": 7}));
     let Outbound::Legacy(catalog) = &out[2] else {
@@ -736,6 +684,7 @@ fn attaching_probes_and_reports_the_model() {
 /// been consumed, or the probe would swallow the client's own request.
 #[test]
 fn a_client_history_request_is_untouched_by_the_probe() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::default();
     let out = state.api_request_to_legacy(&json!({"req": "create_session", "id": 1}));
     let Outbound::Legacy(catalog) = &out[2] else {
@@ -809,6 +758,7 @@ fn an_available_models_push_updates_the_model() {
 
 #[test]
 fn create_session_in_a_jcode_checkout_requests_selfdev() {
+    crate::test_env_lock::acquire();
     // Regression: external client opens its own crate, and without the `selfdev`
     // flag the daemon hands back an agent with no self-dev tools or prompt.
     let mut state = BridgeState::default();
@@ -830,6 +780,7 @@ fn create_session_in_a_jcode_checkout_requests_selfdev() {
 
 #[test]
 fn create_session_outside_a_checkout_leaves_selfdev_unset() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::default();
     let out = state.api_request_to_legacy(&json!({
         "req": "create_session",
@@ -923,6 +874,7 @@ fn unrelated_notifications_are_dropped() {
 /// what a liveness probe should do.
 #[test]
 fn ping_before_attach_is_answered_locally() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::default();
     let out = state.api_request_to_legacy(&json!({"req": "ping", "id": 4}));
     match out.as_slice() {
@@ -952,6 +904,7 @@ fn ping_after_attach_reaches_the_daemon() {
 /// request with it, and the SDK sees a bare EPIPE. Answer locally.
 #[test]
 fn stateful_requests_before_attach_are_refused_locally() {
+    crate::test_env_lock::acquire();
     for req in [
         "send_message",
         "cancel",
@@ -1049,6 +1002,7 @@ fn browsing_requests_work_without_attaching() {
 /// break the SDK's own `run()` path.
 #[test]
 fn a_message_pipelined_behind_create_session_is_forwarded() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::default();
     state.api_request_to_legacy(&json!({"req": "create_session", "id": 1}));
     let out = state.api_request_to_legacy(&json!({
@@ -1429,6 +1383,7 @@ fn a_rename_push_becomes_a_typed_event() {
 /// connection is attached: the daemon closes the connection on those.
 #[test]
 fn capability_requests_need_an_attached_session() {
+    crate::test_env_lock::acquire();
     for (req, extra) in [
         ("list_models", json!({})),
         ("set_model", json!({"model": "x"})),
@@ -1595,6 +1550,7 @@ fn colliding_state_id_for_another_target_does_not_complete_attach() {
 /// readable path, and `peek_session` returns whatever it finds there.
 #[test]
 fn a_session_id_cannot_escape_the_sessions_directory() {
+    crate::test_env_lock::acquire();
     for hostile in [
         "../../../etc/passwd",
         "../.ssh/id_rsa",
@@ -1614,6 +1570,7 @@ fn a_session_id_cannot_escape_the_sessions_directory() {
 
 #[test]
 fn a_plain_session_id_still_resolves() {
+    crate::test_env_lock::acquire();
     let path = BridgeState::session_record_path("session_otter_1785728596263_80eb5ad6012a1864")
         .expect("a normal session id must resolve");
     assert!(path.ends_with("session_otter_1785728596263_80eb5ad6012a1864.json"));
@@ -1910,6 +1867,7 @@ fn archive_restore_and_retention_are_reversible_and_owner_only() {
 
 #[test]
 fn notify_auth_changed_is_secret_free_and_acknowledged() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::default();
     let outbound = state.api_request_to_legacy(&json!({
         "req": "notify_auth_changed", "id": 42, "provider": "openai"
@@ -1938,6 +1896,7 @@ fn notify_auth_changed_is_secret_free_and_acknowledged() {
 
 #[test]
 fn usage_invalidation_maps_each_provider_and_rejects_bad_input() {
+    crate::test_env_lock::acquire();
     for (provider, legacy_type) in [
         ("claude", "invalidate_anthropic_usage"),
         ("openai", "invalidate_openai_usage"),
@@ -2432,6 +2391,7 @@ fn observer_turn_ignores_control_done_even_after_the_control_reply() {
 
 #[test]
 fn reconnect_activity_is_forwarded_and_busy_attach_can_finish_without_more_text() {
+    crate::test_env_lock::acquire();
     for active in [false, true] {
         let mut state = BridgeState::default();
         let actions = state
@@ -2748,6 +2708,7 @@ fn recovery_attach(state: &mut BridgeState, target: Option<&str>) -> (Value, Val
 
 #[test]
 fn attachment_recovery_preserves_directive_in_both_history_state_orders() {
+    crate::test_env_lock::acquire();
     for history_first in [true, false] {
         for target in [None, Some("recover")] {
             let mut state = BridgeState::default();
@@ -2801,6 +2762,7 @@ fn attachment_recovery_preserves_directive_in_both_history_state_orders() {
 
 #[test]
 fn attachment_recovery_ignores_wrong_session_and_request_without_consuming_intent() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState {
         session_id: Some("previous".into()),
         ..Default::default()
@@ -2820,6 +2782,7 @@ fn attachment_recovery_ignores_wrong_session_and_request_without_consuming_inten
 
 #[test]
 fn attachment_recovery_suppresses_empty_active_completed_and_blank_directives_once() {
+    crate::test_env_lock::acquire();
     for case in ["empty", "active", "completed", "blank"] {
         let mut state = BridgeState::default();
         let (mut history, _) = recovery_attach(&mut state, Some("recover"));
@@ -2859,6 +2822,7 @@ fn attachment_recovery_suppresses_empty_active_completed_and_blank_directives_on
 
 #[test]
 fn attachment_recovery_supports_interrupted_legacy_history_and_server_directive_priority() {
+    crate::test_env_lock::acquire();
     for interrupted in [true, false] {
         let mut state = BridgeState::default();
         let (mut history, _) = recovery_attach(&mut state, Some("recover"));
@@ -2890,6 +2854,7 @@ fn attachment_recovery_supports_interrupted_legacy_history_and_server_directive_
 
 #[test]
 fn attachment_recovery_is_cleared_on_attach_failure() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::default();
     let (history, _) = recovery_attach(&mut state, Some("recover"));
     let frames = state
@@ -2964,6 +2929,7 @@ fn markdown_panel() -> Value {
 
 #[test]
 fn pdf_panels_opt_in_and_survive_native_api_attach_reconnect_and_live_updates() {
+    crate::test_env_lock::acquire();
     let snapshot = json!({"focus_revision":123,"focused_page_id":"report","pages":[{
         "id":"report","title":"Report","file_path":"/report.pdf","format":"pdf",
         "source":"linked_file","content":"PDF document fallback","updated_at_ms":42,
@@ -3048,6 +3014,7 @@ fn side_panel_live_updates_preserve_content_focus_and_session_routing() {
 
 #[test]
 fn side_panel_attach_and_reconnect_hydrate_in_either_order_and_clear_empty() {
+    crate::test_env_lock::acquire();
     for history_first in [false, true] {
         for target in [None, Some("recover")] {
             let mut state = BridgeState::default();
@@ -3075,6 +3042,7 @@ fn side_panel_attach_and_reconnect_hydrate_in_either_order_and_clear_empty() {
 
 #[test]
 fn side_panel_state_hydration_requires_correlated_attachment() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState::default();
     let (_, mut reply) = recovery_attach(&mut state, Some("recover"));
     reply["side_panel"] = markdown_panel();
@@ -3373,6 +3341,7 @@ fn tool_state() -> BridgeState {
 
 #[test]
 fn session_tool_controls_translate_and_ack_without_ending_turn() {
+    crate::test_env_lock::acquire();
     for mut request in [
         json!({"req":"configure_tools","tools":{}}),
         json!({"req":"configure_tools","tools":{"enabled":null}}),
@@ -3407,6 +3376,7 @@ fn session_tool_controls_translate_and_ack_without_ending_turn() {
 
 #[test]
 fn session_tool_inventory_correlates_and_validates_daemon_response() {
+    crate::test_env_lock::acquire();
     let mut state = tool_state();
     for tools in [
         json!([]),
@@ -3456,6 +3426,7 @@ fn session_tool_inventory_correlates_and_validates_daemon_response() {
 
 #[test]
 fn custom_tool_call_is_distinct_from_streaming_lifecycle() {
+    crate::test_env_lock::acquire();
     let mut state = tool_state();
     let frames = state.legacy_event_to_api(
         &json!({"type":"tool_call","session_id":"s1","call_id":"c1","name":"lookup","input":{"x":1}}),
@@ -3493,6 +3464,7 @@ fn custom_tool_call_is_distinct_from_streaming_lifecycle() {
 
 #[test]
 fn session_tool_controls_require_attachment_and_negotiated_support() {
+    crate::test_env_lock::acquire();
     for mut request in [
         json!({"req":"configure_tools","tools":{}}),
         json!({"req":"list_tools"}),
@@ -3549,6 +3521,7 @@ fn session_tool_controls_require_attachment_and_negotiated_support() {
 
 #[test]
 fn malformed_tool_controls_never_reach_daemon() {
+    crate::test_env_lock::acquire();
     let mut state = tool_state();
     for mut request in [
         json!({"req":"configure_tools","tools":{"enabled":false}}),
@@ -3577,6 +3550,7 @@ fn malformed_tool_controls_never_reach_daemon() {
 
 #[test]
 fn tool_controls_validate_pending_attachment_and_required_session() {
+    crate::test_env_lock::acquire();
     let mut state = BridgeState {
         session_tools_supported: true,
         ..BridgeState::default()
@@ -3604,6 +3578,7 @@ fn tool_controls_validate_pending_attachment_and_required_session() {
 
 #[test]
 fn detach_waits_for_release_barrier_and_drops_late_callbacks() {
+    crate::test_env_lock::acquire();
     let mut state = tool_state();
     state.observed_turn_active = true;
     let actions =

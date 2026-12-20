@@ -94,7 +94,7 @@ fn ssh_remote_subscribe_keeps_remote_only_id_and_filters_control_done() {
                     assert_eq!(target_session_id.as_deref(), Some("remote-only-session"));
                     assert!(!client_has_local_history);
                     assert!(continue_on_disconnect);
-                    assert!(terminal_env.is_empty());
+                    assert!(terminal_env.is_none());
                     assert_eq!(working_dir.as_deref(), Some("/remote/project"));
                     assert!(id >= 1_u64 << 62);
                     id

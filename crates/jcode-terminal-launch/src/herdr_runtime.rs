@@ -116,6 +116,10 @@ mod tests {
 
     #[test]
     fn hc_client_env_is_detected_as_herdr() {
+        // `detected_resume_terminal_with_client_env` falls through to
+        // `std::env::var` when a snapshot is empty, so this observer takes the
+        // same crate-wide lock the env-mutating tests take.
+        let _guard = crate::test_env_lock::acquire();
         // herdr-core injects `HC_TERMINAL_ID` and no legacy variable. Before
         // #317 this env produced no candidate at all, so the spawn escaped
         // into the outer emulator instead of staying in the HC workspace.

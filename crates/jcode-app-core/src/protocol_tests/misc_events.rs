@@ -209,7 +209,7 @@ fn test_subscribe_request_roundtrip_preserves_session_takeover_flags() -> Result
         allow_session_takeover: true,
         crash_on_disconnect: true,
         continue_on_disconnect: true,
-        terminal_env: vec![("ZELLIJ_SESSION_NAME".to_string(), "sessionB".to_string())],
+        terminal_env: Some(vec![("ZELLIJ_SESSION_NAME".to_string(), "sessionB".to_string())]),
     };
     let json = serde_json::to_string(&req)?;
     assert!(json.contains("\"type\":\"subscribe\""));
@@ -242,7 +242,7 @@ fn test_subscribe_request_roundtrip_preserves_session_takeover_flags() -> Result
     assert!(continue_on_disconnect);
     assert_eq!(
         terminal_env,
-        vec![("ZELLIJ_SESSION_NAME".to_string(), "sessionB".to_string())]
+        Some(vec![("ZELLIJ_SESSION_NAME".to_string(), "sessionB".to_string())])
     );
     Ok(())
 }
@@ -277,7 +277,7 @@ fn test_subscribe_request_defaults_optional_flags() -> Result<()> {
     assert!(!allow_session_takeover);
     assert!(!crash_on_disconnect);
     assert!(!continue_on_disconnect);
-    assert!(terminal_env.is_empty());
+    assert!(terminal_env.is_none());
     Ok(())
 }
 
@@ -348,11 +348,7 @@ fn test_native_ssh_pong_capability_is_backward_compatible() -> Result<()> {
             ..
         }
     ));
-    let modern = ServerEvent::Pong {
-        id: 7,
-        native_ssh_protocol: Some(1),
-        capabilities: vec!["session_tools".into()],
-    };
+    let modern = ServerEvent::pong_without_identity(7, Some(1), vec!["session_tools".into()]);
     let json = serde_json::to_value(&modern)?;
     assert_eq!(json["native_ssh_protocol"], 1);
     assert!(matches!(

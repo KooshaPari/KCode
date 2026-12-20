@@ -42,7 +42,7 @@ async fn assign_task_to_client_attached_session_skips_server_side_run() {
             last_seen: Instant::now(),
             is_processing: false,
             current_tool_name: None,
-            terminal_env: Vec::new(),
+            terminal_env: None,
             disconnect_tx,
         },
     )])));
