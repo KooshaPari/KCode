@@ -8,29 +8,29 @@ pub(super) fn min_optional_ms(values: impl IntoIterator<Item = Option<u64>>) -> 
 
 pub(super) fn time_to_first_agent_action_ms(state: &SessionTelemetry) -> Option<u64> {
     min_optional_ms([
-        state.first_assistant_response_ms,
-        state.first_tool_call_ms,
-        state.first_tool_success_ms,
-        state.first_file_edit_ms,
-        state.first_test_pass_ms,
+        state.metrics.first_assistant_response_ms,
+        state.metrics.first_tool_call_ms,
+        state.metrics.first_tool_success_ms,
+        state.metrics.first_file_edit_ms,
+        state.metrics.first_test_pass_ms,
     ])
 }
 
 pub(super) fn time_to_first_useful_action_ms(state: &SessionTelemetry) -> Option<u64> {
     min_optional_ms([
-        state.first_tool_success_ms,
-        state.first_file_edit_ms,
-        state.first_test_pass_ms,
+        state.metrics.first_tool_success_ms,
+        state.metrics.first_file_edit_ms,
+        state.metrics.first_test_pass_ms,
     ])
-    .or(state.first_assistant_response_ms)
+    .or(state.metrics.first_assistant_response_ms)
 }
 
 pub(super) fn infer_agent_role(state: &SessionTelemetry) -> &'static str {
-    if state.feature_swarm_used || state.tool_cat_swarm > 0 {
+    if state.metrics.feature_swarm_used || state.metrics.tool_cat_swarm > 0 {
         "swarm"
-    } else if state.feature_subagent_used || state.tool_cat_subagent > 0 {
+    } else if state.metrics.feature_subagent_used || state.metrics.tool_cat_subagent > 0 {
         "subagent"
-    } else if state.feature_background_used || state.background_task_count > 0 {
+    } else if state.metrics.feature_background_used || state.background_task_count > 0 {
         "background"
     } else {
         "foreground"
@@ -71,21 +71,21 @@ pub(super) fn infer_session_stop_reason(
     if state.user_cancelled_count > 0 || matches!(reason, SessionEndReason::Disconnect) {
         return "user_interrupted";
     }
-    if matches!(state.first_assistant_response_ms, Some(ms) if ms > 60_000)
+    if matches!(state.metrics.first_assistant_response_ms, Some(ms) if ms > 60_000)
         && time_to_first_useful_action_ms(state).is_none_or(|ms| ms > 60_000)
     {
         return "too_slow";
     }
-    if state.executed_tool_failures >= 3 && state.executed_tool_successes == 0 {
+    if state.metrics.executed_tool_failures >= 3 && state.metrics.executed_tool_successes == 0 {
         return "tool_error_loop";
     }
-    if errors.tool_error > 0 && state.executed_tool_successes == 0 {
+    if errors.tool_error > 0 && state.metrics.executed_tool_successes == 0 {
         return "tool_failures";
     }
-    if workflow_coding_used && state.file_write_calls == 0 {
+    if workflow_coding_used && state.metrics.file_write_calls == 0 {
         return "no_file_change";
     }
-    if state.tests_run > 0 && state.tests_passed == 0 {
+    if state.metrics.tests_run > 0 && state.metrics.tests_passed == 0 {
         return "test_failure_unresolved";
     }
     if !session_success && duration_secs >= 300 && state.agent_active_ms_total >= 300_000 {

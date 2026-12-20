@@ -31,9 +31,10 @@ mod usage_outbox;
 use chrono::{DateTime, NaiveDate, Utc};
 use jcode_usage_types::{
     AuthEvent, DiscoveryEvent, ErrorCounts, FeedbackEvent, InstallEvent, OnboardingStepEvent,
-    SessionLifecycleEvent, SessionStartEvent, TelemetryProjectProfile as ProjectProfile,
-    TelemetryToolCategory as ToolCategory, TelemetryWorkflowCounts, TodoSessionEvent, TurnEndEvent,
-    UpgradeEvent, UsageReportEvent, classify_telemetry_tool_category as classify_tool_category,
+    SessionLifecycleEvent, SessionStartEvent, TelemetryMetrics,
+    TelemetryProjectProfile as ProjectProfile, TelemetryToolCategory as ToolCategory,
+    TelemetryWorkflowCounts, TodoSessionEvent, TurnEndEvent, UpgradeEvent, UsageReportEvent,
+    classify_telemetry_tool_category as classify_tool_category,
     looks_like_telemetry_test_run as looks_like_test_run,
     mcp_telemetry_server_name as mcp_server_name, sanitize_feedback_text, sanitize_telemetry_label,
     telemetry_workflow_flags_from_counts,
@@ -236,67 +237,18 @@ static SESSION_STATE: Mutex<Option<SessionTelemetry>> = Mutex::new(None);
 
 #[derive(Debug, Clone)]
 struct TurnTelemetry {
+    metrics: TelemetryMetrics,
     turn_index: u32,
     started_at: Instant,
     last_activity_at: Instant,
     started_ms_since_session: u64,
     idle_before_turn_ms: Option<u64>,
-    assistant_responses: u32,
-    first_assistant_response_ms: Option<u64>,
-    first_tool_call_ms: Option<u64>,
-    first_tool_success_ms: Option<u64>,
-    first_file_edit_ms: Option<u64>,
-    first_test_pass_ms: Option<u64>,
-    tool_calls: u32,
-    tool_failures: u32,
-    executed_tool_calls: u32,
-    executed_tool_successes: u32,
-    executed_tool_failures: u32,
-    tool_latency_total_ms: u64,
-    tool_latency_max_ms: u64,
-    file_write_calls: u32,
-    tests_run: u32,
-    tests_passed: u32,
-    input_tokens: u64,
-    output_tokens: u64,
-    cache_read_input_tokens: u64,
-    cache_creation_input_tokens: u64,
-    total_tokens: u64,
-    feature_memory_used: bool,
-    feature_swarm_used: bool,
-    feature_web_used: bool,
-    feature_email_used: bool,
-    feature_mcp_used: bool,
-    feature_side_panel_used: bool,
-    feature_goal_used: bool,
-    feature_selfdev_used: bool,
-    feature_background_used: bool,
-    feature_subagent_used: bool,
-    feature_todo_used: bool,
     unique_mcp_servers: HashSet<String>,
-    tool_cat_read_search: u32,
-    tool_cat_write: u32,
-    tool_cat_shell: u32,
-    tool_cat_web: u32,
-    tool_cat_memory: u32,
-    tool_cat_subagent: u32,
-    tool_cat_swarm: u32,
-    tool_cat_email: u32,
-    tool_cat_side_panel: u32,
-    tool_cat_goal: u32,
-    tool_cat_mcp: u32,
-    tool_cat_other: u32,
-    tool_cat_todo: u32,
-    todo_gate_ownership_count: u32,
-    todo_gate_feedback_loop_count: u32,
-    todo_gate_alignment_count: u32,
-    todo_gate_intent_count: u32,
-    todo_gate_completion_count: u32,
-    todo_gate_spike_count: u32,
 }
 
 #[derive(Debug, Clone)]
 struct SessionTelemetry {
+    metrics: TelemetryMetrics,
     session_id: String,
     correlation_id: String,
     started_at: Instant,
@@ -307,38 +259,6 @@ struct SessionTelemetry {
     turns: u32,
     had_user_prompt: bool,
     had_assistant_response: bool,
-    assistant_responses: u32,
-    first_assistant_response_ms: Option<u64>,
-    first_tool_call_ms: Option<u64>,
-    first_tool_success_ms: Option<u64>,
-    first_file_edit_ms: Option<u64>,
-    first_test_pass_ms: Option<u64>,
-    tool_calls: u32,
-    tool_failures: u32,
-    executed_tool_calls: u32,
-    executed_tool_successes: u32,
-    executed_tool_failures: u32,
-    tool_latency_total_ms: u64,
-    tool_latency_max_ms: u64,
-    file_write_calls: u32,
-    tests_run: u32,
-    tests_passed: u32,
-    input_tokens: u64,
-    output_tokens: u64,
-    cache_read_input_tokens: u64,
-    cache_creation_input_tokens: u64,
-    total_tokens: u64,
-    feature_memory_used: bool,
-    feature_swarm_used: bool,
-    feature_web_used: bool,
-    feature_email_used: bool,
-    feature_mcp_used: bool,
-    feature_side_panel_used: bool,
-    feature_goal_used: bool,
-    feature_selfdev_used: bool,
-    feature_background_used: bool,
-    feature_subagent_used: bool,
-    feature_todo_used: bool,
     unique_mcp_servers: HashSet<String>,
     transport_https: u32,
     transport_persistent_ws_fresh: u32,
@@ -361,25 +281,6 @@ struct SessionTelemetry {
     swarm_task_count: u32,
     swarm_success_count: u32,
     user_cancelled_count: u32,
-    tool_cat_read_search: u32,
-    tool_cat_write: u32,
-    tool_cat_shell: u32,
-    tool_cat_web: u32,
-    tool_cat_memory: u32,
-    tool_cat_subagent: u32,
-    tool_cat_swarm: u32,
-    tool_cat_email: u32,
-    tool_cat_side_panel: u32,
-    tool_cat_goal: u32,
-    tool_cat_mcp: u32,
-    tool_cat_other: u32,
-    tool_cat_todo: u32,
-    todo_gate_ownership_count: u32,
-    todo_gate_feedback_loop_count: u32,
-    todo_gate_alignment_count: u32,
-    todo_gate_intent_count: u32,
-    todo_gate_completion_count: u32,
-    todo_gate_spike_count: u32,
     command_login_used: bool,
     command_model_used: bool,
     command_usage_used: bool,
@@ -419,63 +320,13 @@ impl TurnTelemetry {
         idle_before_turn_ms: Option<u64>,
     ) -> Self {
         Self {
+            metrics: TelemetryMetrics::default(),
             turn_index,
             started_at,
             last_activity_at: started_at,
             started_ms_since_session,
             idle_before_turn_ms,
-            assistant_responses: 0,
-            first_assistant_response_ms: None,
-            first_tool_call_ms: None,
-            first_tool_success_ms: None,
-            first_file_edit_ms: None,
-            first_test_pass_ms: None,
-            tool_calls: 0,
-            tool_failures: 0,
-            executed_tool_calls: 0,
-            executed_tool_successes: 0,
-            executed_tool_failures: 0,
-            tool_latency_total_ms: 0,
-            tool_latency_max_ms: 0,
-            file_write_calls: 0,
-            tests_run: 0,
-            tests_passed: 0,
-            input_tokens: 0,
-            output_tokens: 0,
-            cache_read_input_tokens: 0,
-            cache_creation_input_tokens: 0,
-            total_tokens: 0,
-            feature_memory_used: false,
-            feature_swarm_used: false,
-            feature_web_used: false,
-            feature_email_used: false,
-            feature_mcp_used: false,
-            feature_side_panel_used: false,
-            feature_goal_used: false,
-            feature_selfdev_used: false,
-            feature_background_used: false,
-            feature_subagent_used: false,
-            feature_todo_used: false,
             unique_mcp_servers: HashSet::new(),
-            tool_cat_read_search: 0,
-            tool_cat_write: 0,
-            tool_cat_shell: 0,
-            tool_cat_web: 0,
-            tool_cat_memory: 0,
-            tool_cat_subagent: 0,
-            tool_cat_swarm: 0,
-            tool_cat_email: 0,
-            tool_cat_side_panel: 0,
-            tool_cat_goal: 0,
-            tool_cat_mcp: 0,
-            tool_cat_other: 0,
-            tool_cat_todo: 0,
-            todo_gate_ownership_count: 0,
-            todo_gate_feedback_loop_count: 0,
-            todo_gate_alignment_count: 0,
-            todo_gate_intent_count: 0,
-            todo_gate_completion_count: 0,
-            todo_gate_spike_count: 0,
         }
     }
 }
@@ -972,22 +823,22 @@ fn now_ms_since(started_at: Instant) -> u64 {
 macro_rules! increment_tool_category_impl {
     ($state:expr, $category:expr, $todo_extra:expr) => {
         match $category {
-            ToolCategory::ReadSearch => $state.tool_cat_read_search += 1,
-            ToolCategory::Write => $state.tool_cat_write += 1,
-            ToolCategory::Shell => $state.tool_cat_shell += 1,
-            ToolCategory::Web => $state.tool_cat_web += 1,
-            ToolCategory::Memory => $state.tool_cat_memory += 1,
-            ToolCategory::Subagent => $state.tool_cat_subagent += 1,
-            ToolCategory::Swarm => $state.tool_cat_swarm += 1,
-            ToolCategory::Email => $state.tool_cat_email += 1,
-            ToolCategory::SidePanel => $state.tool_cat_side_panel += 1,
-            ToolCategory::Goal => $state.tool_cat_goal += 1,
+            ToolCategory::ReadSearch => $state.metrics.tool_cat_read_search += 1,
+            ToolCategory::Write => $state.metrics.tool_cat_write += 1,
+            ToolCategory::Shell => $state.metrics.tool_cat_shell += 1,
+            ToolCategory::Web => $state.metrics.tool_cat_web += 1,
+            ToolCategory::Memory => $state.metrics.tool_cat_memory += 1,
+            ToolCategory::Subagent => $state.metrics.tool_cat_subagent += 1,
+            ToolCategory::Swarm => $state.metrics.tool_cat_swarm += 1,
+            ToolCategory::Email => $state.metrics.tool_cat_email += 1,
+            ToolCategory::SidePanel => $state.metrics.tool_cat_side_panel += 1,
+            ToolCategory::Goal => $state.metrics.tool_cat_goal += 1,
             ToolCategory::Todo => {
-                $state.tool_cat_todo += 1;
+                $state.metrics.tool_cat_todo += 1;
                 $todo_extra;
             }
-            ToolCategory::Mcp => $state.tool_cat_mcp += 1,
-            ToolCategory::Other => $state.tool_cat_other += 1,
+            ToolCategory::Mcp => $state.metrics.tool_cat_mcp += 1,
+            ToolCategory::Other => $state.metrics.tool_cat_other += 1,
         }
     };
 }
@@ -1042,63 +893,63 @@ fn mark_tool_feature_usage(state: &mut SessionTelemetry, name: &str, input: &Val
 
     match name {
         "memory" => {
-            state.feature_memory_used = true;
+            state.metrics.feature_memory_used = true;
             if let Some(turn) = state.current_turn.as_mut() {
-                turn.feature_memory_used = true;
+                turn.metrics.feature_memory_used = true;
             }
         }
         "communicate" => {
-            state.feature_swarm_used = true;
+            state.metrics.feature_swarm_used = true;
             if let Some(turn) = state.current_turn.as_mut() {
-                turn.feature_swarm_used = true;
+                turn.metrics.feature_swarm_used = true;
             }
         }
         "webfetch" | "websearch" | "codesearch" => {
-            state.feature_web_used = true;
+            state.metrics.feature_web_used = true;
             if let Some(turn) = state.current_turn.as_mut() {
-                turn.feature_web_used = true;
+                turn.metrics.feature_web_used = true;
             }
         }
         "gmail" => {
-            state.feature_email_used = true;
+            state.metrics.feature_email_used = true;
             if let Some(turn) = state.current_turn.as_mut() {
-                turn.feature_email_used = true;
+                turn.metrics.feature_email_used = true;
             }
         }
         "side_panel" | "panel" => {
-            state.feature_side_panel_used = true;
+            state.metrics.feature_side_panel_used = true;
             if let Some(turn) = state.current_turn.as_mut() {
-                turn.feature_side_panel_used = true;
+                turn.metrics.feature_side_panel_used = true;
             }
         }
         "initiative" => {
-            state.feature_goal_used = true;
+            state.metrics.feature_goal_used = true;
             if let Some(turn) = state.current_turn.as_mut() {
-                turn.feature_goal_used = true;
+                turn.metrics.feature_goal_used = true;
             }
         }
         "todo" | "todowrite" | "todo_write" | "todoread" | "todo_read" => {
-            state.feature_todo_used = true;
+            state.metrics.feature_todo_used = true;
             if let Some(turn) = state.current_turn.as_mut() {
-                turn.feature_todo_used = true;
+                turn.metrics.feature_todo_used = true;
             }
         }
         "selfdev" => {
-            state.feature_selfdev_used = true;
+            state.metrics.feature_selfdev_used = true;
             if let Some(turn) = state.current_turn.as_mut() {
-                turn.feature_selfdev_used = true;
+                turn.metrics.feature_selfdev_used = true;
             }
         }
         "bg" | "schedule" => {
-            state.feature_background_used = true;
+            state.metrics.feature_background_used = true;
             if let Some(turn) = state.current_turn.as_mut() {
-                turn.feature_background_used = true;
+                turn.metrics.feature_background_used = true;
             }
         }
         "subagent" => {
-            state.feature_subagent_used = true;
+            state.metrics.feature_subagent_used = true;
             if let Some(turn) = state.current_turn.as_mut() {
-                turn.feature_subagent_used = true;
+                turn.metrics.feature_subagent_used = true;
             }
         }
         _ => {}
@@ -1108,16 +959,16 @@ fn mark_tool_feature_usage(state: &mut SessionTelemetry, name: &str, input: &Val
         name,
         "write" | "edit" | "multiedit" | "patch" | "apply_patch" | "replace"
     ) {
-        state.file_write_calls += 1;
+        state.metrics.file_write_calls += 1;
         if let Some(turn) = state.current_turn.as_mut() {
-            turn.file_write_calls += 1;
+            turn.metrics.file_write_calls += 1;
         }
     }
 
     if name == "mcp" || name.starts_with("mcp__") {
-        state.feature_mcp_used = true;
+        state.metrics.feature_mcp_used = true;
         if let Some(turn) = state.current_turn.as_mut() {
-            turn.feature_mcp_used = true;
+            turn.metrics.feature_mcp_used = true;
         }
         if let Some(server) = mcp_server_name(name, input) {
             state.unique_mcp_servers.insert(server);
@@ -1130,56 +981,56 @@ fn mark_tool_feature_usage(state: &mut SessionTelemetry, name: &str, input: &Val
     }
 
     if looks_like_test_run(name, input) {
-        state.tests_run += 1;
+        state.metrics.tests_run += 1;
         if let Some(turn) = state.current_turn.as_mut() {
-            turn.tests_run += 1;
+            turn.metrics.tests_run += 1;
         }
     }
 }
 
 fn mark_tool_success_side_effects(state: &mut SessionTelemetry, name: &str, input: &Value) {
     if looks_like_test_run(name, input) {
-        state.tests_passed += 1;
-        if state.first_test_pass_ms.is_none() {
-            state.first_test_pass_ms = Some(now_ms_since(state.started_at));
+        state.metrics.tests_passed += 1;
+        if state.metrics.first_test_pass_ms.is_none() {
+            state.metrics.first_test_pass_ms = Some(now_ms_since(state.started_at));
         }
         if let Some(turn) = state.current_turn.as_mut() {
-            turn.tests_passed += 1;
-            if turn.first_test_pass_ms.is_none() {
-                turn.first_test_pass_ms = Some(now_ms_since(turn.started_at));
+            turn.metrics.tests_passed += 1;
+            if turn.metrics.first_test_pass_ms.is_none() {
+                turn.metrics.first_test_pass_ms = Some(now_ms_since(turn.started_at));
             }
         }
     }
 
-    if state.first_tool_success_ms.is_none() {
-        state.first_tool_success_ms = Some(now_ms_since(state.started_at));
+    if state.metrics.first_tool_success_ms.is_none() {
+        state.metrics.first_tool_success_ms = Some(now_ms_since(state.started_at));
     }
     if let Some(turn) = state.current_turn.as_mut()
-        && turn.first_tool_success_ms.is_none()
+        && turn.metrics.first_tool_success_ms.is_none()
     {
-        turn.first_tool_success_ms = Some(now_ms_since(turn.started_at));
+        turn.metrics.first_tool_success_ms = Some(now_ms_since(turn.started_at));
     }
 
     if matches!(
         name,
         "write" | "edit" | "multiedit" | "patch" | "apply_patch" | "replace"
-    ) && state.first_file_edit_ms.is_none()
+    ) && state.metrics.first_file_edit_ms.is_none()
     {
-        state.first_file_edit_ms = Some(now_ms_since(state.started_at));
+        state.metrics.first_file_edit_ms = Some(now_ms_since(state.started_at));
     }
     if matches!(
         name,
         "write" | "edit" | "multiedit" | "patch" | "apply_patch" | "replace"
     ) && let Some(turn) = state.current_turn.as_mut()
-        && turn.first_file_edit_ms.is_none()
+        && turn.metrics.first_file_edit_ms.is_none()
     {
-        turn.first_file_edit_ms = Some(now_ms_since(turn.started_at));
+        turn.metrics.first_file_edit_ms = Some(now_ms_since(turn.started_at));
     }
 
     if name == "memory" {
-        state.feature_memory_used = true;
+        state.metrics.feature_memory_used = true;
         if let Some(turn) = state.current_turn.as_mut() {
-            turn.feature_memory_used = true;
+            turn.metrics.feature_memory_used = true;
         }
     }
 }
@@ -1318,20 +1169,20 @@ fn has_any_errors(errors: &ErrorCounts) -> bool {
 fn session_has_meaningful_activity(state: &SessionTelemetry, errors: &ErrorCounts) -> bool {
     state.had_user_prompt
         || state.had_assistant_response
-        || state.assistant_responses > 0
-        || state.tool_calls > 0
-        || state.tool_failures > 0
-        || state.executed_tool_calls > 0
-        || state.feature_memory_used
-        || state.feature_swarm_used
-        || state.feature_web_used
-        || state.feature_email_used
-        || state.feature_mcp_used
-        || state.feature_side_panel_used
-        || state.feature_goal_used
-        || state.feature_selfdev_used
-        || state.feature_background_used
-        || state.feature_subagent_used
+        || state.metrics.assistant_responses > 0
+        || state.metrics.tool_calls > 0
+        || state.metrics.tool_failures > 0
+        || state.metrics.executed_tool_calls > 0
+        || state.metrics.feature_memory_used
+        || state.metrics.feature_swarm_used
+        || state.metrics.feature_web_used
+        || state.metrics.feature_email_used
+        || state.metrics.feature_mcp_used
+        || state.metrics.feature_side_panel_used
+        || state.metrics.feature_goal_used
+        || state.metrics.feature_selfdev_used
+        || state.metrics.feature_background_used
+        || state.metrics.feature_subagent_used
         || state.provider_switches > 0
         || state.model_switches > 0
         || has_any_errors(errors)
@@ -1373,34 +1224,38 @@ fn finalize_current_turn(
         .saturating_add(turn_active_duration_ms);
     state.agent_tool_ms_total = state
         .agent_tool_ms_total
-        .saturating_add(turn.tool_latency_total_ms);
+        .saturating_add(turn.metrics.tool_latency_total_ms);
     state.agent_model_ms_total = state.agent_model_ms_total.saturating_add(
-        turn_active_duration_ms
-            .saturating_sub(turn.tool_latency_total_ms.min(turn_active_duration_ms)),
+        turn_active_duration_ms.saturating_sub(
+            turn.metrics
+                .tool_latency_total_ms
+                .min(turn_active_duration_ms),
+        ),
     );
     state.session_idle_ms_total = state
         .session_idle_ms_total
         .saturating_add(idle_after_turn_ms)
         .saturating_add(turn.idle_before_turn_ms.unwrap_or(0));
-    let turn_success = turn.assistant_responses > 0
-        || turn.executed_tool_successes > 0
-        || turn.tests_passed > 0
-        || turn.file_write_calls > 0;
-    let turn_abandoned =
-        !turn_success && turn.tool_failures == 0 && turn.executed_tool_failures == 0;
+    let turn_success = turn.metrics.assistant_responses > 0
+        || turn.metrics.executed_tool_successes > 0
+        || turn.metrics.tests_passed > 0
+        || turn.metrics.file_write_calls > 0;
+    let turn_abandoned = !turn_success
+        && turn.metrics.tool_failures == 0
+        && turn.metrics.executed_tool_failures == 0;
     let workflow_flags = telemetry_workflow_flags_from_counts(TelemetryWorkflowCounts {
         had_user_prompt: true,
-        file_write_calls: turn.file_write_calls,
-        tests_run: turn.tests_run,
-        tests_passed: turn.tests_passed,
-        feature_web_used: turn.feature_web_used,
-        feature_background_used: turn.feature_background_used,
-        feature_subagent_used: turn.feature_subagent_used,
-        feature_swarm_used: turn.feature_swarm_used,
-        tool_cat_write: turn.tool_cat_write,
-        tool_cat_web: turn.tool_cat_web,
-        tool_cat_subagent: turn.tool_cat_subagent,
-        tool_cat_swarm: turn.tool_cat_swarm,
+        file_write_calls: turn.metrics.file_write_calls,
+        tests_run: turn.metrics.tests_run,
+        tests_passed: turn.metrics.tests_passed,
+        feature_web_used: turn.metrics.feature_web_used,
+        feature_background_used: turn.metrics.feature_background_used,
+        feature_subagent_used: turn.metrics.feature_subagent_used,
+        feature_swarm_used: turn.metrics.feature_swarm_used,
+        tool_cat_write: turn.metrics.tool_cat_write,
+        tool_cat_web: turn.metrics.tool_cat_web,
+        tool_cat_subagent: turn.metrics.tool_cat_subagent,
+        tool_cat_swarm: turn.metrics.tool_cat_swarm,
     });
     let workflow_chat_only = workflow_flags.chat_only;
     let workflow_coding_used = workflow_flags.coding_used;
@@ -1411,6 +1266,7 @@ fn finalize_current_turn(
     let workflow_swarm_used = workflow_flags.swarm_used;
     let (schema_version, build_channel, git_checkout, ci, from_cargo) = telemetry_envelope();
     let event = TurnEndEvent {
+        metrics: turn.metrics.clone(),
         event_id: new_event_id(),
         id: id.to_string(),
         session_id: state.session_id.clone(),
@@ -1423,58 +1279,7 @@ fn finalize_current_turn(
         turn_active_duration_ms,
         idle_before_turn_ms: turn.idle_before_turn_ms,
         idle_after_turn_ms,
-        assistant_responses: turn.assistant_responses,
-        first_assistant_response_ms: turn.first_assistant_response_ms,
-        first_tool_call_ms: turn.first_tool_call_ms,
-        first_tool_success_ms: turn.first_tool_success_ms,
-        first_file_edit_ms: turn.first_file_edit_ms,
-        first_test_pass_ms: turn.first_test_pass_ms,
-        tool_calls: turn.tool_calls,
-        tool_failures: turn.tool_failures,
-        executed_tool_calls: turn.executed_tool_calls,
-        executed_tool_successes: turn.executed_tool_successes,
-        executed_tool_failures: turn.executed_tool_failures,
-        tool_latency_total_ms: turn.tool_latency_total_ms,
-        tool_latency_max_ms: turn.tool_latency_max_ms,
-        file_write_calls: turn.file_write_calls,
-        tests_run: turn.tests_run,
-        tests_passed: turn.tests_passed,
-        input_tokens: turn.input_tokens,
-        output_tokens: turn.output_tokens,
-        cache_read_input_tokens: turn.cache_read_input_tokens,
-        cache_creation_input_tokens: turn.cache_creation_input_tokens,
-        total_tokens: turn.total_tokens,
-        feature_memory_used: turn.feature_memory_used,
-        feature_swarm_used: turn.feature_swarm_used,
-        feature_web_used: turn.feature_web_used,
-        feature_email_used: turn.feature_email_used,
-        feature_mcp_used: turn.feature_mcp_used,
-        feature_side_panel_used: turn.feature_side_panel_used,
-        feature_goal_used: turn.feature_goal_used,
-        feature_selfdev_used: turn.feature_selfdev_used,
-        feature_background_used: turn.feature_background_used,
-        feature_subagent_used: turn.feature_subagent_used,
-        feature_todo_used: turn.feature_todo_used,
         unique_mcp_servers: turn.unique_mcp_servers.len() as u32,
-        tool_cat_read_search: turn.tool_cat_read_search,
-        tool_cat_write: turn.tool_cat_write,
-        tool_cat_shell: turn.tool_cat_shell,
-        tool_cat_web: turn.tool_cat_web,
-        tool_cat_memory: turn.tool_cat_memory,
-        tool_cat_subagent: turn.tool_cat_subagent,
-        tool_cat_swarm: turn.tool_cat_swarm,
-        tool_cat_email: turn.tool_cat_email,
-        tool_cat_side_panel: turn.tool_cat_side_panel,
-        tool_cat_goal: turn.tool_cat_goal,
-        tool_cat_mcp: turn.tool_cat_mcp,
-        tool_cat_other: turn.tool_cat_other,
-        tool_cat_todo: turn.tool_cat_todo,
-        todo_gate_ownership_count: turn.todo_gate_ownership_count,
-        todo_gate_feedback_loop_count: turn.todo_gate_feedback_loop_count,
-        todo_gate_alignment_count: turn.todo_gate_alignment_count,
-        todo_gate_intent_count: turn.todo_gate_intent_count,
-        todo_gate_completion_count: turn.todo_gate_completion_count,
-        todo_gate_spike_count: turn.todo_gate_spike_count,
         workflow_chat_only,
         workflow_coding_used,
         workflow_research_used,
@@ -1778,6 +1583,7 @@ fn begin_session_with_mode(
     // These legacy struct fields are stripped from all emitted payloads.
     let (active_sessions_at_start, other_active_sessions_at_start) = (0, 0);
     let state = SessionTelemetry {
+        metrics: TelemetryMetrics::default(),
         session_id,
         correlation_id,
         started_at,
@@ -1788,38 +1594,6 @@ fn begin_session_with_mode(
         turns: 0,
         had_user_prompt: false,
         had_assistant_response: false,
-        assistant_responses: 0,
-        first_assistant_response_ms: None,
-        first_tool_call_ms: None,
-        first_tool_success_ms: None,
-        first_file_edit_ms: None,
-        first_test_pass_ms: None,
-        tool_calls: 0,
-        tool_failures: 0,
-        executed_tool_calls: 0,
-        executed_tool_successes: 0,
-        executed_tool_failures: 0,
-        tool_latency_total_ms: 0,
-        tool_latency_max_ms: 0,
-        file_write_calls: 0,
-        tests_run: 0,
-        tests_passed: 0,
-        input_tokens: 0,
-        output_tokens: 0,
-        cache_read_input_tokens: 0,
-        cache_creation_input_tokens: 0,
-        total_tokens: 0,
-        feature_memory_used: false,
-        feature_swarm_used: false,
-        feature_web_used: false,
-        feature_email_used: false,
-        feature_mcp_used: false,
-        feature_side_panel_used: false,
-        feature_goal_used: false,
-        feature_selfdev_used: false,
-        feature_background_used: false,
-        feature_subagent_used: false,
-        feature_todo_used: false,
         unique_mcp_servers: HashSet::new(),
         transport_https: 0,
         transport_persistent_ws_fresh: 0,
@@ -1842,25 +1616,6 @@ fn begin_session_with_mode(
         swarm_task_count: 0,
         swarm_success_count: 0,
         user_cancelled_count: 0,
-        tool_cat_read_search: 0,
-        tool_cat_write: 0,
-        tool_cat_shell: 0,
-        tool_cat_web: 0,
-        tool_cat_memory: 0,
-        tool_cat_subagent: 0,
-        tool_cat_swarm: 0,
-        tool_cat_email: 0,
-        tool_cat_side_panel: 0,
-        tool_cat_goal: 0,
-        tool_cat_mcp: 0,
-        tool_cat_other: 0,
-        tool_cat_todo: 0,
-        todo_gate_ownership_count: 0,
-        todo_gate_feedback_loop_count: 0,
-        todo_gate_alignment_count: 0,
-        todo_gate_intent_count: 0,
-        todo_gate_completion_count: 0,
-        todo_gate_spike_count: 0,
         command_login_used: false,
         command_model_used: false,
         command_usage_used: false,
@@ -1987,16 +1742,16 @@ pub fn record_assistant_response() {
         && let Some(ref mut state) = *guard
     {
         let now = Instant::now();
-        if state.first_assistant_response_ms.is_none() {
-            state.first_assistant_response_ms = Some(now_ms_since(state.started_at));
+        if state.metrics.first_assistant_response_ms.is_none() {
+            state.metrics.first_assistant_response_ms = Some(now_ms_since(state.started_at));
         }
         state.had_assistant_response = true;
-        state.assistant_responses += 1;
+        state.metrics.assistant_responses += 1;
         if let Some(turn) = state.current_turn.as_mut() {
-            if turn.first_assistant_response_ms.is_none() {
-                turn.first_assistant_response_ms = Some(now_ms_since(turn.started_at));
+            if turn.metrics.first_assistant_response_ms.is_none() {
+                turn.metrics.first_assistant_response_ms = Some(now_ms_since(turn.started_at));
             }
-            turn.assistant_responses += 1;
+            turn.metrics.assistant_responses += 1;
             update_turn_activity_timestamp(turn, now);
         }
     }
@@ -2008,9 +1763,9 @@ pub fn record_memory_injected(_count: usize, _age_ms: u64) {
     if let Ok(mut guard) = SESSION_STATE.lock()
         && let Some(ref mut state) = *guard
     {
-        state.feature_memory_used = true;
+        state.metrics.feature_memory_used = true;
         if let Some(turn) = state.current_turn.as_mut() {
-            turn.feature_memory_used = true;
+            turn.metrics.feature_memory_used = true;
             update_turn_activity_timestamp(turn, Instant::now());
         }
     }
@@ -2022,14 +1777,14 @@ pub fn record_tool_call() {
         && let Some(ref mut state) = *guard
     {
         let now = Instant::now();
-        state.tool_calls += 1;
-        if state.first_tool_call_ms.is_none() {
-            state.first_tool_call_ms = Some(now_ms_since(state.started_at));
+        state.metrics.tool_calls += 1;
+        if state.metrics.first_tool_call_ms.is_none() {
+            state.metrics.first_tool_call_ms = Some(now_ms_since(state.started_at));
         }
         if let Some(turn) = state.current_turn.as_mut() {
-            turn.tool_calls += 1;
-            if turn.first_tool_call_ms.is_none() {
-                turn.first_tool_call_ms = Some(now_ms_since(turn.started_at));
+            turn.metrics.tool_calls += 1;
+            if turn.metrics.first_tool_call_ms.is_none() {
+                turn.metrics.first_tool_call_ms = Some(now_ms_since(turn.started_at));
             }
             update_turn_activity_timestamp(turn, now);
         }
@@ -2041,9 +1796,9 @@ pub fn record_tool_failure() {
     if let Ok(mut guard) = SESSION_STATE.lock()
         && let Some(ref mut state) = *guard
     {
-        state.tool_failures += 1;
+        state.metrics.tool_failures += 1;
         if let Some(turn) = state.current_turn.as_mut() {
-            turn.tool_failures += 1;
+            turn.metrics.tool_failures += 1;
             update_turn_activity_timestamp(turn, Instant::now());
         }
     }
@@ -2293,22 +2048,30 @@ pub fn record_token_usage(
             .saturating_add(cache_read)
             .saturating_add(cache_creation);
 
-        state.input_tokens = state.input_tokens.saturating_add(input_tokens);
-        state.output_tokens = state.output_tokens.saturating_add(output_tokens);
-        state.cache_read_input_tokens = state.cache_read_input_tokens.saturating_add(cache_read);
-        state.cache_creation_input_tokens = state
+        state.metrics.input_tokens = state.metrics.input_tokens.saturating_add(input_tokens);
+        state.metrics.output_tokens = state.metrics.output_tokens.saturating_add(output_tokens);
+        state.metrics.cache_read_input_tokens = state
+            .metrics
+            .cache_read_input_tokens
+            .saturating_add(cache_read);
+        state.metrics.cache_creation_input_tokens = state
+            .metrics
             .cache_creation_input_tokens
             .saturating_add(cache_creation);
-        state.total_tokens = state.total_tokens.saturating_add(total);
+        state.metrics.total_tokens = state.metrics.total_tokens.saturating_add(total);
 
         if let Some(turn) = state.current_turn.as_mut() {
-            turn.input_tokens = turn.input_tokens.saturating_add(input_tokens);
-            turn.output_tokens = turn.output_tokens.saturating_add(output_tokens);
-            turn.cache_read_input_tokens = turn.cache_read_input_tokens.saturating_add(cache_read);
-            turn.cache_creation_input_tokens = turn
+            turn.metrics.input_tokens = turn.metrics.input_tokens.saturating_add(input_tokens);
+            turn.metrics.output_tokens = turn.metrics.output_tokens.saturating_add(output_tokens);
+            turn.metrics.cache_read_input_tokens = turn
+                .metrics
+                .cache_read_input_tokens
+                .saturating_add(cache_read);
+            turn.metrics.cache_creation_input_tokens = turn
+                .metrics
                 .cache_creation_input_tokens
                 .saturating_add(cache_creation);
-            turn.total_tokens = turn.total_tokens.saturating_add(total);
+            turn.metrics.total_tokens = turn.metrics.total_tokens.saturating_add(total);
             update_turn_activity_timestamp(turn, Instant::now());
         }
     }
@@ -2418,28 +2181,32 @@ pub fn record_todo_gate(kind: TodoGateKind) {
         && let Some(ref mut state) = *guard
     {
         let counter = match kind {
-            TodoGateKind::Ownership => &mut state.todo_gate_ownership_count,
+            TodoGateKind::Ownership => &mut state.metrics.todo_gate_ownership_count,
             TodoGateKind::ClosedFeedbackLoop
             | TodoGateKind::FeedbackLoopRelevance
             | TodoGateKind::FeedbackLoopCoverage
-            | TodoGateKind::FeedbackLoopTraceability => &mut state.todo_gate_feedback_loop_count,
-            TodoGateKind::Alignment => &mut state.todo_gate_alignment_count,
-            TodoGateKind::IntentUnderstanding => &mut state.todo_gate_intent_count,
-            TodoGateKind::Completion => &mut state.todo_gate_completion_count,
-            TodoGateKind::ConfidenceSpike => &mut state.todo_gate_spike_count,
+            | TodoGateKind::FeedbackLoopTraceability => {
+                &mut state.metrics.todo_gate_feedback_loop_count
+            }
+            TodoGateKind::Alignment => &mut state.metrics.todo_gate_alignment_count,
+            TodoGateKind::IntentUnderstanding => &mut state.metrics.todo_gate_intent_count,
+            TodoGateKind::Completion => &mut state.metrics.todo_gate_completion_count,
+            TodoGateKind::ConfidenceSpike => &mut state.metrics.todo_gate_spike_count,
         };
         *counter = counter.saturating_add(1);
         if let Some(turn) = state.current_turn.as_mut() {
             let counter = match kind {
-                TodoGateKind::Ownership => &mut turn.todo_gate_ownership_count,
+                TodoGateKind::Ownership => &mut turn.metrics.todo_gate_ownership_count,
                 TodoGateKind::ClosedFeedbackLoop
                 | TodoGateKind::FeedbackLoopRelevance
                 | TodoGateKind::FeedbackLoopCoverage
-                | TodoGateKind::FeedbackLoopTraceability => &mut turn.todo_gate_feedback_loop_count,
-                TodoGateKind::Alignment => &mut turn.todo_gate_alignment_count,
-                TodoGateKind::IntentUnderstanding => &mut turn.todo_gate_intent_count,
-                TodoGateKind::Completion => &mut turn.todo_gate_completion_count,
-                TodoGateKind::ConfidenceSpike => &mut turn.todo_gate_spike_count,
+                | TodoGateKind::FeedbackLoopTraceability => {
+                    &mut turn.metrics.todo_gate_feedback_loop_count
+                }
+                TodoGateKind::Alignment => &mut turn.metrics.todo_gate_alignment_count,
+                TodoGateKind::IntentUnderstanding => &mut turn.metrics.todo_gate_intent_count,
+                TodoGateKind::Completion => &mut turn.metrics.todo_gate_completion_count,
+                TodoGateKind::ConfidenceSpike => &mut turn.metrics.todo_gate_spike_count,
             };
             *counter = counter.saturating_add(1);
             update_turn_activity_timestamp(turn, Instant::now());
@@ -2453,13 +2220,19 @@ pub fn record_tool_execution(name: &str, input: &Value, succeeded: bool, latency
         && let Some(ref mut state) = *guard
     {
         let now = Instant::now();
-        state.executed_tool_calls += 1;
-        state.tool_latency_total_ms = state.tool_latency_total_ms.saturating_add(latency_ms);
-        state.tool_latency_max_ms = state.tool_latency_max_ms.max(latency_ms);
+        state.metrics.executed_tool_calls += 1;
+        state.metrics.tool_latency_total_ms = state
+            .metrics
+            .tool_latency_total_ms
+            .saturating_add(latency_ms);
+        state.metrics.tool_latency_max_ms = state.metrics.tool_latency_max_ms.max(latency_ms);
         if let Some(turn) = state.current_turn.as_mut() {
-            turn.executed_tool_calls += 1;
-            turn.tool_latency_total_ms = turn.tool_latency_total_ms.saturating_add(latency_ms);
-            turn.tool_latency_max_ms = turn.tool_latency_max_ms.max(latency_ms);
+            turn.metrics.executed_tool_calls += 1;
+            turn.metrics.tool_latency_total_ms = turn
+                .metrics
+                .tool_latency_total_ms
+                .saturating_add(latency_ms);
+            turn.metrics.tool_latency_max_ms = turn.metrics.tool_latency_max_ms.max(latency_ms);
             update_turn_activity_timestamp(turn, now);
         }
         match classify_tool_category(name) {
@@ -2496,15 +2269,15 @@ pub fn record_tool_execution(name: &str, input: &Value, succeeded: bool, latency
             .saturating_add(state.swarm_task_count);
         mark_tool_feature_usage(state, name, input);
         if succeeded {
-            state.executed_tool_successes += 1;
+            state.metrics.executed_tool_successes += 1;
             if let Some(turn) = state.current_turn.as_mut() {
-                turn.executed_tool_successes += 1;
+                turn.metrics.executed_tool_successes += 1;
             }
             mark_tool_success_side_effects(state, name, input);
         } else {
-            state.executed_tool_failures += 1;
+            state.metrics.executed_tool_failures += 1;
             if let Some(turn) = state.current_turn.as_mut() {
-                turn.executed_tool_failures += 1;
+                turn.metrics.executed_tool_failures += 1;
             }
         }
     }

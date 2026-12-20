@@ -38,6 +38,7 @@ pub(super) fn emit_lifecycle_event(
         }
         let state = match guard.as_ref() {
             Some(s) => SessionTelemetry {
+                metrics: s.metrics.clone(),
                 session_id: s.session_id.clone(),
                 correlation_id: s.correlation_id.clone(),
                 started_at: s.started_at,
@@ -48,38 +49,6 @@ pub(super) fn emit_lifecycle_event(
                 turns: s.turns,
                 had_user_prompt: s.had_user_prompt,
                 had_assistant_response: s.had_assistant_response,
-                assistant_responses: s.assistant_responses,
-                first_assistant_response_ms: s.first_assistant_response_ms,
-                first_tool_call_ms: s.first_tool_call_ms,
-                first_tool_success_ms: s.first_tool_success_ms,
-                first_file_edit_ms: s.first_file_edit_ms,
-                first_test_pass_ms: s.first_test_pass_ms,
-                tool_calls: s.tool_calls,
-                tool_failures: s.tool_failures,
-                executed_tool_calls: s.executed_tool_calls,
-                executed_tool_successes: s.executed_tool_successes,
-                executed_tool_failures: s.executed_tool_failures,
-                tool_latency_total_ms: s.tool_latency_total_ms,
-                tool_latency_max_ms: s.tool_latency_max_ms,
-                file_write_calls: s.file_write_calls,
-                tests_run: s.tests_run,
-                tests_passed: s.tests_passed,
-                input_tokens: s.input_tokens,
-                output_tokens: s.output_tokens,
-                cache_read_input_tokens: s.cache_read_input_tokens,
-                cache_creation_input_tokens: s.cache_creation_input_tokens,
-                total_tokens: s.total_tokens,
-                feature_memory_used: s.feature_memory_used,
-                feature_swarm_used: s.feature_swarm_used,
-                feature_web_used: s.feature_web_used,
-                feature_email_used: s.feature_email_used,
-                feature_mcp_used: s.feature_mcp_used,
-                feature_side_panel_used: s.feature_side_panel_used,
-                feature_goal_used: s.feature_goal_used,
-                feature_selfdev_used: s.feature_selfdev_used,
-                feature_background_used: s.feature_background_used,
-                feature_subagent_used: s.feature_subagent_used,
-                feature_todo_used: s.feature_todo_used,
                 unique_mcp_servers: s.unique_mcp_servers.clone(),
                 transport_https: s.transport_https,
                 transport_persistent_ws_fresh: s.transport_persistent_ws_fresh,
@@ -102,25 +71,6 @@ pub(super) fn emit_lifecycle_event(
                 swarm_task_count: s.swarm_task_count,
                 swarm_success_count: s.swarm_success_count,
                 user_cancelled_count: s.user_cancelled_count,
-                tool_cat_read_search: s.tool_cat_read_search,
-                tool_cat_write: s.tool_cat_write,
-                tool_cat_shell: s.tool_cat_shell,
-                tool_cat_web: s.tool_cat_web,
-                tool_cat_memory: s.tool_cat_memory,
-                tool_cat_subagent: s.tool_cat_subagent,
-                tool_cat_swarm: s.tool_cat_swarm,
-                tool_cat_email: s.tool_cat_email,
-                tool_cat_side_panel: s.tool_cat_side_panel,
-                tool_cat_goal: s.tool_cat_goal,
-                tool_cat_mcp: s.tool_cat_mcp,
-                tool_cat_other: s.tool_cat_other,
-                tool_cat_todo: s.tool_cat_todo,
-                todo_gate_ownership_count: s.todo_gate_ownership_count,
-                todo_gate_feedback_loop_count: s.todo_gate_feedback_loop_count,
-                todo_gate_alignment_count: s.todo_gate_alignment_count,
-                todo_gate_intent_count: s.todo_gate_intent_count,
-                todo_gate_completion_count: s.todo_gate_completion_count,
-                todo_gate_spike_count: s.todo_gate_spike_count,
                 command_login_used: s.command_login_used,
                 command_model_used: s.command_model_used,
                 command_usage_used: s.command_usage_used,
@@ -165,18 +115,20 @@ pub(super) fn emit_lifecycle_event(
     }
     let duration = state.started_at.elapsed();
     let session_success = state.had_assistant_response
-        || state.executed_tool_successes > 0
-        || state.tests_passed > 0
-        || state.file_write_calls > 0;
+        || state.metrics.executed_tool_successes > 0
+        || state.metrics.tests_passed > 0
+        || state.metrics.file_write_calls > 0;
     let abandoned_before_response = state.had_user_prompt
         && !state.had_assistant_response
-        && state.executed_tool_successes == 0;
-    let workflow_coding_used = state.file_write_calls > 0 || state.tool_cat_write > 0;
-    let workflow_research_used = state.feature_web_used || state.tool_cat_web > 0;
-    let workflow_tests_used = state.tests_run > 0 || state.tests_passed > 0;
-    let workflow_background_used = state.feature_background_used;
-    let workflow_subagent_used = state.feature_subagent_used || state.tool_cat_subagent > 0;
-    let workflow_swarm_used = state.feature_swarm_used || state.tool_cat_swarm > 0;
+        && state.metrics.executed_tool_successes == 0;
+    let workflow_coding_used =
+        state.metrics.file_write_calls > 0 || state.metrics.tool_cat_write > 0;
+    let workflow_research_used = state.metrics.feature_web_used || state.metrics.tool_cat_web > 0;
+    let workflow_tests_used = state.metrics.tests_run > 0 || state.metrics.tests_passed > 0;
+    let workflow_background_used = state.metrics.feature_background_used;
+    let workflow_subagent_used =
+        state.metrics.feature_subagent_used || state.metrics.tool_cat_subagent > 0;
+    let workflow_swarm_used = state.metrics.feature_swarm_used || state.metrics.tool_cat_swarm > 0;
     let workflow_chat_only = state.had_user_prompt
         && !workflow_coding_used
         && !workflow_research_used
@@ -212,6 +164,7 @@ pub(super) fn emit_lifecycle_event(
         from_cargo,
     );
     let event = SessionLifecycleEvent {
+        metrics: state.metrics.clone(),
         event_id: new_event_id(),
         id,
         session_id: state.session_id.clone(),
@@ -230,38 +183,6 @@ pub(super) fn emit_lifecycle_event(
         turns: state.turns,
         had_user_prompt: state.had_user_prompt,
         had_assistant_response: state.had_assistant_response,
-        assistant_responses: state.assistant_responses,
-        first_assistant_response_ms: state.first_assistant_response_ms,
-        first_tool_call_ms: state.first_tool_call_ms,
-        first_tool_success_ms: state.first_tool_success_ms,
-        first_file_edit_ms: state.first_file_edit_ms,
-        first_test_pass_ms: state.first_test_pass_ms,
-        tool_calls: state.tool_calls,
-        tool_failures: state.tool_failures,
-        executed_tool_calls: state.executed_tool_calls,
-        executed_tool_successes: state.executed_tool_successes,
-        executed_tool_failures: state.executed_tool_failures,
-        tool_latency_total_ms: state.tool_latency_total_ms,
-        tool_latency_max_ms: state.tool_latency_max_ms,
-        file_write_calls: state.file_write_calls,
-        tests_run: state.tests_run,
-        tests_passed: state.tests_passed,
-        input_tokens: state.input_tokens,
-        output_tokens: state.output_tokens,
-        cache_read_input_tokens: state.cache_read_input_tokens,
-        cache_creation_input_tokens: state.cache_creation_input_tokens,
-        total_tokens: state.total_tokens,
-        feature_memory_used: state.feature_memory_used,
-        feature_swarm_used: state.feature_swarm_used,
-        feature_web_used: state.feature_web_used,
-        feature_email_used: state.feature_email_used,
-        feature_mcp_used: state.feature_mcp_used,
-        feature_side_panel_used: state.feature_side_panel_used,
-        feature_goal_used: state.feature_goal_used,
-        feature_selfdev_used: state.feature_selfdev_used,
-        feature_background_used: state.feature_background_used,
-        feature_subagent_used: state.feature_subagent_used,
-        feature_todo_used: state.feature_todo_used,
         unique_mcp_servers: state.unique_mcp_servers.len() as u32,
         session_success,
         abandoned_before_response,
@@ -289,25 +210,6 @@ pub(super) fn emit_lifecycle_event(
         transport_cli_subprocess: state.transport_cli_subprocess,
         transport_native_http2: state.transport_native_http2,
         transport_other: state.transport_other,
-        tool_cat_read_search: state.tool_cat_read_search,
-        tool_cat_write: state.tool_cat_write,
-        tool_cat_shell: state.tool_cat_shell,
-        tool_cat_web: state.tool_cat_web,
-        tool_cat_memory: state.tool_cat_memory,
-        tool_cat_subagent: state.tool_cat_subagent,
-        tool_cat_swarm: state.tool_cat_swarm,
-        tool_cat_email: state.tool_cat_email,
-        tool_cat_side_panel: state.tool_cat_side_panel,
-        tool_cat_goal: state.tool_cat_goal,
-        tool_cat_mcp: state.tool_cat_mcp,
-        tool_cat_other: state.tool_cat_other,
-        tool_cat_todo: state.tool_cat_todo,
-        todo_gate_ownership_count: state.todo_gate_ownership_count,
-        todo_gate_feedback_loop_count: state.todo_gate_feedback_loop_count,
-        todo_gate_alignment_count: state.todo_gate_alignment_count,
-        todo_gate_intent_count: state.todo_gate_intent_count,
-        todo_gate_completion_count: state.todo_gate_completion_count,
-        todo_gate_spike_count: state.todo_gate_spike_count,
         command_login_used: state.command_login_used,
         command_model_used: state.command_model_used,
         command_usage_used: state.command_usage_used,

@@ -425,6 +425,59 @@ fn test_discovery_event_serialization_excludes_free_text() {
 #[test]
 fn test_session_end_event_serialization() {
     let event = SessionLifecycleEvent {
+        metrics: TelemetryMetrics {
+            assistant_responses: 3,
+            first_assistant_response_ms: Some(1200),
+            first_tool_call_ms: Some(900),
+            first_tool_success_ms: Some(1500),
+            first_file_edit_ms: Some(2200),
+            first_test_pass_ms: Some(4100),
+            tool_calls: 4,
+            tool_failures: 1,
+            executed_tool_calls: 5,
+            executed_tool_successes: 4,
+            executed_tool_failures: 1,
+            tool_latency_total_ms: 3200,
+            tool_latency_max_ms: 1400,
+            file_write_calls: 2,
+            tests_run: 1,
+            tests_passed: 1,
+            input_tokens: 1234,
+            output_tokens: 567,
+            cache_read_input_tokens: 890,
+            cache_creation_input_tokens: 12,
+            total_tokens: 2703,
+            feature_memory_used: true,
+            feature_swarm_used: false,
+            feature_web_used: true,
+            feature_email_used: false,
+            feature_mcp_used: true,
+            feature_side_panel_used: true,
+            feature_goal_used: false,
+            feature_selfdev_used: false,
+            feature_background_used: false,
+            feature_subagent_used: true,
+            feature_todo_used: false,
+            tool_cat_read_search: 2,
+            tool_cat_write: 2,
+            tool_cat_shell: 1,
+            tool_cat_web: 1,
+            tool_cat_memory: 1,
+            tool_cat_subagent: 1,
+            tool_cat_swarm: 0,
+            tool_cat_email: 0,
+            tool_cat_side_panel: 1,
+            tool_cat_goal: 0,
+            tool_cat_mcp: 1,
+            tool_cat_other: 0,
+            tool_cat_todo: 0,
+            todo_gate_ownership_count: 0,
+            todo_gate_feedback_loop_count: 0,
+            todo_gate_alignment_count: 0,
+            todo_gate_intent_count: 0,
+            todo_gate_completion_count: 0,
+            todo_gate_spike_count: 0,
+        },
         event_id: "event-2".to_string(),
         id: "test-uuid".to_string(),
         session_id: "session-2".to_string(),
@@ -443,38 +496,6 @@ fn test_session_end_event_serialization() {
         turns: 23,
         had_user_prompt: true,
         had_assistant_response: true,
-        assistant_responses: 3,
-        first_assistant_response_ms: Some(1200),
-        first_tool_call_ms: Some(900),
-        first_tool_success_ms: Some(1500),
-        first_file_edit_ms: Some(2200),
-        first_test_pass_ms: Some(4100),
-        tool_calls: 4,
-        tool_failures: 1,
-        executed_tool_calls: 5,
-        executed_tool_successes: 4,
-        executed_tool_failures: 1,
-        tool_latency_total_ms: 3200,
-        tool_latency_max_ms: 1400,
-        file_write_calls: 2,
-        tests_run: 1,
-        tests_passed: 1,
-        input_tokens: 1234,
-        output_tokens: 567,
-        cache_read_input_tokens: 890,
-        cache_creation_input_tokens: 12,
-        total_tokens: 2703,
-        feature_memory_used: true,
-        feature_swarm_used: false,
-        feature_web_used: true,
-        feature_email_used: false,
-        feature_mcp_used: true,
-        feature_side_panel_used: true,
-        feature_goal_used: false,
-        feature_selfdev_used: false,
-        feature_background_used: false,
-        feature_subagent_used: true,
-        feature_todo_used: false,
         unique_mcp_servers: 2,
         session_success: true,
         abandoned_before_response: false,
@@ -502,25 +523,6 @@ fn test_session_end_event_serialization() {
         transport_cli_subprocess: 0,
         transport_native_http2: 0,
         transport_other: 0,
-        tool_cat_read_search: 2,
-        tool_cat_write: 2,
-        tool_cat_shell: 1,
-        tool_cat_web: 1,
-        tool_cat_memory: 1,
-        tool_cat_subagent: 1,
-        tool_cat_swarm: 0,
-        tool_cat_email: 0,
-        tool_cat_side_panel: 1,
-        tool_cat_goal: 0,
-        tool_cat_mcp: 1,
-        tool_cat_other: 0,
-        tool_cat_todo: 0,
-        todo_gate_ownership_count: 0,
-        todo_gate_feedback_loop_count: 0,
-        todo_gate_alignment_count: 0,
-        todo_gate_intent_count: 0,
-        todo_gate_completion_count: 0,
-        todo_gate_spike_count: 0,
         command_login_used: false,
         command_model_used: true,
         command_usage_used: false,
@@ -613,17 +615,17 @@ fn test_record_token_usage_aggregates_session_and_turn() {
     {
         let guard = SESSION_STATE.lock().unwrap();
         let state = guard.as_ref().expect("session telemetry state");
-        assert_eq!(state.input_tokens, 150);
-        assert_eq!(state.output_tokens, 30);
-        assert_eq!(state.cache_read_input_tokens, 200);
-        assert_eq!(state.cache_creation_input_tokens, 12);
-        assert_eq!(state.total_tokens, 392);
+        assert_eq!(state.metrics.input_tokens, 150);
+        assert_eq!(state.metrics.output_tokens, 30);
+        assert_eq!(state.metrics.cache_read_input_tokens, 200);
+        assert_eq!(state.metrics.cache_creation_input_tokens, 12);
+        assert_eq!(state.metrics.total_tokens, 392);
         let turn = state.current_turn.as_ref().expect("current turn");
-        assert_eq!(turn.input_tokens, 150);
-        assert_eq!(turn.output_tokens, 30);
-        assert_eq!(turn.cache_read_input_tokens, 200);
-        assert_eq!(turn.cache_creation_input_tokens, 12);
-        assert_eq!(turn.total_tokens, 392);
+        assert_eq!(turn.metrics.input_tokens, 150);
+        assert_eq!(turn.metrics.output_tokens, 30);
+        assert_eq!(turn.metrics.cache_read_input_tokens, 200);
+        assert_eq!(turn.metrics.cache_creation_input_tokens, 12);
+        assert_eq!(turn.metrics.total_tokens, 392);
     }
     if let Ok(mut session) = SESSION_STATE.lock() {
         *session = None;
@@ -870,24 +872,24 @@ fn test_record_todo_tool_and_gates_aggregate_session_and_turn() {
     {
         let guard = SESSION_STATE.lock().unwrap();
         let state = guard.as_ref().expect("session telemetry state");
-        assert_eq!(state.tool_cat_todo, 2);
-        assert!(state.feature_todo_used);
-        assert_eq!(state.tool_cat_other, 0);
-        assert_eq!(state.todo_gate_ownership_count, 1);
-        assert_eq!(state.todo_gate_feedback_loop_count, 4);
-        assert_eq!(state.todo_gate_alignment_count, 1);
-        assert_eq!(state.todo_gate_intent_count, 1);
-        assert_eq!(state.todo_gate_completion_count, 1);
-        assert_eq!(state.todo_gate_spike_count, 1);
+        assert_eq!(state.metrics.tool_cat_todo, 2);
+        assert!(state.metrics.feature_todo_used);
+        assert_eq!(state.metrics.tool_cat_other, 0);
+        assert_eq!(state.metrics.todo_gate_ownership_count, 1);
+        assert_eq!(state.metrics.todo_gate_feedback_loop_count, 4);
+        assert_eq!(state.metrics.todo_gate_alignment_count, 1);
+        assert_eq!(state.metrics.todo_gate_intent_count, 1);
+        assert_eq!(state.metrics.todo_gate_completion_count, 1);
+        assert_eq!(state.metrics.todo_gate_spike_count, 1);
         let turn = state.current_turn.as_ref().expect("current turn");
-        assert_eq!(turn.tool_cat_todo, 2);
-        assert!(turn.feature_todo_used);
-        assert_eq!(turn.todo_gate_ownership_count, 1);
-        assert_eq!(turn.todo_gate_feedback_loop_count, 4);
-        assert_eq!(turn.todo_gate_alignment_count, 1);
-        assert_eq!(turn.todo_gate_intent_count, 1);
-        assert_eq!(turn.todo_gate_completion_count, 1);
-        assert_eq!(turn.todo_gate_spike_count, 1);
+        assert_eq!(turn.metrics.tool_cat_todo, 2);
+        assert!(turn.metrics.feature_todo_used);
+        assert_eq!(turn.metrics.todo_gate_ownership_count, 1);
+        assert_eq!(turn.metrics.todo_gate_feedback_loop_count, 4);
+        assert_eq!(turn.metrics.todo_gate_alignment_count, 1);
+        assert_eq!(turn.metrics.todo_gate_intent_count, 1);
+        assert_eq!(turn.metrics.todo_gate_completion_count, 1);
+        assert_eq!(turn.metrics.todo_gate_spike_count, 1);
     }
     if let Ok(mut session) = SESSION_STATE.lock() {
         *session = None;
