@@ -378,16 +378,23 @@ pub fn begin_concurrency_session(
     let child = guard.child;
     let (reply_tx, reply_rx) = std::sync::mpsc::channel();
     let job: RegistrationJob = Box::new(move || {
-        let registered = storage::jcode_dir()
-            .and_then(|dir| {
-                Lease::begin(dir.join("telemetry_concurrency_v2"), &incarnation, child)
-                    .map_err(Into::into)
-            })
-            .ok();
+        let registered = match storage::jcode_dir().and_then(|dir| {
+            Lease::begin(dir.join("telemetry_concurrency_v2"), &incarnation, child)
+                .map_err(Into::into)
+        }) {
+            Ok(value) => Some(value),
+            Err(error) => {
+                logging::debug(&format!("concurrency lease unavailable: {error}"));
+                None
+            }
+        };
         let at_start = registered
             .as_ref()
             .and_then(|(_, counts)| *counts)
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                logging::debug("concurrency start counts unavailable; reporting no start peak");
+                Counts::default()
+            });
         let start = ConcurrencySession {
             session_id,
             incarnation,
@@ -402,11 +409,34 @@ pub fn begin_concurrency_session(
             (at_start.total > 0).then_some(at_start),
             DeliveryMode::Background,
         );
-        let _ = reply_tx.send(registered);
+        if let Err(error) = reply_tx.send(registered) {
+            logging::debug(&format!(
+                "concurrency registration reply receiver dropped: {error}"
+            ));
+        }
     });
-    match registration_worker().and_then(|worker| worker.lock().ok()?.send(job).ok()) {
-        Some(()) => guard.pending = Some(std::sync::Mutex::new(reply_rx)),
-        None => guard.emit("start", None, DeliveryMode::Background),
+    let dispatched = match registration_worker() {
+        Some(worker) => match worker.lock() {
+            Ok(worker) => match worker.send(job) {
+                Ok(()) => true,
+                Err(error) => {
+                    logging::debug(&format!("concurrency registration worker stopped: {error}"));
+                    false
+                }
+            },
+            Err(poisoned) => {
+                logging::debug(&format!(
+                    "concurrency registration worker lock poisoned: {poisoned}"
+                ));
+                false
+            }
+        },
+        None => false,
+    };
+    if dispatched {
+        guard.pending = Some(std::sync::Mutex::new(reply_rx));
+    } else {
+        guard.emit("start", None, DeliveryMode::Background);
     }
     guard
 }
@@ -424,14 +454,21 @@ fn registration_worker()
     WORKER
         .get_or_init(|| {
             let (tx, rx) = std::sync::mpsc::channel::<RegistrationJob>();
-            std::thread::Builder::new()
+            // The worker thread owns the receiver and exits when all senders
+            // drop; the join handle needs no storage.
+            if let Err(error) = std::thread::Builder::new()
                 .name("jcode-concurrency-lease".to_string())
                 .spawn(move || {
                     while let Ok(job) = rx.recv() {
                         job();
                     }
                 })
-                .ok()?;
+            {
+                logging::debug(&format!(
+                    "concurrency registration worker failed to start: {error}"
+                ));
+                return None;
+            }
             Some(std::sync::Mutex::new(tx))
         })
         .as_ref()
