@@ -1494,64 +1494,11 @@ fn finalize_current_turn(
     let _ = emit_turn_end_event(event, mode);
 }
 
-fn maybe_emit_session_start() {
-    if !is_enabled() {
-        return;
-    }
-    let event = {
-        let mut guard = match SESSION_STATE.lock() {
-            Ok(g) => g,
-            Err(_) => return,
-        };
-        let state = match guard.as_mut() {
-            Some(state) => state,
-            None => return,
-        };
-        if state.start_event_sent {
-            return;
-        }
-        let (schema_version, build_channel, git_checkout, ci, from_cargo) = telemetry_envelope();
-        SessionStartEvent {
-            event_id: new_event_id(),
-            id: match get_or_create_id() {
-                Some(id) => id,
-                None => return,
-            },
-            session_id: state.session_id.clone(),
-            event: "session_start",
-            version: version(),
-            os: std::env::consts::OS,
-            arch: std::env::consts::ARCH,
-            provider_start: state.provider_start.clone(),
-            model_start: state.model_start.clone(),
-            resumed_session: state.resumed_session,
-            session_start_hour_utc: utc_hour(state.started_at_utc),
-            session_start_weekday_utc: utc_weekday(state.started_at_utc),
-            previous_session_gap_secs: state.previous_session_gap_secs,
-            sessions_started_24h: state.sessions_started_24h,
-            sessions_started_7d: state.sessions_started_7d,
-            active_sessions_at_start: state.active_sessions_at_start,
-            other_active_sessions_at_start: state.other_active_sessions_at_start,
-            schema_version,
-            build_channel,
-            is_git_checkout: git_checkout,
-            is_ci: ci,
-            ran_from_cargo: from_cargo,
-        }
-    };
-    if let Ok(payload) = serde_json::to_value(&event)
-        && send_payload(payload, DeliveryMode::Background)
-        && let Ok(mut guard) = SESSION_STATE.lock()
-        && let Some(state) = guard.as_mut()
-        && state.session_id == event.session_id
-    {
-        state.start_event_sent = true;
-    }
-}
-
-fn emit_session_start_for_state(id: String, state: &SessionTelemetry, mode: DeliveryMode) -> bool {
+// Both session-start emission paths build the identical envelope-backed
+// event; keep one constructor so the field list cannot drift (Sonar duplication).
+fn build_session_start_event(id: String, state: &SessionTelemetry) -> SessionStartEvent {
     let (schema_version, build_channel, git_checkout, ci, from_cargo) = telemetry_envelope();
-    let event = SessionStartEvent {
+    SessionStartEvent {
         event_id: new_event_id(),
         id,
         session_id: state.session_id.clone(),
@@ -1574,7 +1521,43 @@ fn emit_session_start_for_state(id: String, state: &SessionTelemetry, mode: Deli
         is_git_checkout: git_checkout,
         is_ci: ci,
         ran_from_cargo: from_cargo,
+    }
+}
+
+fn maybe_emit_session_start() {
+    if !is_enabled() {
+        return;
+    }
+    let event = {
+        let mut guard = match SESSION_STATE.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        let state = match guard.as_mut() {
+            Some(state) => state,
+            None => return,
+        };
+        if state.start_event_sent {
+            return;
+        }
+        let id = match get_or_create_id() {
+            Some(id) => id,
+            None => return,
+        };
+        build_session_start_event(id, state)
     };
+    if let Ok(payload) = serde_json::to_value(&event)
+        && send_payload(payload, DeliveryMode::Background)
+        && let Ok(mut guard) = SESSION_STATE.lock()
+        && let Some(state) = guard.as_mut()
+        && state.session_id == event.session_id
+    {
+        state.start_event_sent = true;
+    }
+}
+
+fn emit_session_start_for_state(id: String, state: &SessionTelemetry, mode: DeliveryMode) -> bool {
+    let event = build_session_start_event(id, state);
     if let Ok(payload) = serde_json::to_value(&event) {
         return send_payload(payload, mode);
     }

@@ -48,12 +48,20 @@ async function q(db, sql, params = []) {
     } catch (e) {
       // Network failures (timeouts, resets) are transient: back off and retry.
       if (attempt >= 20) throw e;
-      console.error(`network error, retrying: ${safeLog(e.cause?.code || e.message)}`);
+      // Static first argument keeps the tainted remote value out of the log
+      // message sink; it is passed as a structured field instead (S5145).
+      console.error("network error, retrying", { code: safeLog(e.cause?.code || e.message) });
       await sleep(Math.min(30000, 1000 * 2 ** Math.min(attempt, 5)));
       continue;
     }
     const json = await res.json().catch(() => null);
-    if (process.env.DEBUG) console.error(`${safeLog(db.slice(0, 4))} ${Math.round(json?.result?.at(-1)?.meta?.duration ?? -1)}ms ok=${json?.success} ${safeLog(sql.slice(0, 60).replace(/\s+/g, " "))} ${json?.success ? "" : safeLog(JSON.stringify(json?.errors))}`);
+    if (process.env.DEBUG) console.error("d1 query", {
+      db: safeLog(db.slice(0, 4)),
+      durationMs: Math.round(json?.result?.at(-1)?.meta?.duration ?? -1),
+      ok: json?.success,
+      sql: safeLog(sql.slice(0, 60).replace(/\s+/g, " ")),
+      errors: json?.success ? undefined : safeLog(JSON.stringify(json?.errors)),
+    });
     if (json?.success) return json.result.at(-1).results ?? [];
     const msg = JSON.stringify(json?.errors ?? res.status);
     // Only overload/transient errors are worth retrying.
@@ -126,10 +134,12 @@ await Promise.all(Object.entries(FAMILIES).map(async ([event, detail]) => {
     writeFileSync(STATE, JSON.stringify(state));
     if (moved % (PAGE * 25) === 0) {
       const rate = moved / ((Date.now() - started) / 1000);
-      console.log(`JCODE_PROGRESS ${JSON.stringify({ event, moved, cursor, rows_per_s: Math.round(rate) })}`);
+      // Same rendered output (`JCODE_PROGRESS {...}`), but the sink's first
+      // argument is a fixed string so no remote value can forge a log entry.
+      console.log("JCODE_PROGRESS", JSON.stringify({ event, moved, cursor, rows_per_s: Math.round(rate) }));
     }
     if (DRY || (process.env.MAX_PAGES && moved >= PAGE * Number(process.env.MAX_PAGES))) break;
   }
-  console.log(`${safeLog(event)}: moved ${moved}`);
+  console.log("family moved", { event: safeLog(event), moved });
 }));
 console.log("done");

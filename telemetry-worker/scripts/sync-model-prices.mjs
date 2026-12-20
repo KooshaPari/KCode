@@ -19,7 +19,7 @@
 // never deletes rows.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, accessSync, constants as fsConstants } from "node:fs";
+import { mkdtempSync, writeFileSync, accessSync, existsSync, constants as fsConstants } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { buildModelPriceReport } from "./model-price-report.mjs";
@@ -34,10 +34,15 @@ const DB = "jcode-telemetry";
 function findFixedNode() {
   for (const dir of ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"]) {
     const candidate = join(dir, "node");
+    // existsSync lets us skip missing binaries without an empty catch; accessSync
+    // still enforces X_OK on the trusted fixed path (S4036).
+    if (!existsSync(candidate)) continue;
     try {
       accessSync(candidate, fsConstants.X_OK);
       return candidate;
-    } catch {}
+    } catch (err) {
+      throw new Error(`node at ${candidate} is not executable: ${err.message}`);
+    }
   }
   throw new Error("node not found in a trusted fixed directory");
 }
