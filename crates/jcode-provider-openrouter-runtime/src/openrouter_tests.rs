@@ -1347,7 +1347,7 @@ fn autodetected_profile_seeds_default_model_and_cache_namespace() {
     write_test_api_key(&temp, &zai.env_file, &zai.api_key_env, "test-zai-key");
 
     let provider = OpenRouterProvider::new().expect("provider");
-    assert_eq!(provider.model.blocking_read().clone(), "glm-4.5");
+    assert_eq!(provider.model.blocking_read().clone(), "glm-5.3"); // zai default moved to glm-5.3
     assert_eq!(
         std::env::var("KCODE_OPENROUTER_CACHE_NAMESPACE")
             .ok()

@@ -1,7 +1,6 @@
 use super::state_ui::RestoredReloadInput;
 use super::*;
 use crate::tui::{backend, keybind};
-
 impl App {
     pub(super) fn apply_restored_reload_input(&mut self, restored: RestoredReloadInput) {
         self.input = restored.input;
@@ -40,7 +39,6 @@ impl App {
         self.last_todo_ownership_fingerprint = restored.last_todo_ownership_fingerprint;
         self.final_response_todo_fingerprint = restored.final_response_todo_fingerprint;
         self.todo_final_response_requested = self.final_response_todo_fingerprint.is_some();
-
         let mut queued_messages = restored.queued_messages;
         let mut recovered_followups = Vec::new();
         if let Some(interleave_message) = restored.interleave_message
@@ -244,25 +242,27 @@ impl App {
             Ok((retry_attempts, backoff_secs, retry_at)) => {
                 self.rate_limit_reset = Some(retry_at);
                 let content = format!(
-                    "⚡ Connection lost - retrying (attempt {}/{}, in {}s) - {}",
+                    "◈ Connection lost - retrying (attempt {}/{}, in {}s) - {}",
                     retry_attempts,
                     max_attempts,
                     backoff_secs,
                     reason
                         .trim()
                         .trim_start_matches("⚡ ")
+                        .trim_start_matches("◈ ")
                         .trim_start_matches("Connection lost")
                         .trim_start_matches('(')
                         .trim_end_matches('.')
                         .trim()
                 );
                 if let Some(idx) = self.display_messages.iter().rposition(|message| {
+                    let c = &message.content;
                     message.role == "system"
                         && (message.title.as_deref() == Some("Connection")
-                            || message
-                                .content
-                                .starts_with("⚡ Server reload in progress - waiting for handoff")
-                            || message.content.starts_with("⚡ Connection lost"))
+                            || c.starts_with("◈ Server reload in progress - waiting for handoff")
+                            || ["⚡ Connection lost", "◈ Connection lost"]
+                                .iter()
+                                .any(|p| c.starts_with(p)))
                 }) {
                     self.replace_display_message_title_and_content(
                         idx,

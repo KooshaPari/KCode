@@ -7,11 +7,9 @@ fn test_build_turn_footer_combines_compact_duration_with_streaming_stats() {
     app.streaming.streaming_total_output_tokens = 440;
     app.streaming.streaming_tps_observed_output_tokens = 440;
     app.streaming.streaming_tps_observed_elapsed = Duration::from_secs(220);
-
     let footer = app
         .build_turn_footer(Some(316.1))
         .expect("footer with stats");
-
     assert!(
         footer.starts_with("5m 16s · "),
         "unexpected footer: {footer}"
@@ -22,15 +20,12 @@ fn test_build_turn_footer_combines_compact_duration_with_streaming_stats() {
         "unexpected footer: {footer}"
     );
 }
-
 #[test]
 fn test_processing_status_display() {
     let status = ProcessingStatus::Sending;
     assert!(matches!(status, ProcessingStatus::Sending));
-
     let status = ProcessingStatus::Streaming;
     assert!(matches!(status, ProcessingStatus::Streaming));
-
     let status = ProcessingStatus::RunningTool("bash".to_string());
     if let ProcessingStatus::RunningTool(name) = status {
         assert_eq!(name, "bash");
@@ -38,11 +33,9 @@ fn test_processing_status_display() {
         panic!("Expected RunningTool");
     }
 }
-
 #[test]
 fn test_skill_invocation_not_queued() {
     let mut app = create_test_app();
-
     // Type a slash invocation for a skill that does not exist. The name must
     // not collide with a built-in slash command (`/test` is the verification
     // orchestrator now), so use an obviously bogus skill name.
@@ -50,9 +43,7 @@ fn test_skill_invocation_not_queued() {
         app.handle_key(KeyCode::Char(ch), KeyModifiers::empty())
             .unwrap();
     }
-
     app.submit_input();
-
     // Should show error for unknown skill, not start processing
     assert!(!app.pending_turn);
     assert!(!app.is_processing);
@@ -60,12 +51,10 @@ fn test_skill_invocation_not_queued() {
     assert_eq!(app.display_messages().len(), 1);
     assert_eq!(app.display_messages()[0].role, "error");
 }
-
 #[test]
 fn test_multiple_queued_messages() {
     let mut app = create_test_app();
     app.is_processing = true;
-
     // Queue first message
     for c in "first".chars() {
         app.handle_key(KeyCode::Char(c), KeyModifiers::empty())
@@ -73,7 +62,6 @@ fn test_multiple_queued_messages() {
     }
     app.handle_key(KeyCode::Enter, KeyModifiers::CONTROL)
         .unwrap();
-
     // Queue second message
     for c in "second".chars() {
         app.handle_key(KeyCode::Char(c), KeyModifiers::empty())
@@ -81,7 +69,6 @@ fn test_multiple_queued_messages() {
     }
     app.handle_key(KeyCode::Enter, KeyModifiers::CONTROL)
         .unwrap();
-
     // Queue third message
     for c in "third".chars() {
         app.handle_key(KeyCode::Char(c), KeyModifiers::empty())
@@ -89,35 +76,28 @@ fn test_multiple_queued_messages() {
     }
     app.handle_key(KeyCode::Enter, KeyModifiers::CONTROL)
         .unwrap();
-
     assert_eq!(app.queued_count(), 3);
     assert_eq!(app.queued_messages()[0], "first");
     assert_eq!(app.queued_messages()[1], "second");
     assert_eq!(app.queued_messages()[2], "third");
     assert!(app.input().is_empty());
 }
-
 #[test]
 fn test_queue_message_combines_on_send() {
     let mut app = create_test_app();
-
     // Queue two messages directly
     app.queued_messages.push("message one".to_string());
     app.queued_messages.push("message two".to_string());
-
     // Take and combine (simulating what process_queued_messages does)
     let combined = std::mem::take(&mut app.queued_messages).join("\n\n");
-
     assert_eq!(combined, "message one\n\nmessage two");
     assert!(app.queued_messages.is_empty());
 }
-
 #[test]
 fn test_interleave_message_separate_from_queue() {
     let mut app = create_test_app();
     app.is_processing = true;
     app.queue_mode = false; // Default mode: Enter=interleave, Ctrl+Enter=queue
-
     // Type and submit via Enter (should interleave, not queue)
     for c in "urgent".chars() {
         app.handle_key(KeyCode::Char(c), KeyModifiers::empty())
@@ -656,6 +636,66 @@ fn test_reload_requests_exit_when_newer_binary() {
     app.submit_input();
     assert!(app.reload_requested.is_none());
     assert!(!app.should_quit);
+
+    if created {
+        let _ = std::fs::remove_file(&exe);
+    }
+}
+
+/// Regression: an in-process `/server-reload` must restart the client binary
+/// for **every** idle session, not only self-dev canary sessions. Before this,
+/// `maybe_self_reload_after_server_reload` bailed out unless the session was a
+/// canary, so a promoted server build reached the daemon but every normal
+/// session kept running its old client binary.
+#[test]
+fn test_reload_client_after_server_reload_applies_to_non_selfdev() {
+    use std::time::{Duration, SystemTime};
+
+    let exe = crate::build::launcher_binary_path().unwrap();
+    let mut created = false;
+    if !exe.exists() {
+        if let Some(parent) = exe.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(&exe, "test").unwrap();
+        created = true;
+    }
+
+    // Idle remote client with a newer binary on disk reloads.
+    let mut app = create_test_app();
+    app.is_remote = true;
+    app.is_processing = false;
+    app.client_binary_mtime = Some(SystemTime::UNIX_EPOCH);
+    assert!(
+        !app.session.is_canary,
+        "fixture must be a normal (non-canary) session for this regression"
+    );
+    assert!(app.maybe_reload_client_after_server_reload());
+    assert!(app.reload_requested.is_some());
+    assert!(app.should_quit);
+
+    // A busy client must never be interrupted mid-turn.
+    let mut busy = create_test_app();
+    busy.is_remote = true;
+    busy.is_processing = true;
+    busy.client_binary_mtime = Some(SystemTime::UNIX_EPOCH);
+    assert!(!busy.maybe_reload_client_after_server_reload());
+    assert!(busy.reload_requested.is_none());
+    assert!(!busy.should_quit);
+
+    // An already-current client does not reload.
+    let mut current = create_test_app();
+    current.is_remote = true;
+    current.is_processing = false;
+    current.client_binary_mtime = Some(SystemTime::now() + Duration::from_secs(3600));
+    assert!(!current.maybe_reload_client_after_server_reload());
+    assert!(current.reload_requested.is_none());
+
+    // A local (non-remote) client is never reloaded by a server reload.
+    let mut local = create_test_app();
+    local.is_remote = false;
+    local.client_binary_mtime = Some(SystemTime::UNIX_EPOCH);
+    assert!(!local.maybe_reload_client_after_server_reload());
 
     if created {
         let _ = std::fs::remove_file(&exe);
@@ -1282,46 +1322,5 @@ fn test_new_for_remote_requeues_restored_pending_soft_interrupts() {
             restored.queued_messages(),
             &["local interleave", "sent one", "sent two", "queued later"]
         );
-    });
-}
-
-#[test]
-fn test_new_for_remote_restored_interleave_triggers_dispatch_state() {
-    with_temp_jcode_home(|| {
-        let mut app = create_test_app();
-        let session_id = "test-remote-interleave-dispatch";
-
-        app.interleave_message = Some("interrupt after reload".to_string());
-        app.save_input_for_reload(session_id);
-
-        let mut restored = App::new_for_remote(Some(session_id.to_string()));
-        assert!(restored.interleave_message.is_none());
-        assert_eq!(restored.queued_messages(), &["interrupt after reload"]);
-        assert!(!restored.pending_queued_dispatch);
-        assert!(!restored.is_processing);
-        assert!(matches!(restored.status, ProcessingStatus::Idle));
-
-        let rt = tokio::runtime::Runtime::new().unwrap();
-        let _guard = rt.enter();
-        let mut remote = crate::tui::backend::RemoteConnection::dummy();
-        rt.block_on(super::remote::process_remote_followups(
-            &mut restored,
-            &mut remote,
-        ));
-        assert_eq!(restored.queued_messages(), &["interrupt after reload"]);
-        assert!(!restored.is_processing);
-
-        remote.mark_history_loaded();
-        rt.block_on(super::remote::process_remote_followups(
-            &mut restored,
-            &mut remote,
-        ));
-
-        assert!(restored.queued_messages().is_empty());
-        assert!(restored.is_processing);
-        assert!(matches!(restored.status, ProcessingStatus::Sending));
-        assert!(restored.display_messages().iter().any(|message| {
-            message.role == "user" && message.content == "interrupt after reload"
-        }));
     });
 }

@@ -341,6 +341,11 @@ async fn stream_response(
     req = apply_opencode_session_header(req, &api_base, conversation_id);
     req = apply_grok_cli_turn_headers(req, &auth, &model, conversation_id);
 
+    // Opt-in evidence capture: dump the serialized request body when
+    // JCODE_PROVIDER_BODY_LOG is set (used to investigate provider-side
+    // markup corruption, e.g. MiniMax-M3 <function_calls> leaks).
+    super::body_log::maybe_dump_request_body(&model, &request);
+
     let response = jcode_provider_core::transport::send_with_initial_response_timeout(
         req.json(&request),
         stream_idle_timeout,
@@ -399,7 +404,11 @@ async fn stream_response(
         return stream_responses_api_response(response, tx, &model).await;
     }
 
-    let mut stream = OpenRouterStream::new(response.bytes_stream(), model.clone(), provider_pin);
+    let mut stream = OpenRouterStream::new(
+        super::body_log::capture_sse_stream(response.bytes_stream(), model.clone()),
+        model.clone(),
+        provider_pin,
+    );
 
     // Idle timeout between streamed chunks. Configurable so slow reasoning
     // models (e.g. DeepSeek) that think silently for minutes before emitting
