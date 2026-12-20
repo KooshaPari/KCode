@@ -27,7 +27,7 @@ fn warn_expired() {
     static LAST_WARNING: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
     let mut last = LAST_WARNING
         .lock()
-        .unwrap_or_else(|error| error.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if last.is_none_or(|time| time.elapsed() >= Duration::from_secs(3600)) {
         logging::warn(
             "expired usage telemetry retained on disk but skipped beyond the 7-day replay horizon",
@@ -115,7 +115,7 @@ fn drain_at(
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        if path.extension().and_then(|value| value.to_str()) != Some("json") {
+        if path.extension().and_then(std::ffi::OsStr::to_str) != Some("json") {
             continue;
         }
         // A damaged file must not starve every other valid usage report.
@@ -222,7 +222,7 @@ pub(super) fn has_pending() -> bool {
             .is_some_and(|mut entries| {
                 entries.any(|entry| {
                     entry.ok().is_some_and(|entry| {
-                        entry.path().extension().and_then(|value| value.to_str()) == Some("json")
+                        entry.path().extension().and_then(std::ffi::OsStr::to_str) == Some("json")
                     })
                 })
             })

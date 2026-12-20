@@ -484,7 +484,7 @@ impl ConcurrencySession {
         if let Some(reply) = self.pending.take()
             && let Ok(Some((lease, counts))) = reply
                 .into_inner()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .recv()
         {
             self.lease = Some(lease);

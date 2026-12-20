@@ -19,14 +19,31 @@
 // never deletes rows.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, accessSync, constants as fsConstants } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { buildModelPriceReport } from "./model-price-report.mjs";
 import {
   CATALOG_URL, PRICE_UPSERT_GUARD_SQL, buildPriceIndex, observedLabelsSql, usageLabelsSql, resolvePriceRows,
 } from "../src/model-pricing.js";
 const DB = "jcode-telemetry";
+
+// S4036: PATH is attacker-writable in principle, so never spawn a bare name.
+// Resolve `node` from fixed directories and invoke the npm-bundled npx-cli.js
+// through it. The CLI lives in node's own prefix, not in PATH.
+function findFixedNode() {
+  for (const dir of ["/usr/local/bin", "/usr/bin", "/bin", "/opt/homebrew/bin"]) {
+    const candidate = join(dir, "node");
+    try {
+      accessSync(candidate, fsConstants.X_OK);
+      return candidate;
+    } catch {}
+  }
+  throw new Error("node not found in a trusted fixed directory");
+}
+const NODE = findFixedNode();
+const NPX_CLI = join(dirname(dirname(NODE)), "lib", "node_modules", "npm", "bin", "npx-cli.js");
+accessSync(NPX_CLI, fsConstants.R_OK);
 
 // D1 sheds load with error 7429 when its ten-second resource window is full,
 // which is routine while a dashboard recompute is running. Every statement
@@ -34,7 +51,7 @@ const DB = "jcode-telemetry";
 function wrangler(argv) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return execFileSync("npx", argv, {
+      return execFileSync(NODE, [NPX_CLI, ...argv], {
         encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (err) {

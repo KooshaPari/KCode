@@ -54,7 +54,7 @@ export async function oauthAccount(request, env, check) {
     // ASCII mailbox form only, bounded and without display names/control characters.
     if (typeof body.email !== "string" || body.email.length > 254) return reply({ error: "Invalid email" }, 400);
     email = body.email.trim().toLowerCase();
-    if (!/^[a-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}$/.test(email)
+    if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}$/.test(email)
         || email.split("@")[0].length > 64 || email.includes("..")
         || email.startsWith(".") || email.includes(".@")
         || email.split("@")[1].split(".").some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {

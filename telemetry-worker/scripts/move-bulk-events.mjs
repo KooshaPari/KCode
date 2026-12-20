@@ -29,6 +29,13 @@ if (!token()) throw new Error("CLOUDFLARE_API_TOKEN or wrangler login required")
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// S5145: never let remote/API-controlled text put newlines or other control
+// characters into a log line (forged entries, terminal escape injection).
+function safeLog(value) {
+  const text = String(value ?? "");
+  return text.length > 200 ? `${text.slice(0, 200)}…` : text.replace(/[\u0000-\u001f\u007f]/g, "?");
+}
+
 async function q(db, sql, params = []) {
   for (let attempt = 0; ; attempt++) {
     let res;
@@ -41,12 +48,12 @@ async function q(db, sql, params = []) {
     } catch (e) {
       // Network failures (timeouts, resets) are transient: back off and retry.
       if (attempt >= 20) throw e;
-      console.error(`network error, retrying: ${e.cause?.code || e.message}`);
+      console.error(`network error, retrying: ${safeLog(e.cause?.code || e.message)}`);
       await sleep(Math.min(30000, 1000 * 2 ** Math.min(attempt, 5)));
       continue;
     }
     const json = await res.json().catch(() => null);
-    if (process.env.DEBUG) console.error(`${db.slice(0, 4)} ${Math.round(json?.result?.at(-1)?.meta?.duration ?? -1)}ms ok=${json?.success} ${sql.slice(0, 60).replace(/\s+/g, " ")} ${json?.success ? "" : JSON.stringify(json?.errors)}`);
+    if (process.env.DEBUG) console.error(`${safeLog(db.slice(0, 4))} ${Math.round(json?.result?.at(-1)?.meta?.duration ?? -1)}ms ok=${json?.success} ${safeLog(sql.slice(0, 60).replace(/\s+/g, " "))} ${json?.success ? "" : safeLog(JSON.stringify(json?.errors))}`);
     if (json?.success) return json.result.at(-1).results ?? [];
     const msg = JSON.stringify(json?.errors ?? res.status);
     // Only overload/transient errors are worth retrying.
@@ -123,6 +130,6 @@ await Promise.all(Object.entries(FAMILIES).map(async ([event, detail]) => {
     }
     if (DRY || (process.env.MAX_PAGES && moved >= PAGE * Number(process.env.MAX_PAGES))) break;
   }
-  console.log(`${event}: moved ${moved}`);
+  console.log(`${safeLog(event)}: moved ${moved}`);
 }));
 console.log("done");

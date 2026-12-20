@@ -21,10 +21,10 @@ let cachedTodoSessionDetailColumns = null;
 // D1's 10 GB per-database cap. Their rollups (daily_active_users,
 // country_daily) still go to the main DB. Without the binding everything stays
 // in DB, so a missing binding degrades to the old single-database behavior.
-const BULK_EVENTS = ["session_concurrency", "todo_session", "prompt_submitted"];
+const BULK_EVENTS = new Set(["session_concurrency", "todo_session", "prompt_submitted"]);
 
 function bulkEnv(env, event) {
-  if (!env.DB_BULK || !BULK_EVENTS.includes(event)) return env;
+  if (!env.DB_BULK || !BULK_EVENTS.has(event)) return env;
   return { ...env, DB: env.DB_BULK, DB_MAIN: env.DB };
 }
 
@@ -65,7 +65,7 @@ const CLI_EVENTS = [
 
 // Jcode Desktop fleet events: daily active ping, observed version change, and
 // self-update attempt outcome. `version` is the Desktop version.
-const DESKTOP_EVENTS = ["desktop_active", "desktop_upgrade", "desktop_update"];
+const DESKTOP_EVENTS = new Set(["desktop_active", "desktop_upgrade", "desktop_update"]);
 
 const KNOWN_EVENTS = [
   ...CLI_EVENTS,
@@ -1232,12 +1232,7 @@ async function insertEvent(env, body) {
 
   if (body.event === "todo_session") {
     const values = [
-      ["telemetry_id", body.id],
-      ["event", body.event],
-      ["version", body.version],
-      ["os", body.os],
-      ["arch", body.arch],
-      ...common,
+      ...baseEventEntries(body, columns, common),
     ].filter(([name]) => columns.has(name));
     const inserted = await insertEventRow(env, body, values);
     if (inserted) {
@@ -1248,12 +1243,7 @@ async function insertEvent(env, body) {
 
   if (body.event === "discovery") {
     const values = [
-      ["telemetry_id", body.id],
-      ["event", body.event],
-      ["version", body.version],
-      ["os", body.os],
-      ["arch", body.arch],
-      ...common,
+      ...baseEventEntries(body, columns, common),
     ].filter(([name]) => columns.has(name));
     const inserted = await insertEventRow(env, body, values);
     if (inserted) {
@@ -1264,12 +1254,7 @@ async function insertEvent(env, body) {
 
   if (WEB_EVENTS.includes(body.event)) {
     const values = [
-      ["telemetry_id", body.id],
-      ["event", body.event],
-      ["version", body.version],
-      ["os", body.os],
-      ["arch", body.arch],
-      ...common,
+      ...baseEventEntries(body, columns, common),
     ].filter(([name]) => columns.has(name));
     const inserted = await insertEventRow(env, body, values);
     if (inserted) {
@@ -1296,12 +1281,7 @@ async function insertEvent(env, body) {
 
   if (body.event === "install_funnel") {
     const values = [
-      ["telemetry_id", body.id],
-      ["event", body.event],
-      ["version", body.version],
-      ["os", body.os],
-      ["arch", body.arch],
-      ...common,
+      ...baseEventEntries(body, columns, common),
     ].filter(([name]) => columns.has(name));
     const inserted = await insertEventRow(env, body, values);
     if (inserted) {
@@ -1312,12 +1292,7 @@ async function insertEvent(env, body) {
 
   if (body.event === "install") {
     const inserted = await insertEventRow(env, body, [
-      ["telemetry_id", body.id],
-      ["event", body.event],
-      ["version", body.version],
-      ["os", body.os],
-      ["arch", body.arch],
-      ...common,
+      ...baseEventEntries(body, columns, common),
     ].filter(([name]) => columns.has(name)));
     if (inserted && body.conversion_id) {
       await insertInstallDetails(env, {
@@ -1342,7 +1317,7 @@ async function insertEvent(env, body) {
     ].filter(([name]) => columns.has(name)));
   }
 
-  if (DESKTOP_EVENTS.includes(body.event)) {
+  if (DESKTOP_EVENTS.has(body.event)) {
     const inserted = await insertEventRow(env, body, [
       ["telemetry_id", body.id],
       ["event", body.event],
@@ -1510,32 +1485,13 @@ async function insertEvent(env, body) {
       ["first_assistant_response_ms", body.first_assistant_response_ms || null],
       ["first_tool_call_ms", body.first_tool_call_ms || null],
       ["first_tool_success_ms", body.first_tool_success_ms || null],
-      ["tool_calls", body.tool_calls || 0],
-      ["tool_failures", body.tool_failures || 0],
-      ["executed_tool_calls", body.executed_tool_calls || 0],
-      ["executed_tool_successes", body.executed_tool_successes || 0],
-      ["executed_tool_failures", body.executed_tool_failures || 0],
-      ["tool_latency_total_ms", body.tool_latency_total_ms || 0],
-      ["tool_latency_max_ms", body.tool_latency_max_ms || 0],
-      ["file_write_calls", body.file_write_calls || 0],
-      ["tests_run", body.tests_run || 0],
-      ["tests_passed", body.tests_passed || 0],
+      ...toolCounterEntries(body),
       ["input_tokens", body.input_tokens || 0],
       ["output_tokens", body.output_tokens || 0],
       ["cache_read_input_tokens", body.cache_read_input_tokens || 0],
       ["cache_creation_input_tokens", body.cache_creation_input_tokens || 0],
       ["total_tokens", body.total_tokens || 0],
-      ["feature_memory_used", boolToInt(body.feature_memory_used)],
-      ["feature_swarm_used", boolToInt(body.feature_swarm_used)],
-      ["feature_web_used", boolToInt(body.feature_web_used)],
-      ["feature_email_used", boolToInt(body.feature_email_used)],
-      ["feature_mcp_used", boolToInt(body.feature_mcp_used)],
-      ["feature_side_panel_used", boolToInt(body.feature_side_panel_used)],
-      ["feature_goal_used", boolToInt(body.feature_goal_used)],
-      ["feature_selfdev_used", boolToInt(body.feature_selfdev_used)],
-      ["feature_background_used", boolToInt(body.feature_background_used)],
-      ["feature_subagent_used", boolToInt(body.feature_subagent_used)],
-      ["unique_mcp_servers", body.unique_mcp_servers || 0],
+      ...featureFlagEntries(body),
       ["session_success", boolToInt(body.session_success)],
       ["abandoned_before_response", boolToInt(body.abandoned_before_response)],
       ["session_stop_reason", body.session_stop_reason || null],
@@ -1562,18 +1518,7 @@ async function insertEvent(env, body) {
       ["transport_cli_subprocess", body.transport_cli_subprocess || 0],
       ["transport_native_http2", body.transport_native_http2 || 0],
       ["transport_other", body.transport_other || 0],
-      ["session_start_hour_utc", body.session_start_hour_utc ?? null],
-      ["session_start_weekday_utc", body.session_start_weekday_utc ?? null],
-      ["session_end_hour_utc", body.session_end_hour_utc ?? null],
-      ["session_end_weekday_utc", body.session_end_weekday_utc ?? null],
-      ["previous_session_gap_secs", body.previous_session_gap_secs ?? null],
-      ["sessions_started_24h", body.sessions_started_24h || 0],
-      ["sessions_started_7d", body.sessions_started_7d || 0],
-      ["active_sessions_at_start", rawConcurrencyScalar(body.active_sessions_at_start)],
-      ["other_active_sessions_at_start", rawConcurrencyScalar(body.other_active_sessions_at_start)],
-      ["max_concurrent_sessions", rawConcurrencyScalar(body.max_concurrent_sessions)],
-      ["multi_sessioned", rawConcurrencyScalar(body.multi_sessioned)],
-      ["resumed_session", boolToInt(body.resumed_session)],
+      ...sessionTimingEntries(body),
       ["end_reason", body.end_reason || null],
       ["error_provider_timeout", errors.provider_timeout || 0],
       ["error_auth_failed", errors.auth_failed || 0],
@@ -1626,45 +1571,10 @@ async function insertTurnDetails(env, body, columns) {
     ["first_tool_success_ms", body.first_tool_success_ms ?? null],
     ["first_file_edit_ms", body.first_file_edit_ms ?? null],
     ["first_test_pass_ms", body.first_test_pass_ms ?? null],
-    ["tool_calls", body.tool_calls || 0],
-    ["tool_failures", body.tool_failures || 0],
-    ["executed_tool_calls", body.executed_tool_calls || 0],
-    ["executed_tool_successes", body.executed_tool_successes || 0],
-    ["executed_tool_failures", body.executed_tool_failures || 0],
-    ["tool_latency_total_ms", body.tool_latency_total_ms || 0],
-    ["tool_latency_max_ms", body.tool_latency_max_ms || 0],
-    ["file_write_calls", body.file_write_calls || 0],
-    ["tests_run", body.tests_run || 0],
-    ["tests_passed", body.tests_passed || 0],
-    ["feature_memory_used", boolToInt(body.feature_memory_used)],
-    ["feature_swarm_used", boolToInt(body.feature_swarm_used)],
-    ["feature_web_used", boolToInt(body.feature_web_used)],
-    ["feature_email_used", boolToInt(body.feature_email_used)],
-    ["feature_mcp_used", boolToInt(body.feature_mcp_used)],
-    ["feature_side_panel_used", boolToInt(body.feature_side_panel_used)],
-    ["feature_goal_used", boolToInt(body.feature_goal_used)],
-    ["feature_selfdev_used", boolToInt(body.feature_selfdev_used)],
-    ["feature_background_used", boolToInt(body.feature_background_used)],
-    ["feature_subagent_used", boolToInt(body.feature_subagent_used)],
-    ["unique_mcp_servers", body.unique_mcp_servers || 0],
-    ["tool_cat_read_search", body.tool_cat_read_search || 0],
-    ["tool_cat_write", body.tool_cat_write || 0],
-    ["tool_cat_shell", body.tool_cat_shell || 0],
-    ["tool_cat_web", body.tool_cat_web || 0],
-    ["tool_cat_memory", body.tool_cat_memory || 0],
-    ["tool_cat_subagent", body.tool_cat_subagent || 0],
-    ["tool_cat_swarm", body.tool_cat_swarm || 0],
-    ["tool_cat_email", body.tool_cat_email || 0],
-    ["tool_cat_side_panel", body.tool_cat_side_panel || 0],
-    ["tool_cat_goal", body.tool_cat_goal || 0],
-    ["tool_cat_mcp", body.tool_cat_mcp || 0],
-    ["tool_cat_other", body.tool_cat_other || 0],
-    ["tool_cat_todo", body.tool_cat_todo || 0],
-    ["feature_todo_used", boolToInt(body.feature_todo_used)],
-    ["todo_gate_ownership_count", body.todo_gate_ownership_count || 0],
-    ["todo_gate_hill_count", body.todo_gate_hill_count || 0],
-    ["todo_gate_completion_count", body.todo_gate_completion_count || 0],
-    ["todo_gate_spike_count", body.todo_gate_spike_count || 0],
+    ...toolCounterEntries(body),
+    ...featureFlagEntries(body),
+    ...toolCategoryEntries(body),
+    ...todoGateEntries(body),
     ["workflow_chat_only", boolToInt(body.workflow_chat_only)],
     ["workflow_coding_used", boolToInt(body.workflow_coding_used)],
     ["workflow_research_used", boolToInt(body.workflow_research_used)],
@@ -1823,37 +1733,10 @@ async function insertSessionDetails(env, body, columns) {
   }
   const values = [
     ["event_id", body.event_id],
-    ["session_start_hour_utc", body.session_start_hour_utc ?? null],
-    ["session_start_weekday_utc", body.session_start_weekday_utc ?? null],
-    ["session_end_hour_utc", body.session_end_hour_utc ?? null],
-    ["session_end_weekday_utc", body.session_end_weekday_utc ?? null],
-    ["previous_session_gap_secs", body.previous_session_gap_secs ?? null],
-    ["sessions_started_24h", body.sessions_started_24h || 0],
-    ["sessions_started_7d", body.sessions_started_7d || 0],
-    ["active_sessions_at_start", rawConcurrencyScalar(body.active_sessions_at_start)],
-    ["other_active_sessions_at_start", rawConcurrencyScalar(body.other_active_sessions_at_start)],
-    ["max_concurrent_sessions", rawConcurrencyScalar(body.max_concurrent_sessions)],
-    ["multi_sessioned", rawConcurrencyScalar(body.multi_sessioned)],
-    ["first_file_edit_ms", body.first_file_edit_ms || null],
+    ...sessionTimingEntries(body),
     ["first_test_pass_ms", body.first_test_pass_ms || null],
-    ["tool_cat_read_search", body.tool_cat_read_search || 0],
-    ["tool_cat_write", body.tool_cat_write || 0],
-    ["tool_cat_shell", body.tool_cat_shell || 0],
-    ["tool_cat_web", body.tool_cat_web || 0],
-    ["tool_cat_memory", body.tool_cat_memory || 0],
-    ["tool_cat_subagent", body.tool_cat_subagent || 0],
-    ["tool_cat_swarm", body.tool_cat_swarm || 0],
-    ["tool_cat_email", body.tool_cat_email || 0],
-    ["tool_cat_side_panel", body.tool_cat_side_panel || 0],
-    ["tool_cat_goal", body.tool_cat_goal || 0],
-    ["tool_cat_mcp", body.tool_cat_mcp || 0],
-    ["tool_cat_other", body.tool_cat_other || 0],
-    ["tool_cat_todo", body.tool_cat_todo || 0],
-    ["feature_todo_used", boolToInt(body.feature_todo_used)],
-    ["todo_gate_ownership_count", body.todo_gate_ownership_count || 0],
-    ["todo_gate_hill_count", body.todo_gate_hill_count || 0],
-    ["todo_gate_completion_count", body.todo_gate_completion_count || 0],
-    ["todo_gate_spike_count", body.todo_gate_spike_count || 0],
+    ...toolCategoryEntries(body),
+    ...todoGateEntries(body),
     ["command_login_used", boolToInt(body.command_login_used)],
     ["command_model_used", boolToInt(body.command_model_used)],
     ["command_usage_used", boolToInt(body.command_usage_used)],
@@ -1885,6 +1768,95 @@ async function insertSessionDetails(env, body, columns) {
   if (values.length > 1) {
     await insertDynamic(env, 'session_details', values);
   }
+}
+
+// Shared column/value builders for the repeated event and detail inserts.
+// Keeping these in one place avoids divergent coercion rules across the
+// session_end payload, its detail rows, and the insert*Details helpers.
+function baseEventEntries(body, columns, common) {
+  return [
+    ["telemetry_id", body.id],
+    ["event", body.event],
+    ["version", body.version],
+    ["os", body.os],
+    ["arch", body.arch],
+    ...common,
+  ].filter(([name]) => columns.has(name));
+}
+
+function toolCounterEntries(body) {
+  return [
+    ["tool_calls", body.tool_calls || 0],
+    ["tool_failures", body.tool_failures || 0],
+    ["executed_tool_calls", body.executed_tool_calls || 0],
+    ["executed_tool_successes", body.executed_tool_successes || 0],
+    ["executed_tool_failures", body.executed_tool_failures || 0],
+    ["tool_latency_total_ms", body.tool_latency_total_ms || 0],
+    ["tool_latency_max_ms", body.tool_latency_max_ms || 0],
+    ["file_write_calls", body.file_write_calls || 0],
+    ["tests_run", body.tests_run || 0],
+    ["tests_passed", body.tests_passed || 0],
+  ];
+}
+
+function featureFlagEntries(body) {
+  return [
+    ["feature_memory_used", boolToInt(body.feature_memory_used)],
+    ["feature_swarm_used", boolToInt(body.feature_swarm_used)],
+    ["feature_web_used", boolToInt(body.feature_web_used)],
+    ["feature_email_used", boolToInt(body.feature_email_used)],
+    ["feature_mcp_used", boolToInt(body.feature_mcp_used)],
+    ["feature_side_panel_used", boolToInt(body.feature_side_panel_used)],
+    ["feature_goal_used", boolToInt(body.feature_goal_used)],
+    ["feature_selfdev_used", boolToInt(body.feature_selfdev_used)],
+    ["feature_background_used", boolToInt(body.feature_background_used)],
+    ["feature_subagent_used", boolToInt(body.feature_subagent_used)],
+    ["unique_mcp_servers", body.unique_mcp_servers || 0],
+  ];
+}
+
+function toolCategoryEntries(body) {
+  return [
+    ["tool_cat_read_search", body.tool_cat_read_search || 0],
+    ["tool_cat_write", body.tool_cat_write || 0],
+    ["tool_cat_shell", body.tool_cat_shell || 0],
+    ["tool_cat_web", body.tool_cat_web || 0],
+    ["tool_cat_memory", body.tool_cat_memory || 0],
+    ["tool_cat_subagent", body.tool_cat_subagent || 0],
+    ["tool_cat_swarm", body.tool_cat_swarm || 0],
+    ["tool_cat_email", body.tool_cat_email || 0],
+    ["tool_cat_side_panel", body.tool_cat_side_panel || 0],
+    ["tool_cat_goal", body.tool_cat_goal || 0],
+    ["tool_cat_mcp", body.tool_cat_mcp || 0],
+    ["tool_cat_other", body.tool_cat_other || 0],
+    ["tool_cat_todo", body.tool_cat_todo || 0],
+  ];
+}
+
+function todoGateEntries(body) {
+  return [
+    ["feature_todo_used", boolToInt(body.feature_todo_used)],
+    ["todo_gate_ownership_count", body.todo_gate_ownership_count || 0],
+    ["todo_gate_hill_count", body.todo_gate_hill_count || 0],
+    ["todo_gate_completion_count", body.todo_gate_completion_count || 0],
+    ["todo_gate_spike_count", body.todo_gate_spike_count || 0],
+  ];
+}
+
+function sessionTimingEntries(body) {
+  return [
+    ["session_start_hour_utc", body.session_start_hour_utc ?? null],
+    ["session_start_weekday_utc", body.session_start_weekday_utc ?? null],
+    ["session_end_hour_utc", body.session_end_hour_utc ?? null],
+    ["session_end_weekday_utc", body.session_end_weekday_utc ?? null],
+    ["previous_session_gap_secs", body.previous_session_gap_secs ?? null],
+    ["sessions_started_24h", body.sessions_started_24h || 0],
+    ["sessions_started_7d", body.sessions_started_7d || 0],
+    ["active_sessions_at_start", rawConcurrencyScalar(body.active_sessions_at_start)],
+    ["other_active_sessions_at_start", rawConcurrencyScalar(body.other_active_sessions_at_start)],
+    ["max_concurrent_sessions", rawConcurrencyScalar(body.max_concurrent_sessions)],
+    ["multi_sessioned", rawConcurrencyScalar(body.multi_sessioned)],
+  ];
 }
 
 function commonEventEntries(body, columns) {

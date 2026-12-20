@@ -966,43 +966,42 @@ fn now_ms_since(started_at: Instant) -> u64 {
     started_at.elapsed().as_millis().min(u128::from(u64::MAX)) as u64
 }
 
-fn increment_tool_category(state: &mut SessionTelemetry, category: ToolCategory) {
-    match category {
-        ToolCategory::ReadSearch => state.tool_cat_read_search += 1,
-        ToolCategory::Write => state.tool_cat_write += 1,
-        ToolCategory::Shell => state.tool_cat_shell += 1,
-        ToolCategory::Web => state.tool_cat_web += 1,
-        ToolCategory::Memory => state.tool_cat_memory += 1,
-        ToolCategory::Subagent => state.tool_cat_subagent += 1,
-        ToolCategory::Swarm => state.tool_cat_swarm += 1,
-        ToolCategory::Email => state.tool_cat_email += 1,
-        ToolCategory::SidePanel => state.tool_cat_side_panel += 1,
-        ToolCategory::Goal => state.tool_cat_goal += 1,
-        ToolCategory::Todo => {
-            state.tool_cat_todo += 1;
-            state.todo.todo_updates = state.todo.todo_updates.saturating_add(1);
+// Session and turn telemetry share the same tool-category counters. Keep the
+// mapping in one place so a new category cannot be counted in one but not the
+// other; the session variant adds one todo-update side effect.
+macro_rules! increment_tool_category_impl {
+    ($state:expr, $category:expr, $todo_extra:expr) => {
+        match $category {
+            ToolCategory::ReadSearch => $state.tool_cat_read_search += 1,
+            ToolCategory::Write => $state.tool_cat_write += 1,
+            ToolCategory::Shell => $state.tool_cat_shell += 1,
+            ToolCategory::Web => $state.tool_cat_web += 1,
+            ToolCategory::Memory => $state.tool_cat_memory += 1,
+            ToolCategory::Subagent => $state.tool_cat_subagent += 1,
+            ToolCategory::Swarm => $state.tool_cat_swarm += 1,
+            ToolCategory::Email => $state.tool_cat_email += 1,
+            ToolCategory::SidePanel => $state.tool_cat_side_panel += 1,
+            ToolCategory::Goal => $state.tool_cat_goal += 1,
+            ToolCategory::Todo => {
+                $state.tool_cat_todo += 1;
+                $todo_extra;
+            }
+            ToolCategory::Mcp => $state.tool_cat_mcp += 1,
+            ToolCategory::Other => $state.tool_cat_other += 1,
         }
-        ToolCategory::Mcp => state.tool_cat_mcp += 1,
-        ToolCategory::Other => state.tool_cat_other += 1,
-    }
+    };
+}
+
+fn increment_tool_category(state: &mut SessionTelemetry, category: ToolCategory) {
+    increment_tool_category_impl!(
+        state,
+        category,
+        state.todo.todo_updates = state.todo.todo_updates.saturating_add(1)
+    );
 }
 
 fn increment_turn_tool_category(state: &mut TurnTelemetry, category: ToolCategory) {
-    match category {
-        ToolCategory::ReadSearch => state.tool_cat_read_search += 1,
-        ToolCategory::Write => state.tool_cat_write += 1,
-        ToolCategory::Shell => state.tool_cat_shell += 1,
-        ToolCategory::Web => state.tool_cat_web += 1,
-        ToolCategory::Memory => state.tool_cat_memory += 1,
-        ToolCategory::Subagent => state.tool_cat_subagent += 1,
-        ToolCategory::Swarm => state.tool_cat_swarm += 1,
-        ToolCategory::Email => state.tool_cat_email += 1,
-        ToolCategory::SidePanel => state.tool_cat_side_panel += 1,
-        ToolCategory::Goal => state.tool_cat_goal += 1,
-        ToolCategory::Todo => state.tool_cat_todo += 1,
-        ToolCategory::Mcp => state.tool_cat_mcp += 1,
-        ToolCategory::Other => state.tool_cat_other += 1,
-    }
+    increment_tool_category_impl!(state, category, {});
 }
 
 fn update_turn_activity_timestamp(turn: &mut TurnTelemetry, now: Instant) {
