@@ -59,12 +59,7 @@ pub(crate) fn post_payload(payload: serde_json::Value, timeout: Duration) -> boo
     };
     let is_usage_report = payload["event"] == "usage_report";
     let endpoint = telemetry_endpoint(&payload);
-    match client
-        .post(endpoint)
-        .timeout(timeout)
-        .json(&payload)
-        .send()
-    {
+    match client.post(endpoint).timeout(timeout).json(&payload).send() {
         Ok(response) if response.status().is_success() => {
             // A durable spend receipt must match both IDs before the outbox may
             // drop the event. A plain 2xx with no matching receipt is not an ack.

@@ -47,9 +47,9 @@ use std::sync::Mutex;
 #[cfg(not(test))]
 use std::sync::OnceLock;
 // Only the `#[cfg(not(test))]` delivery paths read these flags.
+use std::sync::atomic::AtomicUsize;
 #[cfg(not(test))]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::atomic::AtomicUsize;
 #[cfg(not(test))]
 use std::sync::mpsc::{SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
