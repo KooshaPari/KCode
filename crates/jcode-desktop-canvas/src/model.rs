@@ -146,10 +146,11 @@ impl CanvasState {
         let pane_id = self.ensure_pane();
         let item_id = self.next_item_id;
         self.next_item_id += 1;
-        if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == pane_id) {
-            let index = pane.tabs.len();
-            pane.insert(index, CanvasItem::new(item_id, title, kind));
-        }
+        let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == pane_id) else {
+            return (pane_id, item_id);
+        };
+        let index = pane.tabs.len();
+        pane.insert(index, CanvasItem::new(item_id, title, kind));
         (pane_id, item_id)
     }
 
@@ -189,16 +190,16 @@ impl CanvasState {
                 }
             }
             DropTarget::NewPane | DropTarget::AppWindow { .. } => {
-                let Some((_, _, item)) = self.remove_item(item_id) else {
+                let Some((source_pane, source_index, item)) = self.remove_item(item_id) else {
                     return false;
                 };
-                let pane_id = self.new_pane();
-                if let Some(pane_state) = self.panes.iter_mut().find(|p| p.id == pane_id) {
-                    pane_state.insert(0, item);
-                    true
-                } else {
-                    false
-                }
+                self.new_pane();
+                let Some(pane_state) = self.panes.last_mut() else {
+                    self.restore_item(source_pane, source_index, item);
+                    return false;
+                };
+                pane_state.insert(0, item);
+                true
             }
         }
     }
@@ -226,9 +227,14 @@ impl CanvasState {
             return;
         }
         let pane_id = self.new_pane();
-        if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == pane_id) {
-            pane.insert(0, item);
-        }
+        let Some(pane) = self.panes.last_mut() else {
+            self.panes.push(PaneState::new(pane_id));
+            if let Some(pane) = self.panes.last_mut() {
+                pane.insert(0, item);
+            }
+            return;
+        };
+        pane.insert(0, item);
     }
 }
 
