@@ -117,7 +117,6 @@ fn named_anthropic_profile_accepts_its_configured_custom_model() {
     drop(_home_guard);
     jcode_base::config::Config::invalidate_cache();
 }
-
 async fn collect_live_smoke_stream(
     mut stream: EventStream,
     timeout: std::time::Duration,
@@ -548,17 +547,17 @@ fn test_anthropic_max_alias_uses_strongest_real_effort() {
         AnthropicProvider::actual_effort_for_model("claude-sonnet-4-6", "xhigh"),
         "high"
     );
-    // The default resolved swarm effort preserves strongest-supported mapping.
+    // Swarm rungs pin to the strongest supported level.
     assert_eq!(
-        AnthropicProvider::resolved_effort_for_model("claude-opus-4-8", "max"),
+        AnthropicProvider::actual_effort_for_model("claude-opus-4-8", "swarm"),
         "max"
     );
     assert_eq!(
-        AnthropicProvider::resolved_effort_for_model("claude-sonnet-4-6", "max"),
+        AnthropicProvider::actual_effort_for_model("claude-sonnet-4-6", "swarm-deep"),
         "max"
     );
     assert_eq!(
-        AnthropicProvider::resolved_effort_for_model("claude-opus-4-5", "max"),
+        AnthropicProvider::actual_effort_for_model("claude-opus-4-5", "swarm"),
         "high"
     );
 }
@@ -639,6 +638,13 @@ fn message_start_warns_when_server_substitutes_a_different_model() {
     // Anthropic can silently alias an unavailable model id to a different model
     // (observed: claude-fable-5 -> claude-haiku-4-5). When the served model
     // differs from the requested base id, we must surface a StatusDetail warning
+}
+
+#[test]
+fn message_start_warns_when_server_substitutes_a_different_model() {
+    // Anthropic can silently alias an unavailable model id to a different model
+    // (observed: claude-fable-5 -> claude-haiku-4-5). When the served model
+    // differs from the requested base id, we must surface a StatusDetail warning
     // so the user is not misled about which model answered.
     let mut state = SseStreamState {
         requested_model_base: "claude-fable-5".to_string(),
@@ -684,6 +690,45 @@ fn message_start_warns_when_server_substitutes_a_different_model() {
         "served model matched request; must not warn"
     );
     assert!(!state.warned_model_substitution);
+}
+
+#[test]
+fn resolved_model_uses_upstream_alias_target_and_deduplicates_metadata() {
+    let mut state = SseStreamState {
+        requested_model_base: "claude-alias".into(),
+        ..Default::default()
+    };
+    let event = SseEvent {
+        event_type: "message_start".into(),
+        data: serde_json::json!({"message": {"model": "claude-actual-20260101"}}).to_string(),
+    };
+    let events = process_sse_event(&event, &mut state, false);
+    assert!(events.iter().any(|event| matches!(event,
+        StreamEvent::ResolvedModel { model } if model == "claude-actual-20260101")));
+    assert!(
+        !process_sse_event(&event, &mut state, false)
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ResolvedModel { .. }))
+    );
+}
+
+#[test]
+fn resolved_model_does_not_infer_missing_or_empty_metadata() {
+    for message in [serde_json::json!({}), serde_json::json!({"model": " "})] {
+        let mut state = SseStreamState {
+            requested_model_base: "claude-alias".into(),
+            ..Default::default()
+        };
+        let event = SseEvent {
+            event_type: "message_start".into(),
+            data: serde_json::json!({"message": message}).to_string(),
+        };
+        assert!(
+            !process_sse_event(&event, &mut state, false)
+                .iter()
+                .any(|event| matches!(event, StreamEvent::ResolvedModel { .. }))
+        );
+    }
 }
 
 #[test]
@@ -805,7 +850,8 @@ async fn live_anthropic_reasoning_smoke() -> Result<()> {
         content: vec![ContentBlock::Text {
             text: prompt,
             cache_control: None,
-        }],
+        }]
+        .into(),
         timestamp: None,
         tool_duration_ms: None,
     }];
@@ -841,7 +887,8 @@ async fn test_dangling_tool_use_repair() {
             content: vec![ContentBlock::Text {
                 text: "Hello".to_string(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -864,7 +911,8 @@ async fn test_dangling_tool_use_repair() {
                     input: serde_json::json!({"file_path": "/tmp/test"}),
                     thought_signature: None,
                 },
-            ],
+            ]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -1078,7 +1126,8 @@ async fn test_no_repair_when_tool_results_present() {
             content: vec![ContentBlock::Text {
                 text: "Hello".to_string(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -1089,7 +1138,8 @@ async fn test_no_repair_when_tool_results_present() {
                 name: "bash".to_string(),
                 input: serde_json::json!({"command": "ls"}),
                 thought_signature: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -1099,7 +1149,8 @@ async fn test_no_repair_when_tool_results_present() {
                 tool_use_id: "tool_123".to_string(),
                 content: "file1.txt\nfile2.txt".to_string(),
                 is_error: Some(false),
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -1151,7 +1202,8 @@ async fn test_parallel_image_tool_results_stay_contiguous() {
                 ),
                 cache_control: None,
             },
-        ],
+        ]
+        .into(),
         timestamp: None,
         tool_duration_ms: None,
     };
@@ -1178,7 +1230,8 @@ async fn test_parallel_image_tool_results_stay_contiguous() {
                     input: serde_json::json!({"file_path": "c.png"}),
                     thought_signature: None,
                 },
-            ],
+            ]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -1406,22 +1459,29 @@ fn test_system_param_split_oauth() {
     let result = build_system_param_split(static_content, dynamic_content, true);
 
     if let Some(ApiSystem::Blocks(blocks)) = result {
-        // Should have 4 blocks: identity, notice, static (cached), dynamic (not cached)
-        assert_eq!(blocks.len(), 4);
+        // 3 blocks: billing attribution, static (cached), dynamic (not cached).
+        // No identity sentence: it made the model claim Jcode is built on the
+        // Claude Agent SDK, and the billing block alone is enough for OAuth.
+        assert_eq!(blocks.len(), 3);
 
-        // Block 0: identity (no cache)
+        // Block 0: billing attribution (no cache)
         assert!(blocks[0].cache_control.is_none());
+        assert!(blocks[0].text.starts_with("x-anthropic-billing-header: "));
 
-        // Block 1: notice (no cache)
-        assert!(blocks[1].cache_control.is_none());
+        // Block 1: static (cached)
+        assert!(blocks[1].cache_control.is_some());
+        assert!(blocks[1].text.contains("static"));
 
-        // Block 2: static (cached)
-        assert!(blocks[2].cache_control.is_some());
-        assert!(blocks[2].text.contains("static"));
+        // Block 2: dynamic (not cached)
+        assert!(blocks[2].cache_control.is_none());
+        assert!(blocks[2].text.contains("dynamic"));
 
-        // Block 3: dynamic (not cached)
-        assert!(blocks[3].cache_control.is_none());
-        assert!(blocks[3].text.contains("dynamic"));
+        assert!(
+            !blocks.iter().any(|b| b.text.contains("Agent SDK")
+                || b.text.contains("You are a Claude agent")
+                || b.text.contains("You are Claude Code")),
+            "OAuth system blocks must not inject a Claude identity sentence"
+        );
     } else {
         panic!("Expected Blocks variant");
     }
@@ -1701,7 +1761,8 @@ async fn test_sanitize_tool_ids_with_dots() {
             content: vec![ContentBlock::Text {
                 text: "Hello".to_string(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -1712,7 +1773,8 @@ async fn test_sanitize_tool_ids_with_dots() {
                 name: "bash".to_string(),
                 input: serde_json::json!({"command": "ls"}),
                 thought_signature: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -1722,7 +1784,8 @@ async fn test_sanitize_tool_ids_with_dots() {
                 tool_use_id: "chatcmpl-BF2xX.tool_call.0".to_string(),
                 content: "file1.txt".to_string(),
                 is_error: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -1756,7 +1819,8 @@ async fn test_sanitize_dangling_tool_ids_with_dots() {
             content: vec![ContentBlock::Text {
                 text: "Hello".to_string(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -1767,7 +1831,8 @@ async fn test_sanitize_dangling_tool_ids_with_dots() {
                 name: "bash".to_string(),
                 input: serde_json::json!({"command": "crash"}),
                 thought_signature: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -1845,6 +1910,7 @@ async fn auto_mode_falls_back_to_api_key_when_oauth_is_expired() {
         provider.credential_mode_snapshot(),
         AnthropicCredentialMode::Auto
     );
+    assert_eq!(provider.active_resolved_credential(), None);
 
     let (token, is_oauth) = provider.get_access_token().await.unwrap();
     assert_eq!(token, "test-anthropic-api-key");
@@ -1852,6 +1918,14 @@ async fn auto_mode_falls_back_to_api_key_when_oauth_is_expired() {
         !is_oauth,
         "automatic fallback must use API-key request semantics"
     );
+    assert_eq!(
+        provider.active_resolved_credential(),
+        Some(jcode_provider_core::ResolvedCredential::ApiKey),
+        "Auto must expose the actual API fallback rather than credential presence"
+    );
+    assert_eq!(provider.fork().active_resolved_credential(), None);
+    provider.invalidate_credentials().await;
+    assert_eq!(provider.active_resolved_credential(), None);
 }
 
 #[tokio::test]
@@ -1878,9 +1952,49 @@ async fn explicit_oauth_mode_does_not_silently_fall_back_to_api_key() {
         provider.credential_mode_snapshot(),
         AnthropicCredentialMode::OAuth
     );
+    assert_eq!(
+        provider.active_resolved_credential(),
+        Some(jcode_provider_core::ResolvedCredential::Oauth)
+    );
 
     let error = provider.get_access_token().await.unwrap_err().to_string();
     assert!(error.contains("expired"), "unexpected error: {error}");
+}
+
+#[tokio::test]
+async fn rejected_refresh_preserves_access_until_real_expiry() {
+    let _guard = jcode_base::storage::lock_test_env();
+    let temp = tempfile::TempDir::new().unwrap();
+    let _home = EnvVarGuard::set("JCODE_HOME", temp.path());
+    let _runtime = EnvVarGuard::set("JCODE_RUNTIME_PROVIDER", "claude");
+    let refresh = "test-permanently-rejected-refresh";
+    jcode_base::auth::refresh_state::record_permanent_rejection("claude", refresh, "invalid_grant")
+        .unwrap();
+    for expired in [false, true] {
+        jcode_base::auth::claude::upsert_account(jcode_base::auth::claude::AnthropicAccount {
+            label: "claude-otter".into(),
+            access: "test-live-access".into(),
+            refresh: refresh.into(),
+            expires: chrono::Utc::now().timestamp_millis()
+                + if expired { -60_000 } else { 120_000 },
+            email: None,
+            subscription_type: Some("max".into()),
+            scopes: vec!["user:inference".into()],
+        })
+        .unwrap();
+        let provider = AnthropicProvider::new();
+        let result = provider.get_oauth_access_token().await;
+        if expired {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("previously rejected")
+            );
+        } else {
+            assert_eq!(result.unwrap(), ("test-live-access".into(), true));
+        }
+    }
 }
 
 #[test]
@@ -2112,7 +2226,7 @@ fn model_scoped_usage_routes_only_exhausted_fable_to_opus() {
         model_scoped: vec![jcode_base::usage::ModelScopedUsageWindow {
             model_name: "Fable".to_string(),
             utilization: 1.0,
-            resets_at: Some("2026-08-11T00:00:00Z".to_string()),
+            resets_at: Some((chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339()),
         }],
         ..Default::default()
     };
@@ -2278,6 +2392,7 @@ fn test_anthropic_unknown_content_block_start_does_not_drop_event() {
 fn configured_swarm_root_effort_controls_adaptive_and_manual_thinking() {
     let mut provider = AnthropicProvider::new();
     provider.max_tokens_override = Some(32_768);
+
     for mode in ["swarm", "swarm-deep"] {
         *provider.reasoning_effort.write().unwrap() = Some(mode.to_string());
         for (effort, budget) in [
@@ -2459,3 +2574,6 @@ fn opus_55_empty_signed_thinking_is_replayed_unchanged() {
         );
     }
 }
+
+#[path = "anthropic_tests_additional_tests.rs"]
+mod additional_direct_api_url_supports_standard_and_profile_overrides;

@@ -145,6 +145,8 @@ fn main() {
         output_tokens: None,
         queue_depth: None,
         cost_cents: None,
+        context_tokens: None,
+        context_limit: None,
     };
     let panel_members = vec![
         gm(

@@ -1,6 +1,14 @@
 [package]
+<<<<<<< HEAD
 name = "kcode"
 version = "0.93.0-k0.1.0"
+||||||| 752df77d3
+name = "jcode"
+version = "0.84.0"
+=======
+name = "jcode"
+version = "1.0.2"
+>>>>>>> origin/feat/desktop-canvas-journal
 description = "Possibly the greatest coding agent ever built — blazing-fast TUI, multi-model, swarm coordination, 30+ tools"
 edition = "2024"
 autobins = false
@@ -10,6 +18,7 @@ members = [
     ".",
     "crates/jcode-agent-runtime",
     "crates/jcode-app-core",
+    "crates/jcode-docs-data",
     "crates/jcode-base",
     "crates/jcode-tui",
     "crates/jcode-build-meta",
@@ -79,6 +88,7 @@ members = [
     "crates/jcode-tui-core",
     "crates/jcode-tui-mermaid",
     "crates/jcode-task-types",
+    "crates/jcode-todo-policy",
     "crates/jcode-transport",
     "crates/jcode-codemode",
     "crates/jcode-tool-core",
@@ -96,13 +106,24 @@ members = [
     "crates/jcode-update-core",
     "crates/jcode-terminal-launch",
     "crates/jcode-terminal-image",
+    "crates/jcode-terminal-prompt",
+    "crates/jcode-voice",
+    "crates/jcode-desktop-open",
+    "crates/jcode-desktop-canvas",
+    "crates/jcode-companion",
     "crates/jcode-telemetry-core",
     "crates/jcode-tui-workspace",
     "crates/jcode-render-core",
+<<<<<<< HEAD
     "crates/jcode-permission-bubble",
     "crates/jcode-session-memory",
     "crates/jcode-cache-vectors",
     "crates/jcode-auto-dream",
+||||||| 752df77d3
+=======
+    "vendor/ratatui-jcode/ratatui-core",
+    "vendor/ratatui-jcode/ratatui-widgets",
+>>>>>>> origin/feat/desktop-canvas-journal
 ]
 
 [lib]
@@ -156,8 +177,9 @@ rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] 
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
 
 # Serialization
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["raw_value"] }
+uuid = { version = "1", features = ["v4"] }
 toml = "0.8"
 
 # CLI
@@ -186,13 +208,19 @@ tokio-stream = "0.1"
 # TUI
 ratatui = "0.30"
 crossterm = { version = "0.29", features = ["event-stream"] }
+unicode-width = "0.2"
 
 # Markdown & syntax highlighting
 
 # PDF parsing (behind feature flag)
 jcode-build-meta = { path = "crates/jcode-build-meta" }
+<<<<<<< HEAD
 # Agent mode config types (`AgentMode`) used by the CLI startup path.
 jcode-config-types = { path = "crates/jcode-config-types" }
+||||||| 752df77d3
+=======
+jcode-docs-data = { path = "crates/jcode-docs-data" }
+>>>>>>> origin/feat/desktop-canvas-journal
 # Tiny leaf helpers (console/env/fs/id) used directly by the cli layer.
 # Presentation layer: the terminal UI (`tui`) + offline replay (`video_export`),
 # compiled as a separate rustc unit. It re-exports the application core
@@ -201,6 +229,9 @@ jcode-config-types = { path = "crates/jcode-config-types" }
 # so the root feature set fully controls the downstream features (see
 # [features]).
 jcode-tui = { path = "crates/jcode-tui", default-features = false }
+jcode-terminal-prompt = { path = "crates/jcode-terminal-prompt" }
+jcode-voice = { path = "crates/jcode-voice" }
+jcode-companion = { path = "crates/jcode-companion" }
 # `jcode provider-doctor` / provider diagnostics; sits downstream of jcode-base
 # so doctor edits do not rebuild the base -> app-core -> tui spine.
 jcode-provider-doctor = { path = "crates/jcode-provider-doctor" }
@@ -351,6 +382,22 @@ opt-level = 3
 [profile.test.package."jcode-fuzzy"]
 opt-level = 3
 
+# Session snapshots can be tens of MB, and every reload re-parses them on the
+# resume path. Unoptimized, serde_json's tokenizer made a 40MB parse take
+# 0.7-1.7s in selfdev builds. It is a stable dependency, so optimizing it costs
+# one compile and never recompiles during iterative work.
+[profile.dev.package.serde_json]
+opt-level = 3
+
+[profile.selfdev.package.serde_json]
+opt-level = 3
+
+[profile.dev.package.serde]
+opt-level = 3
+
+[profile.selfdev.package.serde]
+opt-level = 3
+
 [profile.release.package."jcode-fuzzy"]
 opt-level = 3
 
@@ -426,6 +473,17 @@ opt-level = 3
 [profile.selfdev.package.compact_str]
 opt-level = 3
 [profile.test.package.compact_str]
+opt-level = 3
+
+# The streaming markdown path re-renders every text delta in the focused TUI.
+# Live clients run selfdev builds, so keep it optimized there. Measured with
+# the ignored stream_cost_probe test (9k-char reply, per update late in the
+# reply): 0.219 ms at opt-level 0, 0.059 ms with these three at opt-level 3.
+[profile.selfdev.package.pulldown-cmark]
+opt-level = 3
+[profile.selfdev.package."jcode-tui-markdown"]
+opt-level = 3
+[profile.selfdev.package."jcode-render-core"]
 opt-level = 3
 
 # Keep the text-shaping stack optimized even in dev/selfdev/test builds.
@@ -606,3 +664,9 @@ jcode-provider-core = { path = "crates/jcode-provider-core" }
 jcode-tui = { path = "crates/jcode-tui", default-features = false, features = ["test-support"] }
 
 [build-dependencies]
+
+# ratatui-jcode: in-tree fork of ratatui-core / ratatui-widgets tuned for
+# jcode's per-frame hot paths. See vendor/ratatui-jcode/README.md.
+[patch.crates-io]
+ratatui-core = { path = "vendor/ratatui-jcode/ratatui-core" }
+ratatui-widgets = { path = "vendor/ratatui-jcode/ratatui-widgets" }

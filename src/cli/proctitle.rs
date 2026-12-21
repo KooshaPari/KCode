@@ -27,7 +27,7 @@ pub(crate) fn initial_title(args: &Args) -> String {
         Some(Command::Login { .. }) => product_title("login"),
         Some(Command::Account { .. }) => product_title("account"),
         Some(Command::Repl) => product_title("repl"),
-        Some(Command::Update) => product_title("update"),
+        Some(Command::Update { .. }) => product_title("update"),
         Some(Command::Version { .. }) => product_title("version"),
         Some(Command::Usage { .. }) => product_title("usage"),
         Some(Command::Telemetry(_)) => product_title("telemetry"),
@@ -37,6 +37,9 @@ pub(crate) fn initial_title(args: &Args) -> String {
         Some(Command::Provider(_)) => product_title("provider"),
         Some(Command::Memory(_)) => product_title("memory"),
         Some(Command::Session(_)) => product_title("session"),
+        Some(Command::Mobile { .. }) => "jcode mobile".to_string(),
+        Some(Command::Mcp { .. }) => "jcode mcp".to_string(),
+        Some(Command::Cloud(_)) => product_title("cloud"),
         Some(Command::Ambient(subcommand)) => match subcommand {
             AmbientCommand::RunVisible => product_title("ambient visible"),
             _ => product_title("ambient"),
@@ -46,6 +49,7 @@ pub(crate) fn initial_title(args: &Args) -> String {
         Some(Command::Permissions) => product_title("permissions"),
         Some(Command::Transcript { .. }) => product_title("transcript"),
         Some(Command::Dictate { .. }) => product_title("dictate"),
+        Some(Command::Companion { .. }) => "jcode companion".to_string(),
         Some(Command::SetupHotkey {
             listen_macos_hotkey,
             notify_cli_launch,

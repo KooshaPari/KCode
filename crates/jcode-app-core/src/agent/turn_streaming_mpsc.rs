@@ -1,21 +1,9 @@
 use super::response_recovery::MalformedToolCallInfo;
 use super::*;
 
-/// Largest byte index `<= index` that is a UTF-8 char boundary in `text`.
-/// Equivalent to the unstable `str::floor_char_boundary`, reimplemented so the
-/// incremental marker scan can clamp its scan-window start onto a valid
-/// boundary without re-scanning the whole accumulated response.
-fn floor_char_boundary(text: &str, index: usize) -> usize {
-    if index >= text.len() {
-        return text.len();
-    }
-    let mut boundary = index;
-    while boundary > 0 && !text.is_char_boundary(boundary) {
-        boundary -= 1;
-    }
-    boundary
-}
+use super::streaming::StreamUsageRecorder;
 
+<<<<<<< HEAD
 /// The wrapped-tool-call markers emitted by some models inside plain text.
 const WRAP_TOOL_MARKERS: [&str; 2] = ["to=functions.", "+#+#"];
 
@@ -104,6 +92,77 @@ fn reload_interrupted_tool_result(tc: &ToolCall, elapsed_secs: f64) -> (String, 
         true,
     )
 }
+||||||| 752df77d3
+/// The wrapped-tool-call markers emitted by some models inside plain text.
+const WRAP_TOOL_MARKERS: [&str; 2] = ["to=functions.", "+#+#"];
+
+/// Find the first wrapped-tool-call marker in `accumulated`, scanning only the
+/// newly appended `delta` plus a short overlap from the previous tail (so a
+/// marker straddling the append boundary is still found).
+///
+/// This avoids re-scanning the entire accumulated response on every streamed
+/// delta, which was O(response) per token and O(response^2) over a full answer.
+fn find_wrap_marker_incremental(accumulated: &str, appended_len: usize) -> Option<usize> {
+    let max_marker_len = WRAP_TOOL_MARKERS
+        .iter()
+        .map(|marker| marker.len())
+        .max()
+        .unwrap_or(0);
+    let scan_start = accumulated
+        .len()
+        .saturating_sub(appended_len + max_marker_len.saturating_sub(1));
+    let scan_start = floor_char_boundary(accumulated, scan_start);
+    let window = &accumulated[scan_start..];
+    WRAP_TOOL_MARKERS
+        .iter()
+        .filter_map(|marker| window.find(marker))
+        .min()
+        .map(|rel_idx| scan_start + rel_idx)
+}
+
+fn reload_interrupted_tool_result(tc: &ToolCall, elapsed_secs: f64) -> (String, bool) {
+    if tc.name == "selfdev" {
+        return ("Reload initiated. Process restarting...".to_string(), false);
+    }
+
+    let action = tc
+        .input
+        .get("action")
+        .and_then(|value| value.as_str())
+        .unwrap_or_default();
+    let is_wait_like = (tc.name == "bg" && action == "wait")
+        || (tc.name == "swarm" && matches!(action, "await_members" | "run_plan"));
+
+    if is_wait_like {
+        let input = serde_json::to_string(&tc.input).unwrap_or_else(|_| "{}".to_string());
+        return (
+            format!(
+                "[Tool '{}' wait interrupted by server reload after {:.1}s. The underlying operation may still be running. Resume the wait by rerunning the same tool call with input: {}]",
+                tc.name, elapsed_secs, input
+            ),
+            false,
+        );
+    }
+
+    (
+        format!(
+            "[Tool '{}' interrupted by server reload after {:.1}s]",
+            tc.name, elapsed_secs
+        ),
+        true,
+    )
+}
+=======
+#[path = "tool_handoff.rs"]
+mod tool_handoff;
+pub(super) use tool_handoff::execute_with_background;
+use tool_handoff::{
+    auto_background_allowed, incomplete_turn_stop, reload_interrupted_tool_result,
+    wait_for_tool_handoff,
+};
+#[path = "stream_request_preparation.rs"]
+mod stream_request_preparation;
+>>>>>>> origin/feat/desktop-canvas-journal
 
 /// Called only after automatic continuations have been exhausted.
 fn incomplete_turn_stop(stop_reason: Option<&str>) -> Option<ServerEvent> {
@@ -126,8 +185,18 @@ fn incomplete_turn_stop(stop_reason: Option<&str>) -> Option<ServerEvent> {
 impl Agent {
     pub(super) async fn run_turn_streaming_mpsc(
         &mut self,
-        event_tx: mpsc::UnboundedSender<ServerEvent>,
+        raw_event_tx: mpsc::UnboundedSender<ServerEvent>,
     ) -> Result<()> {
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+        // Holds streamed text back while no attached client is focused. Every
+        // other event flushes it first, and so does dropping this on return.
+        let event_tx =
+            crate::stream_batching::BatchingSender::new(raw_event_tx, self.session.id.clone());
+        let _runtime_activity =
+            crate::runtime_activity::global().try_enter_session(&self.session.id)?;
+>>>>>>> origin/feat/desktop-canvas-journal
         self.ensure_session_lease()?;
         self.set_log_context();
         let usage_turn_id = self.model_usage_turn_id();
@@ -173,6 +242,7 @@ impl Agent {
                     repaired
                 ));
             }
+<<<<<<< HEAD
             // Start provider transport setup before deriving and potentially
             // compacting the request history. This is the first point where the
             // stable request settings are available.
@@ -213,13 +283,54 @@ impl Agent {
                 tools = self.tool_definitions().await;
                 split_prompt = self.build_system_prompt_split(None);
             }
+||||||| 752df77d3
+            // Start provider transport setup before deriving and potentially
+            // compacting the request history. This is the first point where the
+            // stable request settings are available.
+            let mut tools = self.tool_definitions().await;
+            let mut split_prompt = self.build_system_prompt_split(None);
+            self.provider
+                .prewarm(&tools, &split_prompt.static_part)
+                .await;
+            let (messages, compaction_event) = self.messages_for_provider();
+            if let Some(event) = compaction_event {
+                // Reset cache tracker and tool lock on compaction since the message history changes
+                self.cache_tracker.reset();
+                self.locked_tools = None;
+                logging::info(&format!(
+                    "Context compacted ({}{})",
+                    event.trigger,
+                    event
+                        .pre_tokens
+                        .map(|t| format!(" {} tokens", t))
+                        .unwrap_or_default()
+                ));
+                let _ = event_tx.send(ServerEvent::Compaction {
+                    trigger: event.trigger.clone(),
+                    pre_tokens: event.pre_tokens,
+                    post_tokens: event.post_tokens,
+                    tokens_saved: event.tokens_saved,
+                    duration_ms: event.duration_ms,
+                    messages_dropped: event.messages_dropped,
+                    messages_compacted: event.messages_compacted,
+                    summary_chars: event.summary_chars,
+                    active_messages: event.active_messages,
+                });
+                // Compaction clears the tool lock, so rebuild the foreground
+                // request metadata rather than relying on the pre-compaction snapshot.
+                tools = self.tool_definitions().await;
+                split_prompt = self.build_system_prompt_split(None);
+            }
+=======
+            let (tools, split_prompt, messages) = self.prepare_stream_request(&event_tx).await;
+>>>>>>> origin/feat/desktop-canvas-journal
 
             let messages: std::sync::Arc<[Message]> = messages.into();
             // Non-blocking memory: uses pending result from last turn, spawns check for next turn
             let memory_pending = self.build_memory_prompt_nonblocking_shared(
                 std::sync::Arc::clone(&messages),
                 Some(std::sync::Arc::new({
-                    let event_tx = event_tx.clone();
+                    let event_tx = event_tx.raw().clone();
                     move |event| {
                         let _ = event_tx.send(event);
                     }
@@ -311,16 +422,47 @@ impl Agent {
             // model. Compare against this after the stream so we can emit a
             // `ModelChanged` and resync the UI/context-limit.
             let model_at_request_start = provider.model().to_string();
+            let credential_at_request_start = provider.active_resolved_credential();
+            let oauth_account_label_at_request_start = provider.serving_oauth_account_label();
+            let oauth_email_at_request_start =
+                crate::server::provider_oauth_email(provider.as_ref());
             let resume_session_id = self.provider_session_id.clone();
             self.last_status_detail = None;
+<<<<<<< HEAD
+||||||| 752df77d3
+            let _ = event_tx.send(kv_cache_request_event(
+=======
+            // Hash the whole system prompt, not only the static block.
+            // Providers place the dynamic block ahead of the transcript (in
+            // the system param or right after the latest user prompt), so a
+            // change there is a harness-caused miss and must be attributed.
+            let system_signature_text = if split_prompt.dynamic_part.is_empty() {
+                std::borrow::Cow::Borrowed(split_prompt.static_part.as_str())
+            } else {
+                std::borrow::Cow::Owned(format!(
+                    "{}\n\n{}",
+                    split_prompt.static_part, split_prompt.dynamic_part
+                ))
+            };
+>>>>>>> origin/feat/desktop-canvas-journal
             let kv_request = kv_cache_request_event(
                 &cache_signature_messages,
                 &tools,
-                &split_prompt.static_part,
+                &system_signature_text,
                 &ephemeral_signature_messages,
             );
+<<<<<<< HEAD
             self.begin_kv_cache_monitor_request(&kv_request, &model_at_request_start);
             let _ = event_tx.send(kv_request);
+||||||| 752df77d3
+            ));
+=======
+            drop(system_signature_text);
+            self.begin_kv_cache_monitor_request(&kv_request, &model_at_request_start);
+            if let Err(error) = event_tx.send(kv_request) {
+                logging::debug(&format!("KV request event receiver disconnected: {error}"));
+            }
+>>>>>>> origin/feat/desktop-canvas-journal
             // These vectors are only needed to build the cache telemetry event.
             // Explicitly release their deeply cloned transcript strings before
             // waiting for the provider stream.
@@ -328,6 +470,7 @@ impl Agent {
             drop(ephemeral_signature_messages);
             let mut keepalive = stream_keepalive_ticker();
             let mut stream = {
+                provider.set_session_id(&self.session.id);
                 let mut complete_future = std::pin::pin!(provider.complete_split(
                     send_messages,
                     &tools,
@@ -338,7 +481,7 @@ impl Agent {
                 loop {
                     tokio::select! {
                         _ = keepalive.tick() => {
-                            send_stream_keepalive_mpsc(&event_tx);
+                            send_stream_keepalive_mpsc(event_tx.raw());
                         }
                         _ = self.graceful_shutdown.notified() => {
                             logging::info(
@@ -347,9 +490,11 @@ impl Agent {
                             return Ok(());
                         }
                         result = &mut complete_future => {
+                            self.sync_bound_account_route();
                             match result {
                                 Ok(stream) => break stream,
                                 Err(e) => {
+                                    self.record_failed_account_route(&e.to_string());
                                     if self.try_auto_compact_after_context_limit(&e.to_string()) {
                                         context_limit_retries += 1;
                                         if context_limit_retries > Self::MAX_CONTEXT_LIMIT_RETRIES {
@@ -366,17 +511,7 @@ impl Agent {
                                                 Self::MAX_CONTEXT_LIMIT_RETRIES
                                             ));
                                         }
-                                        let _ = event_tx.send(ServerEvent::Compaction {
-                                            trigger: "auto_recovery".to_string(),
-                                            pre_tokens: None,
-                                            post_tokens: None,
-                                            tokens_saved: None,
-                                            duration_ms: None,
-                                            messages_dropped: None,
-                                            messages_compacted: None,
-                                            summary_chars: None,
-                                            active_messages: None,
-                                        });
+                                        let _ = event_tx.send(self.take_recovery_compaction_event());
                                         continue;
                                     }
                                     return Err(e);
@@ -412,7 +547,6 @@ impl Agent {
             );
 
             let mut text_content = String::new();
-            let mut text_wrapped_detected = false;
             // Inline swarm worker output tap: publish a throttled tail of the
             // in-progress assistant text to the bus so a coordinator can render
             // a live inline gallery viewport.
@@ -434,6 +568,7 @@ impl Agent {
             let mut usage_output: Option<u64> = None;
             let mut usage_cache_read: Option<u64> = None;
             let mut usage_cache_creation: Option<u64> = None;
+            let mut usage_recorder = StreamUsageRecorder::new(&self.session.id);
             let mut saw_message_end = false;
             let mut stop_reason: Option<String> = None;
             let mut sdk_tool_results: std::collections::HashMap<String, (String, bool)> =
@@ -458,7 +593,13 @@ impl Agent {
                 jcode_message_types::provider_native::ProviderNativeItems::default();
             let mut provider_native_tracker =
                 jcode_message_types::provider_native::ProviderNativeTracker::default();
+<<<<<<< HEAD
             let mut openai_native_compaction: Option<(String, usize, Option<u64>)> = None;
+||||||| 752df77d3
+            let mut openai_native_compaction: Option<(String, usize, Option<u64>)> = None;
+=======
+            let mut openai_native_compaction: Option<(String, usize, Option<u64>, String)> = None;
+>>>>>>> origin/feat/desktop-canvas-journal
             let mut tool_id_to_name: std::collections::HashMap<String, String> =
                 std::collections::HashMap::new();
 
@@ -468,7 +609,16 @@ impl Agent {
                 let next_event = std::pin::pin!(stream.next());
                 let event = tokio::select! {
                     _ = keepalive.tick() => {
-                        send_stream_keepalive_mpsc(&event_tx);
+                        send_stream_keepalive_mpsc(event_tx.raw());
+                        continue;
+                    }
+                    _ = async {
+                        match event_tx.deadline() {
+                            Some(at) => tokio::time::sleep_until(at).await,
+                            None => std::future::pending::<()>().await,
+                        }
+                    } => {
+                        event_tx.flush();
                         continue;
                     }
                     _ = self.graceful_shutdown.notified() => {
@@ -514,6 +664,7 @@ impl Agent {
                 let event = match event {
                     Ok(event) => event,
                     Err(e) => {
+<<<<<<< HEAD
                         record_partial_stream_usage(
                             &self.session.id,
                             provider.name(),
@@ -525,6 +676,11 @@ impl Agent {
                                 usage_cache_creation,
                             ],
                         );
+||||||| 752df77d3
+=======
+                        self.record_failed_account_route(&e.to_string());
+                        usage_recorder.finish();
+>>>>>>> origin/feat/desktop-canvas-journal
                         let err_str = e.to_string();
                         if self.try_auto_compact_after_context_limit(&err_str) {
                             log_agent_provider_stream_lifecycle(
@@ -560,17 +716,7 @@ impl Agent {
                                 ));
                             }
                             retry_after_compaction = true;
-                            let _ = event_tx.send(ServerEvent::Compaction {
-                                trigger: "auto_recovery".to_string(),
-                                pre_tokens: None,
-                                post_tokens: None,
-                                tokens_saved: None,
-                                duration_ms: None,
-                                messages_dropped: None,
-                                messages_compacted: None,
-                                summary_chars: None,
-                                active_messages: None,
-                            });
+                            let _ = event_tx.send(self.take_recovery_compaction_event());
                             break;
                         }
                         log_agent_provider_stream_lifecycle(
@@ -623,7 +769,7 @@ impl Agent {
                             // identical to a dead connection and the client stall
                             // guard would cancel a healthy stream (issue #451).
                             hidden_activity_last = Instant::now();
-                            send_stream_keepalive_mpsc(&event_tx);
+                            send_stream_keepalive_mpsc(event_tx.raw());
                         }
                         // Always capture reasoning text so it can be persisted as a
                         // history-only trace, regardless of provider replay support.
@@ -639,6 +785,56 @@ impl Agent {
                     }
                     StreamEvent::TextDone => {
                         let _ = event_tx.send(ServerEvent::TextDone);
+                    }
+<<<<<<< HEAD
+                    StreamEvent::ProviderNative { provider, item } => {
+                        if reasoning_open {
+                            reasoning_open = false;
+                            let _ = event_tx.send(ServerEvent::ReasoningDone {
+                                duration_secs: None,
+                            });
+                        }
+                        // Render as a regular tool row: start, input, exec, done.
+                        use jcode_message_types::provider_native::ProviderNativeToolEvent;
+                        let already_open =
+                            jcode_message_types::provider_native::provider_native_display(
+                                &provider, &item,
+                            )
+                            .is_some_and(|display| provider_native_tracker.is_started(&display.id));
+                        match provider_native_tracker.observe(&provider, &item) {
+                            Some(ProviderNativeToolEvent::Started { id, name, input }) => {
+                                let _ = event_tx.send(ServerEvent::ToolStart {
+                                    id: id.clone(),
+                                    name: name.clone(),
+                                });
+                                let _ = event_tx.send(ServerEvent::ToolInput {
+                                    id: Some(id.clone()),
+                                    delta: input.to_string(),
+                                });
+                                let _ = event_tx.send(ServerEvent::ToolExec { id, name });
+                            }
+                            Some(ProviderNativeToolEvent::Completed {
+                                id,
+                                name,
+                                input,
+                                output,
+                                is_error,
+                            }) => {
+||||||| 752df77d3
+=======
+                    StreamEvent::TextSuffixReplace { old_text, new_text } => {
+                        if provider_native_items.replace_text_suffix(
+                            &mut text_content,
+                            &old_text,
+                            &new_text,
+                        ) {
+                            if inline_output_tap {
+                                self.inline_tail.set_live(&text_content);
+                                self.publish_inline_tail();
+                            }
+                            let _ = event_tx
+                                .send(ServerEvent::TextSuffixReplace { old_text, new_text });
+                        }
                     }
                     StreamEvent::ProviderNative { provider, item } => {
                         if reasoning_open {
@@ -673,6 +869,17 @@ impl Agent {
                                 output,
                                 is_error,
                             }) => {
+                                if already_open
+                                    && provider == jcode_message_types::provider_native::PROVIDER_NATIVE_OPENAI
+                                {
+                                    // OpenAI only supplies action/query metadata in
+                                    // the final snapshot, after execution started.
+                                    let _ = event_tx.send(ServerEvent::ToolInput {
+                                        id: Some(id.clone()),
+                                        delta: input.to_string(),
+                                    });
+                                }
+>>>>>>> origin/feat/desktop-canvas-journal
                                 if !already_open {
                                     // Result without a start (e.g. OpenAI items
                                     // arrive whole): open the row first.
@@ -724,23 +931,7 @@ impl Agent {
                                 self.publish_inline_tail();
                             }
                         }
-                        if !text_wrapped_detected {
-                            // Scan only the new delta (plus a short overlap for
-                            // markers straddling the boundary) instead of the
-                            // whole accumulated response on every token.
-                            if let Some(marker_idx) =
-                                find_wrap_marker_incremental(&text_content, text.len())
-                            {
-                                text_wrapped_detected = true;
-                                let clean_prefix =
-                                    text_content[..marker_idx].trim_end().to_string();
-                                let _ =
-                                    event_tx.send(ServerEvent::TextReplace { text: clean_prefix });
-                            } else {
-                                let _ =
-                                    event_tx.send(ServerEvent::TextDelta { text: text.clone() });
-                            }
-                        }
+                        let _ = event_tx.send(ServerEvent::TextDelta { text: text.clone() });
                         if self.is_graceful_shutdown() {
                             logging::info(
                                 "Graceful shutdown during streaming - checkpointing partial response",
@@ -919,6 +1110,28 @@ impl Agent {
                         if cache_creation_input_tokens.is_some() {
                             usage_cache_creation = cache_creation_input_tokens;
                         }
+                        // Publish observed counters immediately, not only when
+                        // the response finishes. Do not manufacture a missing
+                        // input or output count from context/session totals.
+                        if let (Some(input), Some(output)) = (usage_input, usage_output) {
+                            let _ = event_tx.send(ServerEvent::TokenUsage {
+                                input,
+                                output,
+                                cache_read_input: usage_cache_read,
+                                cache_creation_input: usage_cache_creation,
+                                effective_budget: Some(self.effective_context_budget().await),
+                            });
+                        }
+                        usage_recorder.observe(
+                            provider.name(),
+                            &provider.model(),
+                            [
+                                usage_input,
+                                usage_output,
+                                usage_cache_read,
+                                usage_cache_creation,
+                            ],
+                        );
                         if let Some(input) = usage_input {
                             self.update_compaction_usage_from_stream(
                                 input,
@@ -941,7 +1154,20 @@ impl Agent {
                         self.last_status_detail = Some(detail.clone());
                         let _ = event_tx.send(ServerEvent::StatusDetail { detail });
                     }
+                    StreamEvent::ServiceTier { tier, requested } => {
+                        let _ = event_tx.send(ServerEvent::ServiceTierReported { requested, tier });
+                    }
+                    StreamEvent::ResolvedModel { model } => {
+                        usage_recorder.resolve_model(model);
+                    }
                     StreamEvent::RetryRollback { attempt, max } => {
+                        // Preserve reported usage from the failed attempt, but
+                        // never let its model or counters bleed into the retry.
+                        usage_recorder.finish();
+                        usage_input = None;
+                        usage_output = None;
+                        usage_cache_read = None;
+                        usage_cache_creation = None;
                         // A transient transport fault hit mid-stream after partial
                         // output was already emitted; the provider is replaying the
                         // request from the top. Discard everything accumulated for
@@ -973,7 +1199,6 @@ impl Agent {
                             // discarded partial from the live tail too.
                             self.inline_tail.clear_live();
                         }
-                        text_wrapped_detected = false;
                         tool_calls.clear();
                         current_tool = None;
                         streaming_tools.clear();
@@ -1048,15 +1273,16 @@ impl Agent {
                         }
                     }
                     StreamEvent::Compaction {
+                        trigger,
                         pre_tokens,
                         openai_encrypted_content,
-                        ..
                     } => {
                         if let Some(encrypted_content) = openai_encrypted_content {
                             openai_native_compaction.get_or_insert((
                                 encrypted_content,
                                 self.session.messages.len(),
                                 pre_tokens,
+                                trigger,
                             ));
                         }
                     }
@@ -1076,10 +1302,13 @@ impl Agent {
                             execution_mode: ToolExecutionMode::AgentTurn,
                         };
                         crate::telemetry::record_tool_call();
-                        let tool_result = self
-                            .registry
-                            .execute(&tool_name, ToolCall::normalize_input_to_object(input), ctx)
-                            .await;
+                        let tool_result = super::turn_streaming_mpsc::execute_with_background(
+                            self.registry.clone(),
+                            tool_name.clone(),
+                            ToolCall::normalize_input_to_object(input),
+                            ctx,
+                        )
+                        .await;
                         if tool_result.is_err() {
                             crate::telemetry::record_tool_failure();
                         }
@@ -1088,7 +1317,13 @@ impl Agent {
                             Err(e) => NativeToolResult::error(request_id, e.to_string()),
                         };
                         if let Some(sender) = self.provider.native_result_sender() {
-                            let _ = sender.send(native_result).await;
+                            // The provider can end its stream before the tool completes.
+                            // Keep the completed tool result in history, but expose the delivery failure.
+                            if let Err(error) = sender.send(native_result).await {
+                                logging::warn(&format!(
+                                    "Could not deliver native tool result to provider: {error}"
+                                ));
+                            }
                         }
                     }
                     StreamEvent::UpstreamProvider { provider } => {
@@ -1099,6 +1334,7 @@ impl Agent {
                         message,
                         retry_after_secs,
                     } => {
+<<<<<<< HEAD
                         record_partial_stream_usage(
                             &self.session.id,
                             provider.name(),
@@ -1110,6 +1346,10 @@ impl Agent {
                                 usage_cache_creation,
                             ],
                         );
+||||||| 752df77d3
+=======
+                        usage_recorder.finish();
+>>>>>>> origin/feat/desktop-canvas-journal
                         if self.try_auto_compact_after_context_limit(&message) {
                             log_agent_provider_stream_lifecycle(
                                 logging::LogLevel::Warn,
@@ -1144,17 +1384,7 @@ impl Agent {
                                 ));
                             }
                             retry_after_compaction = true;
-                            let _ = event_tx.send(ServerEvent::Compaction {
-                                trigger: "auto_recovery".to_string(),
-                                pre_tokens: None,
-                                post_tokens: None,
-                                tokens_saved: None,
-                                duration_ms: None,
-                                messages_dropped: None,
-                                messages_compacted: None,
-                                summary_chars: None,
-                                active_messages: None,
-                            });
+                            let _ = event_tx.send(self.take_recovery_compaction_event());
                             break;
                         }
                         log_agent_provider_stream_lifecycle(
@@ -1178,6 +1408,9 @@ impl Agent {
                 }
             }
 
+            // The stream is over, so no timer will flush what is still held.
+            event_tx.flush();
+            usage_recorder.finish();
             if retry_after_compaction {
                 log_agent_provider_stream_lifecycle(
                     logging::LogLevel::Info,
@@ -1251,6 +1484,16 @@ impl Agent {
                     )
                     .saturating_add(output);
                 crate::session_metrics::record_token_usage(&self.session.id, total, output);
+                if usage_input.is_some() {
+                    crate::session_telemetry::save_context(
+                        &self.session,
+                        total.saturating_sub(output),
+                        Some(self.effective_context_budget().await),
+                        self.provider.name(),
+                        self.provider.active_resolved_credential(),
+                        self.provider.serving_oauth_account_label(),
+                    );
+                }
             }
 
             if usage_input.is_some()
@@ -1263,7 +1506,20 @@ impl Agent {
                     output: usage_output.unwrap_or(0),
                     cache_read_input: usage_cache_read,
                     cache_creation_input: usage_cache_creation,
+                    effective_budget: Some(self.effective_context_budget().await),
                 });
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+                // Native compaction is applied and announced below, after
+                // usage. Attribute this response's cache refresh now using
+                // evidence from the completed stream, not the later event or
+                // a heuristic based on a smaller prompt. RetryRollback clears
+                // this item, so discarded attempts cannot explain a real miss.
+                if openai_native_compaction.is_some() {
+                    self.kv_cache_monitor.note_provider_compaction();
+                }
+>>>>>>> origin/feat/desktop-canvas-journal
                 if let Some(miss) = self.finish_kv_cache_monitor_request(
                     usage_input.unwrap_or(0),
                     usage_cache_read,
@@ -1290,7 +1546,6 @@ impl Agent {
             // context budget all reflect the model that actually served.
             let model_after_stream = self.provider.model();
             if model_after_stream != model_at_request_start {
-                let provider_name = self.provider.display_name();
                 logging::warn(&format!(
                     "Provider switched model mid-request: '{}' -> '{}' (resyncing session/UI)",
                     model_at_request_start, model_after_stream
@@ -1302,12 +1557,31 @@ impl Agent {
                     },
                 );
                 self.persist_session_best_effort("model fallback");
+            }
+            // Refresh authoritative credential identity after every upstream
+            // request, including auto credential resolution and OAuth failover.
+            let oauth_email_after_stream =
+                crate::server::provider_oauth_email(self.provider.as_ref());
+            let credential_after_stream = self.provider.active_resolved_credential();
+            let oauth_account_label_after_stream = self.provider.serving_oauth_account_label();
+            if model_after_stream != model_at_request_start
+                || credential_after_stream != credential_at_request_start
+                || oauth_email_after_stream != oauth_email_at_request_start
+                || oauth_account_label_after_stream != oauth_account_label_at_request_start
+            {
                 let _ = event_tx.send(ServerEvent::ModelChanged {
                     id: 0,
                     model: model_after_stream,
+<<<<<<< HEAD
                     provider_name: Some(provider_name),
+||||||| 752df77d3
+                    provider_name: Some(provider_name),
+=======
+                    provider_name: Some(self.provider.display_name()),
+>>>>>>> origin/feat/desktop-canvas-journal
                     context_window: Some(self.provider.context_window() as u64),
                     error: None,
+<<<<<<< HEAD
                     resolved_credential: self.provider.active_resolved_credential(),
                     reasoning_effort: self.provider.reasoning_effort(),
                 });
@@ -1336,6 +1610,38 @@ impl Agent {
                 let _ = event_tx.send(ServerEvent::ToolExec {
                     id: tc.id.clone(),
                     name: tc.name.clone(),
+||||||| 752df77d3
+                });
+            }
+
+            let had_tool_calls_before = !tool_calls.is_empty();
+            self.recover_text_wrapped_tool_call(&mut text_content, &mut tool_calls);
+
+            if !had_tool_calls_before
+                && !tool_calls.is_empty()
+                && let Some(tc) = tool_calls.last()
+                && tc.id.starts_with("fallback_text_call_")
+            {
+                let _ = event_tx.send(ServerEvent::TextReplace {
+                    text: text_content.clone(),
+                });
+                let _ = event_tx.send(ServerEvent::ToolStart {
+                    id: tc.id.clone(),
+                    name: tc.name.clone(),
+                });
+                tool_id_to_name.insert(tc.id.clone(), tc.name.clone());
+                let _ = event_tx.send(ServerEvent::ToolInput {
+                    delta: tc.input.to_string(),
+                });
+                let _ = event_tx.send(ServerEvent::ToolExec {
+                    id: tc.id.clone(),
+                    name: tc.name.clone(),
+=======
+                    resolved_credential: credential_after_stream,
+                    provider_oauth_email: oauth_email_after_stream,
+                    provider_oauth_account_label: oauth_account_label_after_stream,
+                    reasoning_effort: self.provider.reasoning_effort(),
+>>>>>>> origin/feat/desktop-canvas-journal
                 });
             }
 
@@ -1386,10 +1692,11 @@ impl Agent {
                 None
             };
 
-            if let Some((encrypted_content, compacted_count, native_pre_tokens)) =
+            if let Some((encrypted_content, compacted_count, native_pre_tokens, native_trigger)) =
                 openai_native_compaction.take()
             {
-                self.apply_openai_native_compaction(encrypted_content, compacted_count)?;
+                let (estimated_pre_tokens, estimated_post_tokens) =
+                    self.apply_openai_native_compaction(encrypted_content, compacted_count)?;
                 // Native OpenAI compaction is applied after the provider stream,
                 // so `messages_for_provider()` did not have an event to emit at
                 // the top of this iteration. Notify clients now, before any
@@ -1397,14 +1704,18 @@ impl Agent {
                 // The FIFO event ordering lets the TUI invalidate its old
                 // append-only baseline before seeing the compacted signature.
                 //
-                // Only a provider-supplied pre-compaction count is trustworthy
-                // here. The response's own input usage is not the pre-compaction
-                // context size, so omit the value rather than mislabel it (#1178).
+                // Prefer a provider-supplied pre-compaction count. Otherwise use
+                // jcode's own context estimate, never the response's input usage,
+                // which is not the pre-compaction context size (#1178).
+                let pre_tokens = native_pre_tokens.or(estimated_pre_tokens);
+                let post_tokens = estimated_post_tokens;
                 let _ = event_tx.send(ServerEvent::Compaction {
-                    trigger: "openai_native".to_string(),
-                    pre_tokens: native_pre_tokens,
-                    post_tokens: None,
-                    tokens_saved: None,
+                    trigger: native_trigger,
+                    pre_tokens,
+                    post_tokens,
+                    tokens_saved: pre_tokens
+                        .zip(post_tokens)
+                        .map(|(pre, post)| pre.saturating_sub(post)),
                     duration_ms: None,
                     messages_dropped: None,
                     messages_compacted: Some(compacted_count),
@@ -1678,26 +1989,34 @@ impl Agent {
                 }
                 let tool_start = Instant::now();
 
-                // Spawn tool in its own task so we can detach it to background on Alt+B
+                // Spawn independently so automatic and Alt+B handoffs keep it running.
                 let registry_clone = self.registry.clone();
                 let tool_name_for_spawn = tc.name.clone();
                 let tool_input_for_spawn = tc.input.clone();
-                let tool_handle = tokio::spawn(async move {
-                    registry_clone
-                        .execute(&tool_name_for_spawn, tool_input_for_spawn, ctx)
-                        .await
-                });
+                let tool_handle =
+                    crate::runtime_activity::spawn_session(&self.session.id, async move {
+                        registry_clone
+                            .execute(&tool_name_for_spawn, tool_input_for_spawn, ctx)
+                            .await
+                    })
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("Session transfer in progress; tool not accepted")
+                    })?;
 
                 // Reset background signal before waiting
                 self.background_tool_signal.reset();
 
-                // Wait for tool completion OR background signal from user (Alt+B)
-                // OR graceful shutdown signal from server reload
+                // All tools share the same default foreground budget, including
+                // tools without their own background execution support.
                 let bg_signal = self.background_tool_signal.clone();
                 let shutdown_signal = self.graceful_shutdown.clone();
+                let foreground_budget = tool_handoff::foreground_budget();
                 let allow_reload_handoff = tc.name == "bash";
                 let tool_result;
+                let mut automatic_background = false;
                 let mut tool_handle = tool_handle;
+                let running_tool_guard =
+                    crate::running_tool_registry::register(self.session_id(), &tc.id, &tc.name);
                 tokio::select! {
                     biased;
                     res = &mut tool_handle => {
@@ -1706,12 +2025,8 @@ impl Agent {
                             Err(e) => Err(anyhow::anyhow!("Tool task panicked: {}", e)),
                         });
                     }
-                    _ = async {
-                        tokio::select! {
-                            _ = bg_signal.notified() => {}
-                            _ = shutdown_signal.notified() => {}
-                        }
-                    } => {
+                    automatic = wait_for_tool_handoff(&bg_signal, &shutdown_signal, auto_background_allowed(&tc.name, &tc.input), foreground_budget) => {
+                        automatic_background = automatic;
                         if self.is_graceful_shutdown() && allow_reload_handoff {
                             tool_result = match tokio::time::timeout(
                                 Duration::from_millis(750),
@@ -1730,6 +2045,7 @@ impl Agent {
                         }
                     }
                 };
+                drop(running_tool_guard);
 
                 self.unlock_tools_if_needed(&tc.name);
                 let tool_elapsed = tool_start.elapsed();
@@ -1854,7 +2170,7 @@ impl Agent {
                     self.session.save()?;
                     return Ok(());
                 } else {
-                    // User pressed Alt+B — move tool to background
+                    // Foreground budget expired or user pressed Alt+B.
                     logging::info(&format!(
                         "Tool '{}' moved to background after {:.1}s",
                         tc.name,
@@ -1862,14 +2178,27 @@ impl Agent {
                     ));
 
                     let bg_info = crate::background::global()
-                        .adopt(&tc.name, &self.session.id, tool_handle)
+                        .adopt_with_options(
+                            &tc.name,
+                            tool_handoff::handoff_display_name(&tc.input),
+                            &self.session.id,
+                            true,
+                            false,
+                            tool_handle,
+                        )
                         .await;
 
+                    let reason = if automatic_background {
+                        tool_handoff::automatic_handoff_reason(foreground_budget)
+                    } else {
+                        "by the user".to_string()
+                    };
                     let bg_msg = format!(
-                        "Tool '{}' was moved to background by the user (task_id: {}). \
-                         Use the `bg` tool with action 'wait' to wait for completion/checkpoints, \
-                         or action 'status'/'output' to inspect it.",
-                        tc.name, bg_info.task_id
+                        "Tool '{}' was moved to background {} (task_id: {}).\n\n{}",
+                        tc.name,
+                        reason,
+                        bg_info.task_id,
+                        crate::tool::BACKGROUND_WAIT_GUIDANCE
                     );
 
                     let _ = event_tx.send(ServerEvent::ToolDone {

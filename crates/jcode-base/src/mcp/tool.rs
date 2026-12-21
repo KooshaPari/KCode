@@ -56,7 +56,35 @@ impl Tool for McpTool {
         } else {
             input
         };
+<<<<<<< HEAD
         strip_injected_intent(&mut input, Some(&self.tool_def.input_schema));
+||||||| 752df77d3
+        // `intent` is a jcode-injected display-only parameter (see
+        // ensure_intent_in_schema). Strip it before forwarding unless the
+        // MCP server's own schema declares an `intent` property.
+        let server_declares_intent = self
+            .tool_def
+            .input_schema
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .is_some_and(|p| p.contains_key("intent"));
+        if !server_declares_intent && let Some(object) = input.as_object_mut() {
+            object.remove("intent");
+        }
+=======
+        // `intent` is a jcode-injected display-only parameter (see
+        // ensure_intent_in_schema). Strip it before forwarding unless the
+        // MCP server's own schema declares an `intent` property.
+        let server_declares_intent = self
+            .tool_def
+            .input_schema
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .is_some_and(|p| p.contains_key("intent"));
+        if !server_declares_intent && let Some(object) = input.as_object_mut() {
+            object.remove("intent");
+        }
+>>>>>>> origin/feat/desktop-canvas-journal
         // The escape hatch is jcode's, not the server's: read it, never forward it.
         let accept_large_output = take_accept_large_output(&mut input);
         let manager = self.manager.read().await;
@@ -127,6 +155,7 @@ pub fn take_accept_large_output(input: &mut Value) -> bool {
     }
 }
 
+<<<<<<< HEAD
 /// Remove jcode's injected, display-only `intent` from MCP arguments.
 ///
 /// `intent` is display metadata added by `ensure_intent_in_schema`, never
@@ -144,6 +173,9 @@ pub fn strip_injected_intent(input: &mut Value, input_schema: Option<&Value>) {
     }
 }
 
+||||||| 752df77d3
+=======
+>>>>>>> origin/feat/desktop-canvas-journal
 /// Longest tool name every supported provider accepts (OpenAI caps at 64,
 /// Anthropic at 128).
 const MAX_DISPATCH_NAME_LEN: usize = 64;
@@ -297,7 +329,13 @@ pub fn create_mcp_tools_from_cached_many(
 
 #[cfg(test)]
 mod tests {
+<<<<<<< HEAD
     use super::{dispatch_name, dispatch_names, strip_injected_intent};
+||||||| 752df77d3
+    use super::dispatch_name;
+=======
+    use super::{dispatch_name, dispatch_names};
+>>>>>>> origin/feat/desktop-canvas-journal
     use crate::mcp::protocol::McpToolDef;
     use serde_json::json;
 
@@ -393,6 +431,7 @@ mod tests {
     }
 
     #[test]
+<<<<<<< HEAD
     fn injected_intent_is_stripped_unless_the_server_declares_it() {
         let strict = json!({"type": "object", "properties": {}});
         let mut args = json!({"intent": "why", "path": "a"});
@@ -415,6 +454,9 @@ mod tests {
     }
 
     #[test]
+||||||| 752df77d3
+=======
+>>>>>>> origin/feat/desktop-canvas-journal
     fn colliding_dispatch_names_are_unique_and_stable() {
         let tools = vec![
             (

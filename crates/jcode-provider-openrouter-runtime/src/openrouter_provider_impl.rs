@@ -1,6 +1,21 @@
+use super::opencode_go_responses::model_uses_responses_api;
 use super::openrouter_sse_stream::run_stream_with_retries;
 use super::*;
 use jcode_base::provider::{ModelCatalogRefreshSummary, summarize_model_catalog_refresh};
+
+fn canonical_input_parts(request: &Value) -> (&[Value], Option<&Value>, Option<&Value>, usize) {
+    let items = request
+        .get("messages")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let system = items
+        .first()
+        .filter(|message| message.get("role").and_then(Value::as_str) == Some("system"));
+    let tools = request.get("tools");
+    let count = tools.and_then(Value::as_array).map(Vec::len).unwrap_or(0);
+    (items, system, tools, count)
+}
 
 #[async_trait]
 impl Provider for OpenRouterProvider {
@@ -41,7 +56,17 @@ impl Provider for OpenRouterProvider {
         system: &str,
         _resume_session_id: Option<&str>,
     ) -> Result<EventStream> {
+        if self.profile_id.as_deref() == Some("muse-subscription") {
+            jcode_base::auth::muse::ensure_enabled()?;
+            let client = jcode_base::auth::muse::http_client()?;
+            jcode_base::auth::muse::refresh_if_needed(&client).await?;
+        }
+        if self.builtin_azure {
+            return self.complete_azure_responses(messages, tools, system).await;
+        }
         let model = self.model.read().await.clone();
+        let responses_api =
+            model_uses_responses_api(&self.api_base, self.profile_id.as_deref(), &model);
         let reasoning_effort = self.reasoning_effort();
         let thinking_override = Self::thinking_override();
         // Moonshot's dedicated Kimi coding endpoint enables thinking server-side
@@ -217,21 +242,31 @@ impl Provider for OpenRouterProvider {
             }
         }
 
-        let message_items = request
-            .get("messages")
-            .and_then(|value| value.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let tools_value = request.get("tools").cloned();
-        let system_value = message_items
-            .first()
-            .filter(|message| message.get("role").and_then(|role| role.as_str()) == Some("system"))
-            .cloned();
-        let tool_count = tools_value
-            .as_ref()
-            .and_then(|value| value.as_array())
-            .map(|tools| tools.len())
-            .unwrap_or(0);
+        // OpenCode Go exposes a small model-specific subset through the
+        // Responses API. Build that protocol after the generic chat request so
+        // provider-only fields cannot leak into `/responses`; configured extra
+        // body fields remain an intentional escape hatch and are merged last.
+        if responses_api {
+            request = super::opencode_go_responses::build_request(
+                &effective_messages,
+                tools,
+                system,
+                &model,
+                reasoning_effort.as_deref(),
+                self.max_tokens,
+                jcode_provider_openrouter::request::sanitize_tool_parameters_schema,
+            );
+            if let Some(extra) = self.extra_body.as_ref()
+                && let Some(request_obj) = request.as_object_mut()
+            {
+                for (key, value) in extra {
+                    request_obj.insert(key.clone(), value.clone());
+                }
+            }
+        }
+
+        let (message_items, system_value, tools_value, tool_count) =
+            canonical_input_parts(&request);
         jcode_provider_core::fingerprint::log_provider_canonical_input(
             if self.supports_provider_features {
                 "openrouter"
@@ -239,11 +274,15 @@ impl Provider for OpenRouterProvider {
                 "openai-compatible"
             },
             &model,
-            "chat_completions",
+            if responses_api {
+                "responses"
+            } else {
+                "chat_completions"
+            },
             &request,
-            &message_items,
-            system_value.as_ref(),
-            tools_value.as_ref(),
+            message_items,
+            system_value,
+            tools_value,
             Some(tool_count),
             &[
                 ("cache_supported", cache_supported.to_string()),
@@ -286,9 +325,11 @@ impl Provider for OpenRouterProvider {
                 send_openrouter_headers,
                 conversation_id,
                 request_for_retries,
+                false,
                 tx,
                 provider_pin,
                 model_for_stream,
+                responses_api,
             )
             .await;
         });
@@ -415,7 +456,8 @@ impl Provider for OpenRouterProvider {
             self.clear_pin_if_model_changed(&model_id, true);
         }
 
-        if Self::profile_supports_openai_reasoning_effort(self.profile_id.as_deref())
+        if (self.builtin_azure
+            || Self::profile_supports_openai_reasoning_effort(self.profile_id.as_deref()))
             || self
                 .model_reasoning_config()
                 .and_then(|config| config.1.as_ref())
@@ -802,6 +844,7 @@ impl Provider for OpenRouterProvider {
             supports_provider_features: self.supports_provider_features,
             supports_model_catalog: self.supports_model_catalog,
             profile_id: self.profile_id.clone(),
+            builtin_azure: self.builtin_azure,
             reasoning_effort_support: self.reasoning_effort_support,
             disable_reasoning_heuristics: self.disable_reasoning_heuristics,
             static_reasoning_config: self.static_reasoning_config.clone(),
@@ -835,6 +878,94 @@ impl Provider for OpenRouterProvider {
 }
 
 impl OpenRouterProvider {
+    async fn complete_azure_responses(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDefinition],
+        system: &str,
+    ) -> Result<EventStream> {
+        use jcode_provider_openai::request::{
+            build_responses_input, build_tools, downgrade_web_search_calls, insert_additional_tools,
+        };
+
+        let model = self.model.read().await.clone();
+        let mut input = build_responses_input(messages);
+        insert_additional_tools(&mut input, messages, tools);
+        downgrade_web_search_calls(&mut input);
+        let api_tools = build_tools(tools);
+        let mut request = serde_json::json!({
+            "model": model,
+            "instructions": system,
+            "input": input,
+            "tools": api_tools,
+            "stream": true,
+            "store": false,
+            "include": ["reasoning.encrypted_content"],
+        });
+        if !api_tools.is_empty() {
+            request["tool_choice"] = serde_json::json!("auto");
+        }
+        if let Some(max_tokens) = self.max_tokens {
+            request["max_output_tokens"] = serde_json::json!(max_tokens);
+        }
+        if let Some(effort) = self.reasoning_effort() {
+            let effort =
+                jcode_base::prompt::swarm_root_reasoning_effort(&effort).unwrap_or(effort.as_str());
+            request["reasoning"] = serde_json::json!({"effort": effort});
+        }
+        if let Some(extra) = self.extra_body.as_ref()
+            && let Some(request_obj) = request.as_object_mut()
+        {
+            for (key, value) in extra {
+                request_obj.insert(key.clone(), value.clone());
+            }
+        }
+
+        jcode_provider_core::fingerprint::log_provider_canonical_input(
+            "azure-openai",
+            &model,
+            "openai_responses_full",
+            &request,
+            &input,
+            request.get("instructions"),
+            request.get("tools"),
+            Some(api_tools.len()),
+            &[],
+        );
+        let auth = (self.auth)()?;
+        let (tx, rx) = mpsc::channel::<Result<StreamEvent>>(100);
+        let client = self.client.clone();
+        let api_base = self.api_base.clone();
+        let conversation_id = self.conversation_id.clone();
+        let provider_pin = Arc::clone(&self.provider_pin);
+        tokio::spawn(async move {
+            if tx
+                .send(Ok(StreamEvent::ConnectionType {
+                    connection: "https/sse".to_string(),
+                }))
+                .await
+                .is_err()
+            {
+                return;
+            }
+            run_stream_with_retries(
+                client,
+                api_base,
+                auth,
+                false,
+                conversation_id,
+                request,
+                true,
+                tx,
+                provider_pin,
+                model,
+                false,
+            )
+            .await;
+        });
+        Ok(Box::pin(ReceiverStream::new(rx)))
+    }
+
     /// The disk-cache namespace this provider's *foreground* catalog reads and
     /// writes should use.
     ///
@@ -848,7 +979,7 @@ impl OpenRouterProvider {
     /// Standard/direct OpenRouter and built-in profiles keep the existing
     /// env-var-driven `cache_path()` semantics.
     pub(crate) fn foreground_cache_namespace(&self) -> Option<String> {
-        self.is_user_named_profile()
+        (self.is_user_named_profile() || self.profile_id.as_deref() == Some("grok-build"))
             .then(|| self.profile_id.clone())
             .flatten()
     }
@@ -882,6 +1013,9 @@ impl OpenRouterProvider {
         let Some(id) = self.profile_id.as_deref() else {
             return false;
         };
+        if self.builtin_azure {
+            return false;
+        }
         match jcode_base::provider_catalog::openai_compatible_profile_by_id(id) {
             // A `[providers.<name>]` block that shadows a built-in profile name
             // but points somewhere else is still a user-declared endpoint, so
@@ -955,3 +1089,7 @@ fn declares_image_input(model: &jcode_provider_openrouter::ModelInfo) -> bool {
         .iter()
         .any(|modality| modality.eq_ignore_ascii_case("image"))
 }
+
+#[cfg(test)]
+#[path = "openrouter_canonical_input_tests.rs"]
+mod canonical_input_tests;

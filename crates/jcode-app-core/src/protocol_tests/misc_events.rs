@@ -200,6 +200,13 @@ fn test_subscribe_request_roundtrip_preserves_session_takeover_flags() -> Result
     let req = Request::Subscribe {
         system_prompt: None,
         supports_pdf_panels: false,
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+        supports_user_response: false,
+        supports_server_failover: false,
+        supports_turn_identity: false,
+>>>>>>> origin/feat/desktop-canvas-journal
         id: 89,
         working_dir: Some("/tmp/project".to_string()),
         selfdev: Some(true),
@@ -217,6 +224,13 @@ fn test_subscribe_request_roundtrip_preserves_session_takeover_flags() -> Result
     let Request::Subscribe {
         system_prompt: _,
         supports_pdf_panels: _,
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+        supports_user_response: _,
+        supports_server_failover: _,
+        supports_turn_identity: _,
+>>>>>>> origin/feat/desktop-canvas-journal
         id,
         working_dir,
         selfdev,
@@ -254,6 +268,13 @@ fn test_subscribe_request_defaults_optional_flags() -> Result<()> {
     let Request::Subscribe {
         system_prompt: _,
         supports_pdf_panels: _,
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+        supports_user_response: _,
+        supports_server_failover: _,
+        supports_turn_identity: _,
+>>>>>>> origin/feat/desktop-canvas-journal
         id,
         working_dir,
         selfdev,
@@ -348,7 +369,21 @@ fn test_native_ssh_pong_capability_is_backward_compatible() -> Result<()> {
             ..
         }
     ));
+<<<<<<< HEAD
     let modern = ServerEvent::pong_without_identity(7, Some(1), vec!["session_tools".into()]);
+||||||| 752df77d3
+    let modern = ServerEvent::Pong {
+        id: 7,
+        native_ssh_protocol: Some(1),
+    };
+=======
+    let modern = ServerEvent::Pong {
+        id: 7,
+        native_ssh_protocol: Some(1),
+        capabilities: vec!["session_tools".into()],
+        user_connected_session_ids: None,
+    };
+>>>>>>> origin/feat/desktop-canvas-journal
     let json = serde_json::to_value(&modern)?;
     assert_eq!(json["native_ssh_protocol"], 1);
     assert!(matches!(

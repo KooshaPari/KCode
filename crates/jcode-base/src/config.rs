@@ -4,6 +4,7 @@
 //! Environment variables override config file settings.
 
 pub use jcode_config_types::{
+<<<<<<< HEAD
     AgentMode, AgentsConfig, AmbientConfig, AuthConfig, AutoJudgeConfig, AutoReviewConfig,
     CompactionConfig, CompactionMode, CrossProviderFailoverMode, DiagramDisplayMode,
     DiagramPanePosition, DiffDisplayMode, DisplayConfig, FeatureConfig, GatewayConfig,
@@ -13,6 +14,27 @@ pub use jcode_config_types::{
     PowerConfig, ProviderConfig, ReasoningDisplayMode, SafetyConfig, SessionPickerResumeAction,
     SponsorsConfig, SwarmSpawnMode, SwarmStripLayout, TerminalConfig, UpdateChannel,
     WebSearchConfig, WebSearchEngine,
+||||||| 752df77d3
+    AgentsConfig, AmbientConfig, AuthConfig, AutoJudgeConfig, AutoReviewConfig, CompactionConfig,
+    CompactionMode, CrossProviderFailoverMode, DiagramDisplayMode, DiagramPanePosition,
+    DiffDisplayMode, DisplayConfig, FeatureConfig, GatewayConfig, HookCommands, HooksConfig,
+    KeybindingsConfig, LatexRenderingMode, LaunchHotkeyEntry, LaunchHotkeysConfig,
+    MarkdownSpacingMode, NamedProviderAuth, NamedProviderConfig, NamedProviderModelConfig,
+    NamedProviderType, NativeScrollbarConfig, NotificationsConfig, OverscrollStatusMode,
+    PowerConfig, ProviderConfig, ReasoningDisplayMode, SafetyConfig, SessionPickerResumeAction,
+    SponsorsConfig, SwarmSpawnMode, SwarmStripLayout, TerminalConfig, UpdateChannel,
+    WebSearchConfig, WebSearchEngine,
+=======
+    AgentsConfig, AmbientConfig, AuthConfig, AutoJudgeConfig, AutoReviewConfig, CompactionConfig,
+    CompactionMode, CrossProviderFailoverMode, CustomWebSearchConfig, CustomWebSearchMethod,
+    DiagramDisplayMode, DiagramPanePosition, DiffDisplayMode, DisplayConfig, FeatureConfig,
+    GatewayConfig, HookCommands, HooksConfig, KeybindingsConfig, LatexRenderingMode,
+    LaunchHotkeyEntry, LaunchHotkeysConfig, MarkdownSpacingMode, MenubarConfig, NamedProviderAuth,
+    NamedProviderConfig, NamedProviderModelConfig, NamedProviderType, NativeScrollbarConfig,
+    NotificationsConfig, PowerConfig, ProviderConfig, ReasoningDisplayMode, ResumeOpenElsewhere,
+    ResumeTimeMode, SafetyConfig, SessionConfig, SessionPickerResumeAction, SponsorsConfig,
+    SwarmSpawnMode, TerminalConfig, UpdateChannel, WebSearchConfig, WebSearchEngine,
+>>>>>>> origin/feat/desktop-canvas-journal
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -27,8 +49,103 @@ const CONFIG_CACHE_CHECK_INTERVAL: Duration = if cfg!(test) {
     Duration::from_millis(500)
 };
 
+#[cfg(test)]
+#[test]
+fn kagi_websearch_documented_config_parses() {
+    let docs = include_str!("../../../docs/kagi-web-search.md");
+    let example = docs
+        .split("```toml\n")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .next()
+        .unwrap();
+    let config: Config = toml::from_str(example).unwrap();
+    assert_eq!(config.websearch.engine, WebSearchEngine::Kagi);
+    assert!(!config.websearch.native_enabled());
+    assert!(config.websearch.fallback_engines.is_empty());
+    assert_eq!(config.websearch.kagi_api_key_env, "KAGI_API_KEY");
+    let encoded = toml::to_string(&config.websearch).unwrap();
+    let decoded: WebSearchConfig = toml::from_str(&encoded).unwrap();
+    assert_eq!(decoded.engine, WebSearchEngine::Kagi);
+    assert_eq!(decoded.kagi_api_key_env, "KAGI_API_KEY");
+}
+
+#[cfg(test)]
+#[test]
+fn custom_websearch_config_toml_roundtrip() {
+    let input = r#"
+engine = "custom"
+prefer_native = false
+fallback_engines = []
+[custom]
+endpoint = "https://search.example.test/api"
+method = "POST"
+query_param = "search"
+count_param = "limit"
+params = { format = "json" }
+body = { options = { safe = true } }
+headers = { Accept = "application/json" }
+header_env = { Authorization = "SEARCH_AUTH" }
+results_pointer = "/data/hits"
+title_pointer = "/name"
+url_pointer = "/link"
+snippet_pointer = "/summary"
+"#;
+    let config: WebSearchConfig = toml::from_str(input).unwrap();
+    assert_eq!(config.engine, WebSearchEngine::Custom);
+    assert!(!config.native_enabled());
+    assert_eq!(
+        WebSearchEngine::parse("custom"),
+        Some(WebSearchEngine::Custom)
+    );
+    assert!(WebSearchEngine::Custom.is_local());
+    assert_eq!(WebSearchEngine::Custom.as_str(), "custom");
+    let encoded = toml::to_string(&config).unwrap();
+    let decoded: WebSearchConfig = toml::from_str(&encoded).unwrap();
+    assert_eq!(
+        serde_json::to_value(config).unwrap(),
+        serde_json::to_value(decoded).unwrap()
+    );
+    let no_count: CustomWebSearchConfig =
+        toml::from_str("endpoint = 'https://example.test'").unwrap();
+    assert!(no_count.count_param.is_none());
+    assert_eq!(no_count.method, CustomWebSearchMethod::Get);
+    assert!(WebSearchConfig::default().custom.is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn agents_jev_models_parse_and_default_unset() {
+    let config: AgentsConfig = toml::from_str(
+        r#"
+memory_jev_model = "typesafe/jev-1.14"
+browser_jev_model = "typesafe/jev-1.14"
+voice_jev_model = "typesafe/jev-1.14"
+"#,
+    )
+    .unwrap();
+    assert_eq!(
+        config.memory_jev_model.as_deref(),
+        Some("typesafe/jev-1.14")
+    );
+    assert_eq!(
+        config.browser_jev_model.as_deref(),
+        Some("typesafe/jev-1.14")
+    );
+    assert_eq!(config.voice_jev_model.as_deref(), Some("typesafe/jev-1.14"));
+    let defaults = AgentsConfig::default();
+    assert!(defaults.memory_jev_model.is_none());
+    assert!(defaults.browser_jev_model.is_none());
+    assert!(defaults.voice_jev_model.is_none());
+}
+
 const CONFIG_ENV_KEYS: &[&str] = &[
+    "JCODE_HIBERNATION_IDLE_SECS",
+    "JCODE_HIBERNATION_MODE",
+    "JCODE_REQUEST_COMPRESSION",
     "HOME",
+<<<<<<< HEAD
     "KCODE_ACP_PROFILE",
     "KCODE_ACP_TOOL_PROFILE",
     "KCODE_ACTIVE_SESSIONS_MANAGER",
@@ -208,6 +325,361 @@ const CONFIG_ENV_KEYS: &[&str] = &[
     "KCODE_WORKSPACE_LEFT_KEY",
     "KCODE_WORKSPACE_RIGHT_KEY",
     "KCODE_WORKSPACE_UP_KEY",
+||||||| 752df77d3
+    "JCODE_ACP_PROFILE",
+    "JCODE_ACP_TOOL_PROFILE",
+    "JCODE_ACTIVE_SESSIONS_MANAGER",
+    "JCODE_EXTERNAL_SESSIONS",
+    "JCODE_AMBIENT_ENABLED",
+    "JCODE_AMBIENT_MAX_INTERVAL",
+    "JCODE_AMBIENT_MIN_INTERVAL",
+    "JCODE_AMBIENT_MODEL",
+    "JCODE_AMBIENT_PROACTIVE",
+    "JCODE_AMBIENT_PROVIDER",
+    "JCODE_AMBIENT_VISIBLE",
+    "JCODE_ANIMATION_FPS",
+    "JCODE_AUTO_POKE",
+    "JCODE_AUTOJUDGE_ENABLED",
+    "JCODE_AUTOJUDGE_MODEL",
+    "JCODE_AUTOREVIEW_ENABLED",
+    "JCODE_AUTOREVIEW_MODEL",
+    "JCODE_AUTO_POKE",
+    "JCODE_AUTO_SERVER_RELOAD",
+    "JCODE_CHECK_UPDATES",
+    "JCODE_BING_API_KEY",
+    "JCODE_BING_API_KEY_ENV",
+    "JCODE_BING_MARKET",
+    "JCODE_CENTERED_TOGGLE_KEY",
+    "JCODE_CHAT_NATIVE_SCROLLBAR",
+    "JCODE_COMPACT_NOTIFICATIONS",
+    "JCODE_COPY_BADGE_ALT_LABEL",
+    "JCODE_COPY_SELECTION_TOGGLE_KEY",
+    "JCODE_COPILOT_PREMIUM",
+    "JCODE_CROSS_PROVIDER_FAILOVER",
+    "JCODE_DEBUG_SOCKET",
+    "JCODE_DEFAULT_REASONING_DISPLAY",
+    "JCODE_DICTATION_COMMAND",
+    "JCODE_DICTATION_KEY",
+    "JCODE_DICTATION_MODE",
+    "JCODE_DICTATION_TIMEOUT_SECS",
+    "JCODE_DIFF_LINE_WRAP",
+    "JCODE_DIFF_MODE",
+    "JCODE_DIFF_MODE_CYCLE_KEY",
+    "JCODE_DIAGRAM_PANE_TOGGLE_KEY",
+    "JCODE_DISABLE_BASE_TOOLS",
+    "JCODE_DISABLED_ANIMATIONS",
+    "JCODE_DISABLED_TOOLS",
+    "JCODE_DISCORD_BOT_TOKEN",
+    "JCODE_DISCORD_BOT_USER_ID",
+    "JCODE_DISCORD_CHANNEL_ID",
+    "JCODE_DISCORD_REPLY_ENABLED",
+    "JCODE_DISPLAY_CENTERED",
+    "JCODE_EFFORT_DECREASE_KEY",
+    "JCODE_EFFORT_INCREASE_KEY",
+    "JCODE_EMAIL_REPLY_ENABLED",
+    "JCODE_EMAIL_TO",
+    "JCODE_FOCUS_HOOK",
+    "JCODE_GATEWAY_BIND_ADDR",
+    "JCODE_GATEWAY_ENABLED",
+    "JCODE_GATEWAY_PORT",
+    "JCODE_HOME",
+    "JCODE_HOOK_PRE_TOOL",
+    "JCODE_HOOK_PRE_TOOL_TIMEOUT_MS",
+    "JCODE_HOOK_POST_TOOL",
+    "JCODE_HOOK_SESSION_END",
+    "JCODE_HOOK_SESSION_START",
+    "JCODE_HOOK_TURN_END",
+    "JCODE_HOOK_TURN_START",
+    "JCODE_IDLE_ANIMATION",
+    "JCODE_IMAP_HOST",
+    "JCODE_INFO_WIDGET_TOGGLE_KEY",
+    "JCODE_JADE_RELAY_API_BASE",
+    "JCODE_JADE_RELAY_ENABLED",
+    "JCODE_JADE_RELAY_LAUNCH_ENABLED",
+    "JCODE_JADE_RELAY_LAUNCH_WORKING_DIR",
+    "JCODE_JADE_RELAY_REPLY_ENABLED",
+    "JCODE_JADE_RELAY_SESSION_ID",
+    "JCODE_JADE_RELAY_TOKEN",
+    "JCODE_JADE_RELAY_TOKEN_ID",
+    "JCODE_JADE_RELAY_USER_ID",
+    "JCODE_KV_CACHE_MISS_NOTICES",
+    "JCODE_LATEX_RENDERING",
+    "JCODE_MARKDOWN_SPACING",
+    "JCODE_MEMORY_EMBEDDING_BACKEND",
+    "JCODE_MEMORY_EMBEDDING_BASE_URL",
+    "JCODE_MEMORY_EMBEDDING_DIM",
+    "JCODE_MEMORY_EMBEDDING_MODEL",
+    "JCODE_MEMORY_ENABLED",
+    "JCODE_ENABLE_MERMAID",
+    "JCODE_MEMORY_MODEL",
+    "JCODE_MEMORY_SIDECAR_ENABLED",
+    "JCODE_PERSIST_MEMORY_INJECTIONS",
+    "JCODE_MESSAGE_TIMESTAMPS",
+    "JCODE_MODEL",
+    "JCODE_MODEL_SWITCH_KEY",
+    "JCODE_MODEL_SWITCH_PREV_KEY",
+    "JCODE_MOUSE_CAPTURE",
+    "JCODE_NEW_TERMINAL_KEY",
+    "JCODE_NO_EMOJI",
+    "JCODE_NTFY_SERVER",
+    "JCODE_NTFY_TOPIC",
+    "JCODE_OPENAI_NATIVE_COMPACTION_MODE",
+    "JCODE_OPENAI_NATIVE_COMPACTION_THRESHOLD_TOKENS",
+    "JCODE_OPENAI_REASONING_EFFORT",
+    "JCODE_OPENAI_SERVICE_TIER",
+    "JCODE_OPENAI_TRANSPORT",
+    "JCODE_ANTHROPIC_REASONING_EFFORT",
+    "JCODE_PRESERVE_REASONING_CONTEXT",
+    "JCODE_PERFORMANCE",
+    "JCODE_PIN_IMAGES",
+    "JCODE_PIN_TODOS",
+    "JCODE_PREVENT_SLEEP_WHILE_STREAMING",
+    "JCODE_PROVIDER",
+    "JCODE_PROMPT_ENTRY_ANIMATION",
+    "JCODE_QUEUE_MODE",
+    "JCODE_REASONING_DISPLAY",
+    "JCODE_REDRAW_FPS",
+    "JCODE_SAME_PROVIDER_ACCOUNT_FAILOVER",
+    "JCODE_SCROLL_BOOKMARK_KEY",
+    "JCODE_SCROLL_DOWN_FALLBACK_KEY",
+    "JCODE_SCROLL_DOWN_KEY",
+    "JCODE_SCROLL_PAGE_DOWN_KEY",
+    "JCODE_SCROLL_PAGE_UP_KEY",
+    "JCODE_SCROLL_PROMPT_DOWN_KEY",
+    "JCODE_SCROLL_PROMPT_UP_KEY",
+    "JCODE_SCROLL_UP_FALLBACK_KEY",
+    "JCODE_SCROLL_UP_KEY",
+    "JCODE_SEARXNG_URL",
+    "JCODE_SHOW_AGENTGREP_OUTPUT",
+    "JCODE_SHOW_BASH_OUTPUT",
+    "JCODE_SHOW_DIFFS",
+    "JCODE_SHOW_THINKING",
+    "JCODE_SIDE_PANEL_TOGGLE_KEY",
+    "JCODE_SIDE_PANEL_NATIVE_SCROLLBAR",
+    "JCODE_SMTP_PASSWORD",
+    "JCODE_SPAWN_HOOK",
+    "JCODE_STREAM_IDLE_TIMEOUT_SECS",
+    "JCODE_MAX_RETRIES",
+    "JCODE_MCP_TOOLS",
+    "JCODE_MCP_TOOLS_TOKEN_THRESHOLD",
+    "JCODE_RETRY_BACKOFF_CAP_SECS",
+    "JCODE_SWARM_ENABLED",
+    "JCODE_SWARM_EFFORT",
+    "JCODE_SWARM_MODEL",
+    "JCODE_SWARM_MAX_CONCURRENT_AGENTS",
+    "JCODE_SWARM_SPAWN_MODE",
+    "JCODE_SWARM_STRIP_LAYOUT",
+    "JCODE_TELEGRAM_BOT_TOKEN",
+    "JCODE_TELEGRAM_CHAT_ID",
+    "JCODE_TELEGRAM_REPLY_ENABLED",
+    "JCODE_TOOL_CALL_DETAILS",
+    "JCODE_TOOL_PROFILE",
+    "JCODE_TOOLS",
+    "JCODE_TRUSTED_EXTERNAL_AUTH_SOURCES",
+    "JCODE_TYPING_SCROLL_LOCK_TOGGLE_KEY",
+    "JCODE_UPDATE_CHANNEL",
+    "JCODE_WEBSEARCH_ENGINE",
+    "JCODE_WEBSEARCH_FALLBACK_ENGINES",
+    "JCODE_WORKSPACE_DOWN_KEY",
+    "JCODE_WORKSPACE_LEFT_KEY",
+    "JCODE_WORKSPACE_RIGHT_KEY",
+    "JCODE_WORKSPACE_UP_KEY",
+=======
+    "JCODE_COMMIT_LOG_KEY",
+    "JCODE_RESUME_OPEN_ELSEWHERE",
+    "JCODE_RESUME_PROJECT_SCOPE",
+    "JCODE_RESUME_TIME",
+    "JCODE_BROWSER_HANDOFF",
+    "JCODE_SWARM_STALL_AFTER_SECS",
+    "JCODE_SWARM_STALL_NUDGE",
+    "JCODE_ACP_PROFILE",
+    "JCODE_ACP_TOOL_PROFILE",
+    "JCODE_ACTIVE_SESSIONS_MANAGER",
+    "JCODE_EXTERNAL_SESSIONS",
+    "JCODE_AMBIENT_ENABLED",
+    "JCODE_AMBIENT_MAX_INTERVAL",
+    "JCODE_AMBIENT_MIN_INTERVAL",
+    "JCODE_AMBIENT_MODEL",
+    "JCODE_AMBIENT_PROACTIVE",
+    "JCODE_AMBIENT_PROVIDER",
+    "JCODE_AMBIENT_VISIBLE",
+    "JCODE_ANIMATION_FPS",
+    "JCODE_AUTO_POKE",
+    "JCODE_AUTOJUDGE_ENABLED",
+    "JCODE_AUTOJUDGE_MODEL",
+    "JCODE_AUTOREVIEW_ENABLED",
+    "JCODE_AUTOREVIEW_MODEL",
+    "JCODE_AUTO_POKE",
+    "JCODE_AUTO_SERVER_RELOAD",
+    "JCODE_CHECK_UPDATES",
+    "JCODE_BING_API_KEY",
+    "JCODE_BLOCK_LID_CLOSE",
+    "JCODE_BING_API_KEY_ENV",
+    "JCODE_BING_MARKET",
+    "JCODE_CENTERED_TOGGLE_KEY",
+    "JCODE_CHAT_NATIVE_SCROLLBAR",
+    "JCODE_COMPACT_NOTIFICATIONS",
+    "JCODE_COPY_BADGE_ALT_LABEL",
+    "JCODE_COPY_SELECTION_TOGGLE_KEY",
+    "JCODE_COPILOT_PREMIUM",
+    "JCODE_GEMINI_FORCE_OAUTH",
+    "GOOGLE_CLOUD_PROJECT",
+    "GOOGLE_CLOUD_PROJECT_ID",
+    "JCODE_WAKE_MODE",
+    "JCODE_CROSS_PROVIDER_FAILOVER",
+    "JCODE_DEBUG_SOCKET",
+    "JCODE_DEFAULT_REASONING_DISPLAY",
+    "JCODE_DICTATION_COMMAND",
+    "JCODE_DICTATION_RECORDER",
+    "JCODE_DICTATION_KEY",
+    "JCODE_DICTATION_MODE",
+    "JCODE_DICTATION_TIMEOUT_SECS",
+    "JCODE_DIFF_LINE_WRAP",
+    "JCODE_DIFF_MODE",
+    "JCODE_DIFF_MODE_CYCLE_KEY",
+    "JCODE_DIAGRAM_PANE_TOGGLE_KEY",
+    "JCODE_DIAGRAM_PANE_VISIBILITY_TOGGLE_KEY",
+    "JCODE_DISABLE_BASE_TOOLS",
+    "JCODE_DISABLED_ANIMATIONS",
+    "JCODE_DISABLED_TOOLS",
+    "JCODE_DISCORD_BOT_TOKEN",
+    "JCODE_DISCORD_BOT_USER_ID",
+    "JCODE_DISCORD_CHANNEL_ID",
+    "JCODE_DISCORD_REPLY_ENABLED",
+    "JCODE_DISPLAY_CENTERED",
+    "JCODE_EFFORT_DECREASE_KEY",
+    "JCODE_EFFORT_INCREASE_KEY",
+    "JCODE_SPEED_DECREASE_KEY",
+    "JCODE_SPEED_INCREASE_KEY",
+    "JCODE_EMAIL_REPLY_ENABLED",
+    "JCODE_EMAIL_TO",
+    "JCODE_FOCUS_HOOK",
+    "JCODE_GATEWAY_BIND_ADDR",
+    "JCODE_GATEWAY_ENABLED",
+    "JCODE_GATEWAY_PORT",
+    "JCODE_HOME",
+    "JCODE_HOOK_PRE_TOOL",
+    "JCODE_HOOK_PRE_TOOL_TRANSFORM",
+    "JCODE_HOOK_PRE_TOOL_TRANSFORM_TIMEOUT_MS",
+    "JCODE_HOOK_PRE_TOOL_TIMEOUT_MS",
+    "JCODE_HOOK_POST_TOOL",
+    "JCODE_HOOK_POST_TOOL_FEEDBACK",
+    "JCODE_HOOK_POST_TOOL_FEEDBACK_TIMEOUT_MS",
+    "JCODE_HOOK_SESSION_END",
+    "JCODE_HOOK_SESSION_START",
+    "JCODE_HOOK_TURN_END",
+    "JCODE_HOOK_TURN_START",
+    "JCODE_IDLE_ANIMATION",
+    "JCODE_IMAP_HOST",
+    "JCODE_INFO_WIDGET_TOGGLE_KEY",
+    "JCODE_JADE_RELAY_API_BASE",
+    "JCODE_JADE_RELAY_ENABLED",
+    "JCODE_JADE_RELAY_LAUNCH_ENABLED",
+    "JCODE_JADE_RELAY_LAUNCH_WORKING_DIR",
+    "JCODE_JADE_RELAY_REPLY_ENABLED",
+    "JCODE_JADE_RELAY_SESSION_ID",
+    "JCODE_JADE_RELAY_TOKEN",
+    "JCODE_JADE_RELAY_TOKEN_ID",
+    "JCODE_JADE_RELAY_USER_ID",
+    "JCODE_JARVIS_SPEECH_ENDPOINT",
+    "JCODE_KV_CACHE_MISS_NOTICES",
+    "JCODE_LATEX_RENDERING",
+    "JCODE_MARKDOWN_SPACING",
+    "JCODE_MEMORY_EMBEDDING_BACKEND",
+    "JCODE_MEMORY_EMBEDDING_BASE_URL",
+    "JCODE_MEMORY_EMBEDDING_DIM",
+    "JCODE_MEMORY_EMBEDDING_MODEL",
+    "JCODE_MEMORY_ENABLED",
+    "JCODE_MEMORY_JEV_PROVIDER",
+    "JCODE_BROWSER_JEV_PROVIDER",
+    "JCODE_VOICE_JEV_PROVIDER",
+    "JCODE_LAYA_BASE_URL",
+    "LAYA_BASE_URL",
+    "LAYA_API_KEY",
+    "JCODE_MEMORY_JEV_MODEL",
+    "JCODE_BROWSER_JEV_MODEL",
+    "JCODE_VOICE_JEV_MODEL",
+    "JCODE_ENABLE_MERMAID",
+    "JCODE_MEMORY_MODEL",
+    "JCODE_MEMORY_SIDECAR_ENABLED",
+    "JCODE_PERSIST_MEMORY_INJECTIONS",
+    "JCODE_MESSAGE_TIMESTAMPS",
+    "JCODE_MODEL",
+    "JCODE_MODEL_SWITCH_KEY",
+    "JCODE_MODEL_SWITCH_PREV_KEY",
+    "JCODE_MOUSE_CAPTURE",
+    "JCODE_NEW_TERMINAL_KEY",
+    "JCODE_NO_EMOJI",
+    "JCODE_NTFY_SERVER",
+    "JCODE_NTFY_TOPIC",
+    "JCODE_OPENAI_NATIVE_COMPACTION_MODE",
+    "JCODE_OPENAI_NATIVE_COMPACTION_THRESHOLD_TOKENS",
+    "JCODE_OPENAI_REASONING_EFFORT",
+    "JCODE_OPENAI_SERVICE_TIER",
+    "JCODE_OPENAI_TRANSPORT",
+    "JCODE_ANTHROPIC_REASONING_EFFORT",
+    "JCODE_PRESERVE_REASONING_CONTEXT",
+    "JCODE_PERFORMANCE",
+    "JCODE_PIN_IMAGES",
+    "JCODE_PIN_TODOS",
+    "JCODE_PREVENT_SLEEP_WHILE_STREAMING",
+    "JCODE_PROVIDER",
+    "JCODE_PROMPT_ENTRY_ANIMATION",
+    "JCODE_QUEUE_MODE",
+    "JCODE_REASONING_DISPLAY",
+    "JCODE_REDRAW_FPS",
+    "JCODE_SAME_PROVIDER_ACCOUNT_FAILOVER",
+    "JCODE_SCROLL_BOOKMARK_KEY",
+    "JCODE_SCROLL_DOWN_FALLBACK_KEY",
+    "JCODE_SCROLL_DOWN_KEY",
+    "JCODE_SCROLL_PAGE_DOWN_KEY",
+    "JCODE_SCROLL_PAGE_UP_KEY",
+    "JCODE_SCROLL_PROMPT_DOWN_KEY",
+    "JCODE_SCROLL_PROMPT_UP_KEY",
+    "JCODE_SCROLL_UP_FALLBACK_KEY",
+    "JCODE_SCROLL_UP_KEY",
+    "JCODE_SEARXNG_URL",
+    "JCODE_SHOW_AGENTGREP_OUTPUT",
+    "JCODE_SHOW_BASH_OUTPUT",
+    "JCODE_SHOW_DIFFS",
+    "JCODE_SHOW_THINKING",
+    "JCODE_SIDE_PANEL_TOGGLE_KEY",
+    "JCODE_SIDE_PANEL_NATIVE_SCROLLBAR",
+    "JCODE_SMTP_PASSWORD",
+    "JCODE_SPAWN_HOOK",
+    "JCODE_STREAM_IDLE_TIMEOUT_SECS",
+    "JCODE_MAX_RETRIES",
+    "JCODE_MCP_TOOLS",
+    "JCODE_MCP_TOOLS_TOKEN_THRESHOLD",
+    "JCODE_CODEMODE",
+    "JCODE_RETRY_BACKOFF_CAP_SECS",
+    "JCODE_SWARM_ENABLED",
+    "JCODE_SWARM_EFFORT",
+    "JCODE_SWARM_ROOT_EFFORT",
+    "JCODE_SWARM_MODEL",
+    "JCODE_SWARM_MAX_CONCURRENT_AGENTS",
+    "JCODE_SWARM_SPAWN_MODE",
+    "JCODE_TELEGRAM_BOT_TOKEN",
+    "JCODE_TELEGRAM_CHAT_ID",
+    "JCODE_TELEGRAM_REPLY_ENABLED",
+    "JCODE_TOOL_CALL_DETAILS",
+    "JCODE_TOOL_PROFILE",
+    "JCODE_TOOLS",
+    "JCODE_TRUSTED_EXTERNAL_AUTH_SOURCES",
+    "JCODE_TYPING_SCROLL_LOCK_TOGGLE_KEY",
+    "JCODE_UPDATE_CHANNEL",
+    "JCODE_VOICE_INPUT_KEY",
+    "JCODE_WEBSEARCH_ENGINE",
+    "JCODE_WEBSEARCH_FALLBACK_ENGINES",
+    "JCODE_WEBSEARCH_NATIVE_ALLOWED_DOMAINS",
+    "JCODE_WEBSEARCH_NATIVE_BLOCKED_DOMAINS",
+    "JCODE_WEBSEARCH_NATIVE_MAX_USES",
+    "JCODE_WEBSEARCH_PREFER_NATIVE",
+    "JCODE_WORKSPACE_DOWN_KEY",
+    "JCODE_WORKSPACE_LEFT_KEY",
+    "JCODE_WORKSPACE_RIGHT_KEY",
+    "JCODE_WORKSPACE_UP_KEY",
+>>>>>>> origin/feat/desktop-canvas-journal
     "XDG_CONFIG_HOME",
 ];
 
@@ -291,6 +763,7 @@ pub fn config() -> &'static Config {
     }
 
     let mut reload_reason = None;
+    let mut changed_default_route = None;
     let config = {
         let mut cache = CONFIG_CACHE
             .write()
@@ -311,7 +784,16 @@ pub fn config() -> &'static Config {
                 &cache.fingerprint,
                 &fingerprint,
             ));
-            cache.config = leak_config(Config::load());
+            let next = Config::load();
+            // Direct file edits bypass set_default_model's account-pool sync.
+            // Reconcile only a changed default in the same home, so unrelated
+            // reloads never undo a deliberate pool ordering change.
+            if cache.fingerprint.path == fingerprint.path
+                && cache.config.provider.default_provider != next.provider.default_provider
+            {
+                changed_default_route = next.provider.default_provider.clone();
+            }
+            cache.config = leak_config(next);
             // Loading applies env overrides that can themselves set env vars
             // (e.g. copilot_premium propagates config -> KCODE_COPILOT_PREMIUM).
             // Re-fingerprint after the load so those self-inflicted env changes
@@ -321,6 +803,15 @@ pub fn config() -> &'static Config {
         }
         cache.config
     };
+
+    // Auth lookups may consult config, so do this after releasing CONFIG_CACHE.
+    if let Some(route) = changed_default_route
+        && let Err(error) = crate::auth::account_pool::sync_order_with_default_route(&route)
+    {
+        crate::logging::error(&format!(
+            "Could not sync account order after config edit: {error}"
+        ));
+    }
 
     if let Some(reason) = reload_reason {
         crate::logging::info(&format!("CONFIG_RELOAD {}", reason));
@@ -485,10 +976,47 @@ pub fn on_config_reloaded(listener: fn()) {
         .push(listener);
 }
 
+/// Scoped local resource bridge policy. Zero disables access.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CloudConfig {
+    pub local_access_seconds: u32,
+}
+
+impl Default for CloudConfig {
+    fn default() -> Self {
+        Self {
+            local_access_seconds: 86_400,
+        }
+    }
+}
+
+#[cfg(test)]
+mod cloud_config_tests {
+    use super::*;
+
+    #[test]
+    fn cloud_access_defaults_and_overrides() {
+        let defaults: Config = toml::from_str("").unwrap();
+        assert_eq!(defaults.cloud.local_access_seconds, 86400);
+        for seconds in [0, 900, 172800] {
+            let config: Config =
+                toml::from_str(&format!("[cloud]\nlocal_access_seconds = {seconds}")).unwrap();
+            assert_eq!(config.cloud.local_access_seconds, seconds);
+        }
+        assert!(toml::from_str::<Config>("[cloud]\nlocal_access_seconds = -1").is_err());
+    }
+}
+
 /// Main configuration struct
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Config {
+    /// Local resource access after cloud handoff.
+    pub cloud: CloudConfig,
+    /// Idle session memory hibernation policy.
+    pub session: SessionConfig,
+
     /// Daemon behavior for autonomous wake requests.
     pub server: ServerConfig,
 
@@ -497,6 +1025,9 @@ pub struct Config {
 
     /// External dictation / speech-to-text integration
     pub dictation: DictationConfig,
+
+    /// Experimental voice replies. Models and synthesis services remain external.
+    pub jarvis: JarvisConfig,
 
     /// Display/UI configuration
     pub display: DisplayConfig,
@@ -555,6 +1086,12 @@ pub struct Config {
     /// Power-management configuration (prevent sleep while streaming)
     pub power: PowerConfig,
 
+    /// `jcode companion`: per-login helper for desktop effects.
+    pub companion: CompanionConfig,
+
+    /// macOS menu bar session indicator
+    pub menubar: MenubarConfig,
+
     /// Auto-review configuration
     pub autoreview: AutoReviewConfig,
 
@@ -603,6 +1140,9 @@ impl WakeMode {
 pub struct ServerConfig {
     /// Ownership model for autonomous wake requests.
     pub wake_mode: WakeMode,
+    /// Send mobile push notifications through the Jcode API when an account
+    /// key is available. `None` means enabled; set `false` to opt out.
+    pub mobile_push: Option<bool>,
 }
 
 /// Agent Client Protocol adapter configuration.
@@ -619,7 +1159,7 @@ impl Default for AcpConfig {
     fn default() -> Self {
         Self {
             profile: "standard".to_string(),
-            tool_profile: "acp".to_string(),
+            tool_profile: "full".to_string(),
         }
     }
 }
@@ -630,7 +1170,14 @@ impl Default for AcpConfig {
 pub enum McpToolsMode {
     /// Never change the cached tool list for MCP changes. Providers with
     /// native deferred loading (Claude, OpenAI gpt-5.4+) get MCP tools as
+<<<<<<< HEAD
     /// deferred definitions; others get the fixed `mcp_search`/`mcp_call`
+||||||| 752df77d3
+    /// Expose individual tools until their serialized definitions exceed the
+    /// configured threshold, then use the fixed search/call surface.
+=======
+    /// deferred definitions; others get the fixed `mcp` search/call
+>>>>>>> origin/feat/desktop-canvas-journal
     /// surface, with new tools described in the transcript.
     #[default]
     Auto,
@@ -664,7 +1211,17 @@ impl McpToolsMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolConfig {
-    /// Tool profile: "full" (default), "acp", "minimal"/"lite", or "none".
+    /// Opt into Jev browser handoff. Direct browser actions remain available.
+    pub browser_handoff: bool,
+    /// Foreground time before automatic tool handoff, in milliseconds. Zero disables it.
+    pub auto_background_timeout_ms: u64,
+    /// Tool profile: "full" (default), "minimal"/"lite", or "none".
+    ///
+    /// "acp" is a legacy name for "full". It used to be a nine-tool
+    /// allow-list, which left ACP clients without `todo`, `bg`, `swarm`, web
+    /// search, memory, and skills. The prompt and the auto-background handoff
+    /// still referred to those tools, and because the profile is server-wide,
+    /// TUI sessions attached to an ACP-started daemon were cut down too.
     pub profile: String,
     /// Explicit allow-list. When set, only these tools are exposed.
     /// Use "*" or "all" to expose all tools without an allow-list.
@@ -684,22 +1241,36 @@ pub struct ToolConfig {
         alias = "mcp_tools_auto_threshold_tokens"
     )]
     pub mcp_tools_token_threshold: usize,
+<<<<<<< HEAD
     /// Opt-in Codemode: expose a `codemode` tool that runs model-written
     /// JavaScript in an embedded QuickJS sandbox able to call every other
     /// tool (including MCP tools). Off by default.
+||||||| 752df77d3
+=======
+    /// Codemode: expose a `codemode` tool that runs model-written
+    /// JavaScript in an embedded QuickJS sandbox able to call every other
+    /// tool (including MCP tools). Enabled by default.
+>>>>>>> origin/feat/desktop-canvas-journal
     pub codemode: bool,
 }
 
 impl Default for ToolConfig {
     fn default() -> Self {
         Self {
+            browser_handoff: false,
+            auto_background_timeout_ms: 3_000,
             profile: String::new(),
             enabled: Vec::new(),
             disabled: Vec::new(),
             disable_base_tools: false,
             mcp_tools: McpToolsMode::Auto,
             mcp_tools_token_threshold: 8_000,
+<<<<<<< HEAD
             codemode: false,
+||||||| 752df77d3
+=======
+            codemode: true,
+>>>>>>> origin/feat/desktop-canvas-journal
         }
     }
 }
@@ -757,6 +1328,7 @@ impl ToolConfig {
         } else if self.disable_base_tools || matches!(profile.as_str(), "none" | "off" | "disabled")
         {
             Some(HashSet::new())
+<<<<<<< HEAD
         } else if matches!(profile.as_str(), "acp") {
             Some(
                 [
@@ -775,6 +1347,28 @@ impl ToolConfig {
                 .map(|name| name.to_string())
                 .collect(),
             )
+||||||| 752df77d3
+        } else if matches!(profile.as_str(), "acp") {
+            Some(
+                [
+                    "bash",
+                    "read",
+                    "write",
+                    "edit",
+                    "multiedit",
+                    "apply_patch",
+                    "patch",
+                    "agentgrep",
+                    "ls",
+                    "batch",
+                    "mcp",
+                ]
+                .into_iter()
+                .map(|name| name.to_string())
+                .collect(),
+            )
+=======
+>>>>>>> origin/feat/desktop-canvas-journal
         } else if matches!(profile.as_str(), "minimal" | "lite" | "small") {
             Some(
                 [
@@ -782,7 +1376,12 @@ impl ToolConfig {
                     "read",
                     "write",
                     "edit",
+<<<<<<< HEAD
                     "replace",
+||||||| 752df77d3
+                    "multiedit",
+=======
+>>>>>>> origin/feat/desktop-canvas-journal
                     "apply_patch",
                     "agentgrep",
                     "ls",
@@ -821,6 +1420,120 @@ fn normalize_tool_name(name: &str) -> String {
     jcode_tool_types::resolve_tool_name(trimmed).to_string()
 }
 
+/// `jcode companion` features. Each toggle is read when the companion starts,
+/// except `autostart`, which clients read when they launch.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CompanionConfig {
+    /// Start the companion in the background when a Jcode client launches
+    /// and none is running.
+    pub autostart: bool,
+    /// Copilot-key push-to-talk (Linux). Also needs `[dictation] global_devices`.
+    pub voice: bool,
+    /// Show a live waveform and transcript in the focused Jcode CLI while
+    /// companion push-to-talk records.
+    pub voice_waveform: bool,
+    /// Show desktop notifications for companion voice state.
+    pub voice_notifications: bool,
+    /// Hold the laptop Fn key (Linux, `KEY_FN` on a `global_devices` keyboard)
+    /// to talk to the running always-on Jarvis session from any window.
+    /// Fn shortcuts (Fn+F-keys, Fn+arrows) never record. Off by default.
+    pub jarvis_fn_key: bool,
+    /// With `jarvis_fn_key`, an Fn hold while no always-on Jarvis runs opens
+    /// one in a new terminal, records meanwhile, and sends the words once it
+    /// is ready.
+    pub jarvis_fn_launch: bool,
+    /// Extra flags for a Jarvis opened by `jarvis_fn_launch`, after
+    /// `--jarvis-always-on`, e.g. `["--jarvis-screen"]`.
+    pub jarvis_fn_launch_args: Vec<String>,
+    /// Open URLs and files for the server.
+    pub open: bool,
+    /// Open new terminal windows for the server.
+    pub spawn_terminal: bool,
+    /// Lid-close override while agents work (macOS/Windows).
+    pub lid: bool,
+    /// Hourly browser bridge auto-update.
+    pub browser_updates: bool,
+}
+
+impl Default for CompanionConfig {
+    fn default() -> Self {
+        Self {
+            autostart: true,
+            voice: true,
+            voice_waveform: true,
+            voice_notifications: true,
+            jarvis_fn_key: false,
+            jarvis_fn_launch: true,
+            jarvis_fn_launch_args: Vec::new(),
+            open: true,
+            spawn_terminal: true,
+            lid: true,
+            browser_updates: true,
+        }
+    }
+}
+
+/// Jarvis speech-output configuration. Synthesis services and voice models
+/// remain external to Jcode.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct JarvisConfig {
+    pub speech: JarvisSpeechConfig,
+    pub listening: JarvisListeningConfig,
+}
+
+/// Bounds for the explicitly enabled always-listening client. These settings
+/// do not enable microphone access on their own.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct JarvisListeningConfig {
+    pub max_audio_seconds_per_hour: u64,
+    pub max_classifications_per_hour: u32,
+    pub max_agent_turns_per_hour: u32,
+    pub action_probability: f64,
+    /// Sound played when speech triggers Jarvis. Empty string disables it.
+    pub trigger_sound: String,
+}
+
+impl Default for JarvisListeningConfig {
+    fn default() -> Self {
+        Self {
+            max_audio_seconds_per_hour: 600,
+            max_classifications_per_hour: 120,
+            max_agent_turns_per_hour: 20,
+            action_probability: 0.97,
+            trigger_sound: "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct JarvisSpeechConfig {
+    /// Full OpenAI-compatible POST endpoint returning WAV audio.
+    /// None selects the free local eSpeak placeholder.
+    pub endpoint: Option<String>,
+    pub model: String,
+    pub voice: String,
+    /// Name of an environment variable, never the secret itself.
+    pub api_key_env: Option<String>,
+}
+
+impl Default for JarvisSpeechConfig {
+    fn default() -> Self {
+        Self {
+            endpoint: None,
+            model: "piper-jarvis".into(),
+            voice: "jarvis".into(),
+            api_key_env: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod jarvis_config_tests;
+
 /// External dictation / speech-to-text integration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -841,6 +1554,17 @@ pub struct DictationConfig {
     /// microphone and prints raw mono 16 kHz s16le PCM to stdout. Empty means
     /// auto-detect (pw-record, parecord, arecord, rec, ffmpeg).
     pub recorder: String,
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+    /// Keyboards `jcode companion` watches for Copilot-key push-to-talk
+    /// (Linux evdev nodes, preferably stable `/dev/input/by-id/...` paths).
+    /// Empty disables the companion's global voice listener.
+    pub global_devices: Vec<std::path::PathBuf>,
+    /// Show live voice input (waveform and streaming transcript) inside the
+    /// input box. False puts it in the status line instead.
+    pub composer_preview: bool,
+>>>>>>> origin/feat/desktop-canvas-journal
 }
 
 impl Default for DictationConfig {
@@ -852,6 +1576,12 @@ impl Default for DictationConfig {
             timeout_secs: 90,
             vocabulary: Vec::new(),
             recorder: String::new(),
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+            global_devices: Vec::new(),
+            composer_preview: true,
+>>>>>>> origin/feat/desktop-canvas-journal
         }
     }
 }
@@ -873,11 +1603,10 @@ mod color_tests;
 /// Whether integration discovery settings carry no information beyond the shipped
 /// default, so `[sponsors]` can be left out of written config files.
 ///
-/// Discovery originally shipped opt-in with `enabled = false`, and because
-/// config saves serialize the whole struct, any save during that window froze
-/// the old default into the user's file and permanently disabled discovery even
-/// after the default flipped. Omitting default sections prevents a repeat.
+/// Explicit opt-ins must be serialized so unrelated preference saves cannot
+/// silently disable discovery on the next load.
 fn sponsors_is_default(sponsors: &SponsorsConfig) -> bool {
+<<<<<<< HEAD
     sponsors.enabled && is_default_discovery_endpoint(&sponsors.endpoint)
 }
 
@@ -887,4 +1616,17 @@ fn is_default_discovery_endpoint(endpoint: &str) -> bool {
         endpoint.trim_end_matches('/'),
         "https://api.jcode.sh/v1/discovery" | "https://api.solosystems.dev/v1/discovery"
     )
+||||||| 752df77d3
+    sponsors.enabled && is_default_discovery_endpoint(&sponsors.endpoint)
+}
+
+/// Endpoints that only ever came from a shipped default, never a user choice.
+fn is_default_discovery_endpoint(endpoint: &str) -> bool {
+    matches!(
+        endpoint.trim_end_matches('/'),
+        "https://api.jcode.sh/v1/discovery" | "https://api.solosystems.dev/v1/discovery"
+    )
+=======
+    !sponsors.enabled && sponsors.endpoint == SponsorsConfig::default().endpoint
+>>>>>>> origin/feat/desktop-canvas-journal
 }

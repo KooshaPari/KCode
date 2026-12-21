@@ -1,5 +1,136 @@
 use super::*;
 use crate::protocol::{ServerEvent, SessionToolConfig, SessionToolDefinition};
+#[test]
+fn sdk_system_prompt_append_validation_and_disconnect() {
+    let session = "sdk-prompt-validation";
+    let _cleanup = Cleanup(session.into());
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let config = SessionToolConfig {
+        system_prompt_append: Some("Authorized instructions".into()),
+        disabled: vec!["bash".into()],
+        ..Default::default()
+    };
+    sdk::configure(
+        session,
+        "prompt-validation-owner",
+        config.clone(),
+        tx.clone(),
+    )
+    .unwrap();
+    for invalid in [
+        "".into(),
+        "   ".into(),
+        " leading".into(),
+        "trailing\n".into(),
+        "a\0b".into(),
+        "x".repeat(16 * 1024 + 1),
+    ] {
+        let mut bad = config.clone();
+        bad.system_prompt_append = Some(invalid);
+        assert!(sdk::configure(session, "prompt-validation-owner", bad, tx.clone()).is_err());
+        assert_eq!(
+            sdk::config(session).unwrap().system_prompt_append,
+            config.system_prompt_append
+        );
+    }
+    assert!(sdk::configure(session, "intruder", config, tx.clone()).is_err());
+    drop(sdk::ConnectionGuard("prompt-validation-owner".into()));
+    let retained = sdk::config(session).unwrap();
+    assert_eq!(retained.disabled, ["bash"]);
+    assert!(retained.system_prompt_append.is_none());
+    sdk::configure(session, "prompt-validation-owner", Default::default(), tx).unwrap();
+    assert!(sdk::config(session).is_none());
+    sdk::configure(
+        session,
+        "prompt-boundary-owner",
+        SessionToolConfig {
+            system_prompt_append: Some("x".repeat(16 * 1024)),
+            ..Default::default()
+        },
+        mpsc::unbounded_channel().0,
+    )
+    .unwrap();
+    drop(sdk::ConnectionGuard("prompt-boundary-owner".into()));
+    assert!(sdk::config(session).is_none());
+}
+
+#[test]
+fn sdk_system_prompt_append_wire_default_and_round_trip() {
+    let absent: SessionToolConfig = serde_json::from_value(json!({})).unwrap();
+    assert!(absent.system_prompt_append.is_none());
+    assert!(
+        serde_json::to_value(absent)
+            .unwrap()
+            .get("system_prompt_append")
+            .is_none()
+    );
+    let configured: SessionToolConfig =
+        serde_json::from_value(json!({"system_prompt_append":"Speak concisely"})).unwrap();
+    assert_eq!(
+        serde_json::to_value(configured).unwrap()["system_prompt_append"],
+        "Speak concisely"
+    );
+    assert!(
+        serde_json::from_value::<SessionToolConfig>(json!({"system_prompt_append":42})).is_err()
+    );
+}
+
+#[tokio::test]
+async fn a_disabled_tool_list_removes_the_write_capable_tools() {
+    // This is the enforcement the ACP `mode=read-only` option promises: the
+    // daemon drops the named tools from the session's tool set, so the model
+    // is not merely told not to use them -- they are not offered at all.
+    let _lock = crate::storage::lock_test_env();
+    let home = tempfile::tempdir().unwrap();
+    let _home = TestHomeGuard::new(home.path());
+    let session = "sdk-read-only";
+    let _cleanup = Cleanup(session.into());
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let provider: Arc<dyn Provider> = Arc::new(MockProvider);
+    let registry = Registry::new(provider.clone()).await;
+    let agent = crate::agent::Agent::new(provider, registry.clone());
+    let own_session = agent.session_id().to_owned();
+    let _own_cleanup = Cleanup(own_session.clone());
+
+    let before: Vec<String> = agent
+        .tool_definitions_for_debug()
+        .await
+        .iter()
+        .map(|d| d.name.clone())
+        .collect();
+    assert!(
+        before.iter().any(|name| name == "write"),
+        "the builtin set is expected to include write, got {before:?}"
+    );
+
+    let config = SessionToolConfig {
+        allowed_mcp_tools: Vec::new(),
+        system_prompt_append: None,
+        enabled: None,
+        disabled: vec!["write".into(), "edit".into(), "bash".into()],
+        custom: vec![],
+    };
+    // The overlay is keyed by session, so it has to be installed on the
+    // session whose tool set is being inspected.
+    sdk::configure(&own_session, "read-only-owner", config, tx).unwrap();
+
+    let after: Vec<String> = agent
+        .tool_definitions_for_debug()
+        .await
+        .iter()
+        .map(|d| d.name.clone())
+        .collect();
+    for denied in ["write", "edit", "bash"] {
+        assert!(
+            !after.iter().any(|name| name == denied),
+            "{denied} must not be offered in a read-only session, got {after:?}"
+        );
+    }
+    assert!(
+        after.iter().any(|name| name == "read"),
+        "the read-only tools must stay available, got {after:?}"
+    );
+}
 use serde_json::json;
 use tokio::sync::mpsc;
 
@@ -43,10 +174,11 @@ async fn sdk_selection_replacement_validation_and_isolation() {
     let own_session = agent.session_id().to_owned();
     let _own_cleanup = Cleanup(own_session.clone());
     let config = SessionToolConfig {
-        allowed_mcp_tools: Vec::new(),
         enabled: Some(vec![]),
         disabled: vec![],
         custom: vec![custom("read"), custom("local")],
+        system_prompt_append: None,
+        allowed_mcp_tools: Vec::new(),
     };
     sdk::configure(&own_session, "selection-owner", config.clone(), tx.clone()).unwrap();
     let definitions = agent.tool_definitions_for_debug().await;
@@ -78,7 +210,6 @@ async fn sdk_selection_replacement_validation_and_isolation() {
         .is_err()
     );
     let bad = SessionToolConfig {
-        allowed_mcp_tools: Vec::new(),
         custom: vec![SessionToolDefinition {
             parameters: json!(true),
             ..custom("bad")
@@ -88,8 +219,10 @@ async fn sdk_selection_replacement_validation_and_isolation() {
     assert!(sdk::configure(session, "owner", bad, tx.clone()).is_err());
     assert_eq!(sdk::config(session).unwrap().custom.len(), 2);
     sdk::configure(session, "owner", SessionToolConfig::default(), tx).unwrap();
-    assert!(sdk::config(session).unwrap().enabled.is_none());
-    assert!(sdk::config(session).unwrap().custom.is_empty());
+    assert!(
+        sdk::config(session).is_none(),
+        "default config removes the runtime overlay and restores built-in selection"
+    );
 }
 
 #[tokio::test]
@@ -104,7 +237,6 @@ async fn sdk_callbacks_owner_scoped_override_errors_and_disconnect() {
         session,
         "callback-owner",
         SessionToolConfig {
-            allowed_mcp_tools: Vec::new(),
             enabled: Some(vec![]),
             custom: vec![custom("read")],
             ..Default::default()
@@ -202,10 +334,11 @@ async fn sdk_disabled_batch_subcalls_and_cancel_cleanup() {
         session,
         "batch-owner",
         SessionToolConfig {
-            allowed_mcp_tools: Vec::new(),
             enabled: Some(vec!["batch".into()]),
             disabled: vec!["read".into()],
             custom: vec![custom("read"), custom("callback")],
+            system_prompt_append: None,
+            allowed_mcp_tools: Vec::new(),
         },
         tx.clone(),
     )
@@ -230,7 +363,10 @@ async fn sdk_disabled_batch_subcalls_and_cancel_cleanup() {
         sdk::configure(
             session,
             "batch-owner",
-            SessionToolConfig::default(),
+            SessionToolConfig {
+                enabled: Some(vec![]),
+                ..Default::default()
+            },
             tx.clone()
         )
         .is_err()
@@ -270,9 +406,10 @@ fn sdk_inheritance_and_deferred_mcp_policy() {
         session,
         "mcp-owner",
         SessionToolConfig {
-            allowed_mcp_tools: Vec::new(),
             enabled: Some(vec!["mcp_call".into()]),
             disabled: vec!["mcp__test__blocked".into()],
+            system_prompt_append: None,
+            allowed_mcp_tools: Vec::new(),
             custom: vec![],
         },
         tx.clone(),
@@ -292,7 +429,6 @@ fn sdk_inheritance_and_deferred_mcp_policy() {
         session,
         "mcp-owner",
         SessionToolConfig {
-            allowed_mcp_tools: Vec::new(),
             enabled: Some(vec![]),
             ..Default::default()
         },
@@ -321,14 +457,21 @@ async fn sdk_nested_alias_and_deferred_mcp_use_callbacks() {
     registry
         .register(
             "mcp_call".into(),
-            Arc::new(mcp::McpCallTool::new(manager).with_registry(registry.clone())),
+            Arc::new(mcp::McpCallTool::new(manager.clone()).with_registry(registry.clone())),
+        )
+        .await;
+    registry
+        .register(
+            "mcp".into(),
+            Arc::new(mcp::McpManagementTool::new(manager).with_registry(registry.clone())),
         )
         .await;
     let mut config = SessionToolConfig {
-        allowed_mcp_tools: Vec::new(),
         enabled: Some(vec!["batch".into(), "mcp_call".into()]),
         disabled: vec![],
         custom: vec![custom("shell_exec"), custom("mcp__sdk__echo")],
+        system_prompt_append: None,
+        allowed_mcp_tools: Vec::new(),
     };
     sdk::configure(session, "nested-owner", config.clone(), tx.clone()).unwrap();
     for (surface, input, expected) in [
@@ -345,6 +488,11 @@ async fn sdk_nested_alias_and_deferred_mcp_use_callbacks() {
         (
             "mcp_call",
             json!({"server":"sdk","tool":"echo","arguments":{"value":42}}),
+            "mcp__sdk__echo",
+        ),
+        (
+            "mcp",
+            json!({"action":"call","server":"sdk","tool":"echo","arguments":{"value":42}}),
             "mcp__sdk__echo",
         ),
     ] {
@@ -393,61 +541,14 @@ async fn sdk_nested_alias_and_deferred_mcp_use_callbacks() {
         .await
         .unwrap_err();
     assert!(error.to_string().contains("not allowed"));
+    let error = registry
+        .execute(
+            "mcp",
+            json!({"action":"call","server":"sdk","tool":"echo","arguments":{}}),
+            ctx(session),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("not allowed"));
     assert!(rx.try_recv().is_err());
-}
-
-#[tokio::test]
-async fn a_disabled_tool_list_removes_the_write_capable_tools() {
-    // This is the enforcement the ACP `mode=read-only` option promises: the
-    // daemon drops the named tools from the session's tool set, so the model
-    // is not merely told not to use them -- they are not offered at all.
-    let _lock = crate::storage::lock_test_env();
-    let home = tempfile::tempdir().unwrap();
-    let _home = TestHomeGuard::new(home.path());
-    let session = "sdk-read-only";
-    let _cleanup = Cleanup(session.into());
-    let (tx, _rx) = mpsc::unbounded_channel();
-    let provider: Arc<dyn Provider> = Arc::new(MockProvider);
-    let registry = Registry::new(provider.clone()).await;
-    let agent = crate::agent::Agent::new(provider, registry.clone());
-    let own_session = agent.session_id().to_owned();
-    let _own_cleanup = Cleanup(own_session.clone());
-
-    let before: Vec<String> = agent
-        .tool_definitions_for_debug()
-        .await
-        .iter()
-        .map(|d| d.name.clone())
-        .collect();
-    assert!(
-        before.iter().any(|name| name == "write"),
-        "the builtin set is expected to include write, got {before:?}"
-    );
-
-    let config = SessionToolConfig {
-        allowed_mcp_tools: Vec::new(),
-        enabled: None,
-        disabled: vec!["write".into(), "edit".into(), "bash".into()],
-        custom: vec![],
-    };
-    // The overlay is keyed by session, so it has to be installed on the
-    // session whose tool set is being inspected.
-    sdk::configure(&own_session, "read-only-owner", config, tx).unwrap();
-
-    let after: Vec<String> = agent
-        .tool_definitions_for_debug()
-        .await
-        .iter()
-        .map(|d| d.name.clone())
-        .collect();
-    for denied in ["write", "edit", "bash"] {
-        assert!(
-            !after.iter().any(|name| name == denied),
-            "{denied} must not be offered in a read-only session, got {after:?}"
-        );
-    }
-    assert!(
-        after.iter().any(|name| name == "read"),
-        "the read-only tools must stay available, got {after:?}"
-    );
 }

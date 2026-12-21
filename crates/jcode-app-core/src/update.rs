@@ -108,11 +108,18 @@ fn source_build_repo_dir() -> Result<PathBuf> {
 }
 
 pub fn should_auto_update() -> bool {
+<<<<<<< HEAD
     if !update_product::SELF_UPDATE_ENABLED {
         return false;
     }
     should_auto_update_with(
         std::env::var("KCODE_NO_AUTO_UPDATE").is_ok(),
+||||||| 752df77d3
+    if std::env::var("JCODE_NO_AUTO_UPDATE").is_ok() {
+=======
+    should_auto_update_with(
+        std::env::var("JCODE_NO_AUTO_UPDATE").is_ok(),
+>>>>>>> origin/feat/desktop-canvas-journal
         is_release_build(),
         || std::env::current_exe().ok(),
         crate::logging::info,
@@ -181,6 +188,7 @@ fn auto_update_git_repo_skip_reason(path: &std::path::Path) -> Option<&'static s
 
 /// Env var naming a fake "latest release" endpoint used by the self-dev update
 /// rehearsal (`scripts/update_rehearsal.py`).
+<<<<<<< HEAD
 pub const UPDATE_RELEASE_URL_OVERRIDE_ENV: &str = "KCODE_UPDATE_RELEASE_URL";
 
 /// Release-endpoint override for update rehearsals.
@@ -202,6 +210,30 @@ fn release_url_override_with(value: Option<String>, sandboxed_home: bool) -> Opt
     if !sandboxed_home {
         crate::logging::warn(&format!(
             "Ignoring {UPDATE_RELEASE_URL_OVERRIDE_ENV}: only honored with a sandboxed KCODE_HOME"
+||||||| 752df77d3
+=======
+pub const UPDATE_RELEASE_URL_OVERRIDE_ENV: &str = "JCODE_UPDATE_RELEASE_URL";
+
+/// Release-endpoint override for update rehearsals.
+///
+/// Only honored when `JCODE_HOME` points at a sandbox, so a stray environment
+/// variable can never redirect a real install to an arbitrary download.
+fn release_url_override() -> Option<String> {
+    release_url_override_with(
+        std::env::var(UPDATE_RELEASE_URL_OVERRIDE_ENV).ok(),
+        storage::running_with_sandboxed_home(),
+    )
+}
+
+fn release_url_override_with(value: Option<String>, sandboxed_home: bool) -> Option<String> {
+    let value = value?.trim().to_string();
+    if value.is_empty() {
+        return None;
+    }
+    if !sandboxed_home {
+        crate::logging::warn(&format!(
+            "Ignoring {UPDATE_RELEASE_URL_OVERRIDE_ENV}: only honored with a sandboxed JCODE_HOME"
+>>>>>>> origin/feat/desktop-canvas-journal
         ));
         return None;
     }
@@ -209,7 +241,15 @@ fn release_url_override_with(value: Option<String>, sandboxed_home: bool) -> Opt
 }
 
 pub fn fetch_latest_release_blocking() -> Result<GitHubRelease> {
+<<<<<<< HEAD
     update_product::require_update_channel()?;
+||||||| 752df77d3
+    let url = format!(
+        "https://api.github.com/repos/{}/releases/latest",
+        GITHUB_REPO
+    );
+=======
+>>>>>>> origin/feat/desktop-canvas-journal
     let override_url = release_url_override();
     let url = override_url.clone().unwrap_or_else(|| {
         format!(
@@ -247,6 +287,15 @@ pub fn fetch_latest_release_blocking() -> Result<GitHubRelease> {
     clear_rate_limit_backoff();
     Ok(release)
 }
+
+#[path = "update_preview.rs"]
+mod update_preview;
+#[path = "update_stable.rs"]
+mod update_stable;
+pub use update_preview::{check_for_update_with_channel_blocking, fetch_latest_preview_blocking};
+use update_preview::{
+    prepare_preview_update_blocking, prepare_stable_update_blocking, preview_number,
+};
 
 fn github_api_request(
     client: &reqwest::blocking::Client,
@@ -300,7 +349,15 @@ fn platform_asset(release: &GitHubRelease) -> Result<&GitHubAsset> {
     release
         .assets
         .iter()
-        .find(|a| a.name.starts_with(asset_name))
+        .find(|a| {
+            if preview_number(&release.tag_name).is_some() {
+                (a.name == asset_name || a.name == format!("{asset_name}.tar.gz"))
+                    && a._size > 0
+                    && !a.browser_download_url.is_empty()
+            } else {
+                a.name.starts_with(asset_name)
+            }
+        })
         .ok_or_else(|| anyhow::anyhow!("No asset found for platform: {}", asset_name))
 }
 
@@ -315,6 +372,9 @@ fn verify_asset_checksum_if_available(
     bytes: &[u8],
 ) -> Result<()> {
     let Some(checksum_asset) = checksum_asset(release) else {
+        if preview_number(&release.tag_name).is_some() {
+            anyhow::bail!("Preview release is missing SHA256SUMS");
+        }
         crate::logging::info(&format!(
             "Release {} does not include SHA256SUMS; skipping checksum verification",
             release.tag_name
@@ -379,15 +439,8 @@ fn install_main_source_update_blocking(latest_sha: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn prepare_stable_update_blocking() -> Result<PreparedUpdate> {
+fn prepare_release_update(release: GitHubRelease) -> Result<PreparedUpdate> {
     let current_version = jcode_build_meta::version();
-    let release = fetch_latest_release_blocking()?;
-
-    if !release_is_update(&release)? {
-        return Ok(PreparedUpdate::None {
-            current: current_version.to_string(),
-        });
-    }
 
     let Ok(asset) = platform_asset(&release) else {
         return Ok(PreparedUpdate::None {
@@ -492,6 +545,7 @@ pub fn prepare_update_blocking() -> Result<PreparedUpdate> {
     match channel {
         crate::config::UpdateChannel::Main => prepare_main_update_blocking(),
         crate::config::UpdateChannel::Stable => prepare_stable_update_blocking(),
+        crate::config::UpdateChannel::Preview => prepare_preview_update_blocking(),
     }
 }
 
@@ -600,29 +654,7 @@ pub fn spawn_background_session_update(session_id: String) {
 }
 
 pub fn check_for_update_blocking() -> Result<Option<GitHubRelease>> {
-    let channel = crate::config::config().features.update_channel;
-    match channel {
-        crate::config::UpdateChannel::Main => check_for_main_update_blocking(),
-        crate::config::UpdateChannel::Stable => check_for_stable_update_blocking(),
-    }
-}
-
-fn check_for_stable_update_blocking() -> Result<Option<GitHubRelease>> {
-    let release = fetch_latest_release_blocking()?;
-
-    if release_is_update(&release)? {
-        let asset_name = get_asset_name();
-        let has_asset = release
-            .assets
-            .iter()
-            .any(|a| a.name.starts_with(asset_name));
-
-        if has_asset {
-            return Ok(Some(release));
-        }
-    }
-
-    Ok(None)
+    check_for_update_with_channel_blocking(None)
 }
 
 /// Check for updates on the main branch only when the product update gate allows it.
@@ -672,6 +704,7 @@ fn check_for_main_update_blocking() -> Result<Option<GitHubRelease>> {
         crate::logging::info("Main channel: cargo not found, falling back to latest release");
     }
 
+<<<<<<< HEAD
     // Fallback: use latest stable release if available
     if let Ok(release) = fetch_latest_release_blocking() {
         let asset_name = get_asset_name();
@@ -682,6 +715,24 @@ fn check_for_main_update_blocking() -> Result<Option<GitHubRelease>> {
         if has_asset && release_is_update(&release)? {
             return Ok(Some(release));
         }
+||||||| 752df77d3
+    // Fallback: use latest stable release if available
+    if let Ok(release) = fetch_latest_release_blocking() {
+        let asset_name = get_asset_name();
+        let has_asset = release
+            .assets
+            .iter()
+            .any(|a| a.name.starts_with(asset_name));
+        if has_asset {
+            if release_is_update(&release)? {
+                return Ok(Some(release));
+            }
+        }
+=======
+    // Fallback: newest installable stable release, if any.
+    if let Ok(Some(release)) = update_stable::find_stable_update_blocking() {
+        return Ok(Some(release));
+>>>>>>> origin/feat/desktop-canvas-journal
     }
 
     Ok(None)
@@ -982,12 +1033,7 @@ pub fn download_and_install_blocking_with_progress(
 ) -> Result<PathBuf> {
     update_product::require_update_channel()?;
     let started = Instant::now();
-    let asset_name = get_asset_name();
-    let asset = release
-        .assets
-        .iter()
-        .find(|a| a.name.starts_with(asset_name))
-        .ok_or_else(|| anyhow::anyhow!("No asset found for platform: {}", asset_name))?;
+    let asset = platform_asset(release)?;
 
     let download_url = asset.browser_download_url.clone();
 

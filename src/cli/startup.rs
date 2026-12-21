@@ -77,7 +77,7 @@ pub async fn run() -> Result<()> {
     if args.ssh.is_none()
         && matches!(
             args.command,
-            Some(Command::Auth(super::args::AuthCommand::Import { .. }))
+            Some(Command::Auth(super::args::AuthCommand::Import { .. }) | Command::Mcp { .. })
         )
     {
         if let Some(cwd) = &args.cwd {
@@ -376,6 +376,21 @@ fn parse_and_prepare_args(args: Args) -> Result<Args> {
     }
 
     output::set_quiet_enabled(args.quiet);
+    if args.jarvis || args.jarvis_always_on || args.jarvis_screen {
+        anyhow::ensure!(
+            args.command.is_none(),
+            "--jarvis currently supports the interactive TUI only"
+        );
+        // Validate the selected backend before entering raw terminal mode.
+        drop(crate::tui::jarvis::create_speech_player()?);
+        crate::tui::jarvis::enable();
+        if args.jarvis_always_on {
+            crate::tui::jarvis::enable_always_on();
+        }
+        if args.jarvis_screen {
+            crate::tui::jarvis::enable_screen();
+        }
+    }
 
     if let Some(cwd) = &args.cwd {
         std::env::set_current_dir(cwd)?;
@@ -565,7 +580,7 @@ fn should_spawn_background_update_check_with_config(args: &Args, check_updates: 
         && !args.no_update
         && !matches!(
             args.command,
-            Some(Command::Update)
+            Some(Command::Update { .. })
                 | Some(Command::Serve { .. })
                 | Some(Command::Server { .. })
                 | Some(Command::Acp)
@@ -829,7 +844,7 @@ mod tests {
     #[test]
     fn update_command_still_skips_background_check_before_auto_install_logic() {
         let args = parse_args(&["jcode", "update"]);
-        assert!(matches!(args.command, Some(Command::Update)));
+        assert!(matches!(args.command, Some(Command::Update { .. })));
         assert!(!should_spawn_background_update_check(&args));
         assert!(should_auto_install_update(&args));
     }

@@ -21,6 +21,7 @@ fn checkout() -> tempfile::TempDir {
     std::fs::create_dir_all(root.path().join("crates/jcode-desktop-ui/src")).unwrap();
     std::fs::write(
         root.path().join("Cargo.toml"),
+<<<<<<< HEAD
         "[package]\nname='kcode-desktop'\nversion='0.1.0'\n",
     )
     .unwrap();
@@ -154,6 +155,157 @@ fn ambiguous_instances_and_foreign_executables_are_rejected() {
     let root = Path::new("/desktop");
     assert_eq!(
         host_profile(root, Path::new("/desktop/target/release/kcode-desktop")).unwrap(),
+||||||| 752df77d3
+=======
+        "[package]\nname='jcode-desktop'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    root
+}
+
+#[tokio::test]
+async fn every_action_rejects_non_desktop_and_absent_context() {
+    let root = tempfile::tempdir().unwrap();
+    for action in [
+        "status",
+        "build",
+        "reload",
+        "build-reload",
+        "test",
+        "screenshot",
+        "inspect",
+    ] {
+        for cwd in [None, Some(root.path().to_path_buf())] {
+            let error = DesktopSelfDevTool::new()
+                .execute(json!({"action":action}), context(cwd))
+                .await
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("only inside a Jcode Desktop"),
+                "{action}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn builds_both_desktop_packages_with_matching_profile() {
+    for (profile, suffix) in [
+        ("debug", vec![]),
+        ("release", vec!["--release"]),
+        ("selfdev", vec!["--profile", "selfdev"]),
+    ] {
+        let spec = command_spec(Path::new("/desktop"), &input("build"), profile, None).unwrap();
+        assert_eq!(spec.program, "cargo");
+        let mut expected = vec!["build", "-p", "jcode-desktop", "-p", "jcode-desktop-ui"];
+        expected.extend(suffix);
+        assert_eq!(spec.args, expected);
+        assert!(!spec.args.iter().any(|a| a == "jcode" || a == "self-dev"));
+    }
+}
+
+#[test]
+fn schema_advertises_only_one_desktop_rebuild_and_reload_action() {
+    let schema = DesktopSelfDevTool::new().parameters_schema();
+    let actions = schema["properties"]["action"]["enum"].as_array().unwrap();
+    assert!(actions.contains(&json!("reload")));
+    assert!(!actions.contains(&json!("build-reload")));
+    assert!(
+        schema["properties"]["action"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("reload rebuilds/reloads Desktop")
+    );
+    assert_eq!(input("build-reload").action, "build-reload");
+}
+
+#[test]
+fn reload_actions_never_route_to_cli_or_subprocess() {
+    for action in ["reload", "build-reload"] {
+        assert!(command_spec(Path::new("/desktop"), &input(action), "debug", None).is_err());
+    }
+}
+
+#[test]
+fn test_and_inspection_commands_are_scoped_and_read_only() {
+    let root = Path::new("/desktop");
+    let default = command_spec(root, &input("test"), "debug", None).unwrap();
+    assert_eq!(default.program, "cargo");
+    assert_eq!(default.args, ["test"]);
+    let mut custom = input("test");
+    custom.command = Some("cargo test -p jcode-desktop-ui".into());
+    let spec = command_spec(root, &custom, "debug", None).unwrap();
+    assert_eq!(spec.program, "bash");
+    assert_eq!(spec.args, ["-c", "cargo test -p jcode-desktop-ui"]);
+    let inspect = command_spec(root, &input("inspect"), "debug", Some(42)).unwrap();
+    assert_eq!(
+        inspect.args,
+        ["scripts/preview-state.py", "--list", "--pid", "42"]
+    );
+    assert!(command_spec(root, &input("inspect"), "debug", None).is_err());
+}
+
+#[test]
+fn screenshot_uses_private_script_with_fresh_build_and_target_output() {
+    let root = checkout();
+    let spec = command_spec(root.path(), &input("screenshot"), "release", None).unwrap();
+    assert_eq!(spec.program, "python3");
+    assert_eq!(
+        spec.args,
+        vec![
+            "scripts/screenshot.py".to_string(),
+            root.path()
+                .join("target/desktop-selfdev.png")
+                .display()
+                .to_string()
+        ]
+    );
+    assert!(!spec.args.contains(&"--no-build".into()));
+    for path in ["/escape.png", "../escape.png", "x/../../escape.png", ""] {
+        let mut params = input("screenshot");
+        params.output = Some(path.into());
+        assert!(command_spec(root.path(), &params, "debug", None).is_err());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn screenshot_rejects_symlink_destination() {
+    let root = checkout();
+    std::os::unix::fs::symlink(root.path(), root.path().join("target")).unwrap();
+    assert!(command_spec(root.path(), &input("screenshot"), "debug", None).is_err());
+}
+
+#[test]
+fn ambiguous_instances_and_foreign_executables_are_rejected() {
+    let error = choose_instance(vec![
+        ("main", "main.sock".into()),
+        ("single-panel", "single.sock".into()),
+    ])
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("main, single-panel"), "{error}");
+    assert_eq!(choose_instance(vec![]).unwrap(), None);
+    assert_eq!(
+        choose_instance(vec![("main", "main.sock".into())]).unwrap(),
+        Some("main.sock".into())
+    );
+    assert!(select_instance(Some("../../arbitrary")).is_err());
+    assert!(select_instance(Some("single-panel-123")).is_err());
+    // The shared single-panel host is reachable by its fixed socket name.
+    assert_eq!(
+        instance_socket_name("single-panel"),
+        "jcode-desktop-single-panel.sock"
+    );
+    assert_eq!(instance_socket_name("main"), "jcode-desktop.sock");
+    assert_eq!(
+        instance_socket_name("no-sidebar"),
+        "jcode-desktop-no-sidebar.sock"
+    );
+    let root = Path::new("/desktop");
+    assert_eq!(
+        host_profile(root, Path::new("/desktop/target/release/jcode-desktop")).unwrap(),
+>>>>>>> origin/feat/desktop-canvas-journal
         "release"
     );
     for exe in [

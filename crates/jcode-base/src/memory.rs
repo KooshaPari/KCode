@@ -969,7 +969,9 @@ impl MemoryManager {
             return Ok(Vec::new());
         }
 
-        let sidecar = Sidecar::new();
+        let sidecar = crate::session::Session::load_startup_stub(session_id)
+            .map(|session| Sidecar::for_session(&session))
+            .unwrap_or_else(|_| Sidecar::new());
         let extracted = sidecar.extract_memories(transcript).await?;
 
         let mut ids = Vec::new();
@@ -1111,9 +1113,122 @@ impl MemoryManager {
         });
     }
 
-    /// Jev-only automatic recall. Storage and per-session dedup remain local;
-    /// there is no embedding, conventional LLM, or unjudged fallback path.
+    /// Jev automatic recall, OFF by default. When disabled (the upstream safe
+    /// default) this is a no-op returning an empty result; when enabled via the
+    /// config field `KCODE_MEMORY_AUTO_RECALL` (fallback
+    /// `JCODE_MEMORY_AUTO_RECALL`) it runs the fork's Jev selection path.
+    /// Storage and per-session dedup remain local; there is no embedding,
+    /// conventional LLM, or unjudged fallback path.
     pub async fn get_relevant_parallel(
+        &self,
+        session_id: &str,
+        messages: &[crate::message::Message],
+        event_tx: Option<MemoryEventSink>,
+    ) -> Result<MemoryRelevanceResult> {
+        // Config field `KCODE_MEMORY_AUTO_RECALL` (fallback
+        // `JCODE_MEMORY_AUTO_RECALL`) defaults to OFF, matching upstream's safe
+        // default. Explicit memory-tool recall is unaffected.
+        let auto_recall = matches!(
+            std::env::var("KCODE_MEMORY_AUTO_RECALL")
+                .or_else(|_| std::env::var("JCODE_MEMORY_AUTO_RECALL"))
+                .as_deref(),
+            Ok("1") | Ok("true") | Ok("TRUE") | Ok("on") | Ok("yes")
+        );
+        if !auto_recall {
+            clear_pending_memory(session_id);
+            return Ok(MemoryRelevanceResult::default());
+        }
+        let query = format_focused_query_for_relevance(messages);
+        let query = crate::util::truncate_str(&query, crate::memory_jev::MAX_QUERY_BYTES);
+        if query.trim().is_empty() {
+            return Ok(MemoryRelevanceResult::default());
+        }
+        pipeline_start();
+        let entries = match crate::memory_jev::collect_scoped(self, MemoryScope::All) {
+            Ok(entries) => entries,
+            Err(error) => {
+                clear_pending_memory(session_id);
+                pipeline_update(|p| {
+                    p.search = StepStatus::Error;
+                    p.verify = StepStatus::Skipped;
+                    p.inject = StepStatus::Skipped;
+                });
+                set_state(MemoryState::Idle);
+                emit_memory_activity(event_tx.as_ref());
+                return Err(error);
+            }
+        };
+        let entries: Vec<_> = entries
+            .into_iter()
+            .filter(|entry| entry.active && !is_memory_injected(session_id, &entry.id))
+            .collect();
+        let entries = prefilter_for_jev(entries, query);
+        pipeline_update(|p| {
+            p.search = StepStatus::Done;
+            p.search_result = Some(StepResult {
+                summary: format!("{} local memories", entries.len()),
+                latency_ms: 0,
+            });
+            p.verify = StepStatus::Running;
+            p.maintain = StepStatus::Skipped;
+        });
+        set_state(MemoryState::SidecarChecking {
+            count: entries.len(),
+        });
+        emit_memory_activity(event_tx.as_ref());
+        let started = Instant::now();
+        let result = async {
+            if entries.is_empty() {
+                return Ok(Vec::new());
+            }
+            let client = crate::jev::JevClient::new()?;
+            crate::memory_jev::select(&client, query, entries, 5).await
+        }
+        .await;
+        let relevant: Vec<MemoryEntry> = match result {
+            Ok(results) => results.into_iter().map(|(entry, _)| entry).collect(),
+            Err(error) => {
+                clear_pending_memory(session_id);
+                pipeline_update(|p| {
+                    p.verify = StepStatus::Error;
+                    p.inject = StepStatus::Skipped;
+                });
+                set_state(MemoryState::Idle);
+                emit_memory_activity(event_tx.as_ref());
+                return Err(error);
+            }
+        };
+        let count = relevant.len();
+        pipeline_update(|p| {
+            p.verify = StepStatus::Done;
+            p.verify_result = Some(StepResult {
+                summary: format!("Jev: {count} relevant"),
+                latency_ms: started.elapsed().as_millis() as u64,
+            });
+            p.inject = if count == 0 {
+                StepStatus::Skipped
+            } else {
+                StepStatus::Pending
+            };
+        });
+        let prompt = format_relevant_prompt(&relevant, 5);
+        let display = format_relevant_display_prompt(&relevant, 5);
+        set_state(if count == 0 {
+            MemoryState::Idle
+        } else {
+            MemoryState::FoundRelevant { count }
+        });
+        emit_memory_activity(event_tx.as_ref());
+        Ok(MemoryRelevanceResult {
+            prompt,
+            display_prompt: display,
+            selected_entries: relevant,
+        })
+    }
+
+    /// Retained Jev relevance pipeline for potential future opt-in recall.
+    #[allow(dead_code)]
+    pub(crate) async fn get_relevant_parallel_enabled(
         &self,
         session_id: &str,
         messages: &[crate::message::Message],
@@ -1543,91 +1658,9 @@ const HYBRID_POOL_MIN: usize = 50;
 /// the field first; Jev still judges every candidate that reaches the prompt.
 pub(crate) const MAX_JEV_RECALL_CANDIDATES: usize = 72;
 
-/// Keep the most lexically relevant memories for Jev judgement. Small stores
-/// pass through unchanged. Memories with no term overlap are dropped only when
-/// the store is larger than the candidate budget.
-fn prefilter_for_jev(entries: Vec<MemoryEntry>, query: &str) -> Vec<MemoryEntry> {
-    if entries.len() <= MAX_JEV_RECALL_CANDIDATES {
-        return entries;
-    }
-    let ranked = bm25_rank(&entries, query, MAX_JEV_RECALL_CANDIDATES);
-    let mut entries: Vec<Option<MemoryEntry>> = entries.into_iter().map(Some).collect();
-    ranked
-        .into_iter()
-        .filter_map(|(idx, _)| entries[idx].take())
-        .collect()
-}
-
-/// Rank memories by BM25 over their normalized search text.
-///
-/// Returns `(entry_index, score)` pairs sorted by score desc, truncated to
-/// `limit`. Memories with zero query-term overlap are dropped.
-fn bm25_rank(entries: &[MemoryEntry], query_text: &str, limit: usize) -> Vec<(usize, f32)> {
-    const K1: f32 = 1.2;
-    const B: f32 = 0.75;
-
-    let q_terms: Vec<String> = normalize_search_text(query_text)
-        .split_whitespace()
-        .map(|s| s.to_string())
-        .collect();
-    if q_terms.is_empty() {
-        return Vec::new();
-    }
-    let q_set: std::collections::HashSet<&String> = q_terms.iter().collect();
-
-    // Tokenize each doc once; compute df and doc lengths.
-    let docs: Vec<Vec<String>> = entries
-        .iter()
-        .map(|e| {
-            e.searchable_text()
-                .split_whitespace()
-                .map(|s| s.to_string())
-                .collect()
-        })
-        .collect();
-
-    let n = docs.len().max(1) as f32;
-    let avgdl = docs.iter().map(|d| d.len()).sum::<usize>() as f32 / n;
-    let mut df: std::collections::HashMap<&str, f32> = std::collections::HashMap::new();
-    for doc in &docs {
-        let unique: std::collections::HashSet<&str> = doc.iter().map(|s| s.as_str()).collect();
-        for t in unique {
-            *df.entry(t).or_insert(0.0) += 1.0;
-        }
-    }
-
-    let mut scored: Vec<(usize, f32)> = Vec::new();
-    for (idx, doc) in docs.iter().enumerate() {
-        if doc.is_empty() {
-            continue;
-        }
-        let dl = doc.len() as f32;
-        let mut tf: std::collections::HashMap<&str, f32> = std::collections::HashMap::new();
-        for t in doc {
-            *tf.entry(t.as_str()).or_insert(0.0) += 1.0;
-        }
-        let mut score = 0.0f32;
-        for term in &q_set {
-            let Some(&f) = tf.get(term.as_str()) else {
-                continue;
-            };
-            let n_q = *df.get(term.as_str()).unwrap_or(&0.0);
-            if n_q == 0.0 {
-                continue;
-            }
-            let idf = (((n - n_q + 0.5) / (n_q + 0.5)) + 1.0).ln();
-            let denom = f + K1 * (1.0 - B + B * dl / avgdl);
-            score += idf * (f * (K1 + 1.0)) / denom;
-        }
-        if score > 0.0 {
-            scored.push((idx, score));
-        }
-    }
-    scored.sort_by(|a, b| b.1.total_cmp(&a.1));
-    scored.truncate(limit);
-    scored
-}
-
+#[path = "memory/ranking.rs"]
+mod ranking;
+use ranking::{bm25_rank, prefilter_for_jev};
 impl Default for MemoryManager {
     fn default() -> Self {
         Self::new()

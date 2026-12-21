@@ -48,3 +48,9 @@ mod crash_recovery_cases;
 
 #[path = "hc_headless_acceptance.rs"]
 mod hc_headless_acceptance;
+
+#[path = "tool_image_decay.rs"]
+mod tool_image_decay;
+
+mod compaction_elision;
+mod export_sharing;

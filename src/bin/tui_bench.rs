@@ -599,6 +599,18 @@ fn session_to_display_messages(session: &Session, max_messages: usize) -> Vec<Di
             continue;
         }
         match message.display_role {
+<<<<<<< HEAD
+||||||| 752df77d3
+            Some(StoredDisplayRole::System) => {
+                out.push(DisplayMessage::system(text));
+                continue;
+            }
+=======
+            Some(StoredDisplayRole::System | StoredDisplayRole::FileActivity) => {
+                out.push(DisplayMessage::system(text));
+                continue;
+            }
+>>>>>>> origin/feat/desktop-canvas-journal
             Some(StoredDisplayRole::BackgroundTask) => {
                 out.push(DisplayMessage::background_task(text));
                 continue;

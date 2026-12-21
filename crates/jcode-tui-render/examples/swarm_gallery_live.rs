@@ -111,10 +111,9 @@ fn workers_to_members(workers: &[MockWorker]) -> Vec<GalleryMember> {
                 auth_method: None,
                 effort: None,
                 elapsed_secs: Some(w.age_secs()),
-                input_tokens: None,
+                context_tokens: None,
+                context_limit: None,
                 output_tokens: None,
-                queue_depth: None,
-                cost_cents: None,
             }
         })
         .collect()

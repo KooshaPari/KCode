@@ -1,23 +1,21 @@
 use super::response_recovery::MalformedToolCallInfo;
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+use super::streaming::StreamUsageRecorder;
+>>>>>>> origin/feat/desktop-canvas-journal
 use super::*;
 use crate::{terminal_eprintln as eprintln, terminal_print as print, terminal_println as println};
 
-impl Agent {
-    /// Speculatively prewarm the provider while a newly created session is idle.
-    ///
-    /// This deliberately bypasses `tool_definitions`, whose cache lock is only
-    /// appropriate once an actual turn starts. Late MCP registration or user
-    /// customization can therefore still change the foreground tool snapshot;
-    /// the provider is responsible for discarding an incompatible warmup.
-    pub(crate) async fn prewarm_provider_idle(&self) {
-        let tools = self.tool_definitions_for_debug().await;
-        let split_prompt = self.build_system_prompt_split(None);
-        self.provider
-            .prewarm(&tools, &split_prompt.static_part)
-            .await;
-    }
+#[path = "provider_prewarm.rs"]
+mod provider_prewarm;
 
+#[path = "turn_loop_policy.rs"]
+mod turn_loop_policy;
+
+impl Agent {
     /// Run turns until no more tool calls
+<<<<<<< HEAD
     /// Maximum number of context-limit compaction retries before giving up.
     pub(super) const MAX_CONTEXT_LIMIT_RETRIES: u32 = 5;
     pub(super) const MAX_INCOMPLETE_CONTINUATION_ATTEMPTS: u32 = 3;
@@ -51,7 +49,41 @@ impl Agent {
         )
     }
 
+||||||| 752df77d3
+    /// Maximum number of context-limit compaction retries before giving up.
+    pub(super) const MAX_CONTEXT_LIMIT_RETRIES: u32 = 5;
+    pub(super) const MAX_INCOMPLETE_CONTINUATION_ATTEMPTS: u32 = 3;
+    /// Retries allowed when the provider returns an empty response right after
+    /// tool results. This is a transient provider hiccup, not a signal that the
+    /// task is finished, so a single retry is too few: one empty response
+    /// observed once in 43 turns silently ended a 20-hour benchmark run with the
+    /// task half-done. The counter is per turn-loop, so a genuinely finished
+    /// agent still exits promptly.
+    pub(crate) const MAX_EMPTY_POST_TOOL_CONTINUATION_ATTEMPTS: u32 = 5;
+    const SEQUENTIAL_TOOL_ROUNDS_BEFORE_BATCH_NUDGE: u32 = 3;
+    const BATCH_NUDGE: &str = "<system-reminder>Several tool calls have been made one at a time. If the next independent operations can run concurrently, use the batch tool instead of making more sequential calls. Keep sequential calls when one result is required to decide the next operation.</system-reminder>";
+
+    fn update_sequential_tool_rounds(current: u32, tool_count: usize, used_batch: bool) -> u32 {
+        if tool_count == 1 && !used_batch {
+            current.saturating_add(1)
+        } else {
+            0
+        }
+    }
+
+    fn should_inject_batch_nudge(pending: bool, batch_available: bool) -> bool {
+        pending && batch_available
+    }
+
+=======
+>>>>>>> origin/feat/desktop-canvas-journal
     pub(super) async fn run_turn(&mut self, print_output: bool) -> Result<String> {
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+        let _runtime_activity =
+            crate::runtime_activity::global().try_enter_session(&self.session.id)?;
+>>>>>>> origin/feat/desktop-canvas-journal
         self.ensure_session_lease()?;
         self.set_log_context();
         let usage_turn_id = self.model_usage_turn_id();
@@ -73,6 +105,12 @@ impl Agent {
         let mut fable_guardrail_reconsiderations = 0u32;
         let mut sequential_single_tool_rounds = 0u32;
         let mut batch_nudge_pending = false;
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+        let mut turn_tool_calls = 0usize;
+        let mut todo_nudge_sent = false;
+>>>>>>> origin/feat/desktop-canvas-journal
         let mut consecutive_malformed_tool_rounds = 0u32;
 
         loop {
@@ -110,7 +148,11 @@ impl Agent {
                 // Reset cache tracker and tool lock on compaction since the message history changes
                 self.cache_tracker.reset();
                 self.kv_cache_monitor.reset();
+<<<<<<< HEAD
                 self.cache_vectors.reset();
+||||||| 752df77d3
+=======
+>>>>>>> origin/feat/desktop-canvas-journal
                 self.locked_tools = None;
                 if print_output {
                     let tokens_str = event
@@ -171,6 +213,20 @@ impl Agent {
                 batch_nudge_pending = false;
                 sequential_single_tool_rounds = 0;
             }
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+            if !todo_nudge_sent
+                && turn_tool_calls > Self::TOOL_CALLS_BEFORE_TODO_NUDGE
+                && tools.iter().any(|tool| tool.name == "todo")
+                && crate::todo::load_todos(&self.session.id)
+                    .map(|t| t.is_empty())
+                    .unwrap_or(false)
+            {
+                messages_with_memory.push(Message::user(Self::TODO_NUDGE));
+                todo_nudge_sent = true;
+            }
+>>>>>>> origin/feat/desktop-canvas-journal
             // Background features (memory recall) can hit a plan limit with no
             // visible failure. Surface it once through the agent so every UI
             // shows the upgrade prompt instead of silently degrading.
@@ -206,7 +262,8 @@ impl Agent {
             let send_messages = stamped.as_deref().unwrap_or(&messages_with_memory);
             let prompt_has_recent_tool_result = Self::messages_end_with_tool_result(send_messages);
             self.last_status_detail = None;
-            let mut stream = match self
+            self.provider.set_session_id(&self.session.id);
+            let completion = self
                 .provider
                 .complete_split(
                     send_messages,
@@ -215,10 +272,12 @@ impl Agent {
                     &split_prompt.dynamic_part,
                     self.provider_session_id.as_deref(),
                 )
-                .await
-            {
+                .await;
+            self.sync_bound_account_route();
+            let mut stream = match completion {
                 Ok(stream) => stream,
                 Err(e) => {
+                    self.record_failed_account_route(&e.to_string());
                     if self.try_auto_compact_after_context_limit(&e.to_string()) {
                         context_limit_retries += 1;
                         if context_limit_retries > Self::MAX_CONTEXT_LIMIT_RETRIES {
@@ -274,6 +333,7 @@ impl Agent {
             let mut usage_output: Option<u64> = None;
             let mut usage_cache_read: Option<u64> = None;
             let mut usage_cache_creation: Option<u64> = None;
+            let mut usage_recorder = StreamUsageRecorder::new(&self.session.id);
             let mut saw_message_end = false;
             let mut stop_reason: Option<String> = None;
             let mut _thinking_start: Option<Instant> = None;
@@ -298,6 +358,8 @@ impl Agent {
                     Ok(event) => event,
                     Err(e) => {
                         let err_str = e.to_string();
+                        self.record_failed_account_route(&err_str);
+                        usage_recorder.finish();
                         if self.try_auto_compact_after_context_limit(&err_str) {
                             log_agent_provider_stream_lifecycle(
                                 logging::LogLevel::Warn,
@@ -377,6 +439,19 @@ impl Agent {
                             io::stdout().flush()?;
                         }
                         text_content.push_str(&text);
+                    }
+                    StreamEvent::TextSuffixReplace { old_text, new_text } => {
+                        if provider_native_items.replace_text_suffix(
+                            &mut text_content,
+                            &old_text,
+                            &new_text,
+                        ) && print_output
+                        {
+                            // Plain stdout cannot retract already printed deltas.
+                            // Still surface the real source links to CLI users.
+                            crate::terminal_print!("\n{}", new_text);
+                            io::stdout().flush()?;
+                        }
                     }
                     StreamEvent::ToolUseStart { id, name } => {
                         if streaming_tools.contains_key(&id)
@@ -552,6 +627,16 @@ impl Agent {
                         if cache_creation_input_tokens.is_some() {
                             usage_cache_creation = cache_creation_input_tokens;
                         }
+                        usage_recorder.observe(
+                            self.provider.name(),
+                            &self.provider.model(),
+                            [
+                                usage_input,
+                                usage_output,
+                                usage_cache_read,
+                                usage_cache_creation,
+                            ],
+                        );
                         if let Some(input) = usage_input {
                             self.update_compaction_usage_from_stream(
                                 input,
@@ -587,7 +672,22 @@ impl Agent {
                         }
                         self.last_status_detail = Some(detail);
                     }
+                    StreamEvent::ServiceTier { tier, .. } => {
+                        if trace {
+                            eprintln!("[trace] provider_service_tier={tier}");
+                        }
+                    }
+                    StreamEvent::ResolvedModel { model } => {
+                        usage_recorder.resolve_model(model);
+                    }
                     StreamEvent::RetryRollback { attempt, max } => {
+                        // Preserve reported usage from the failed attempt, but
+                        // never let its model or counters bleed into the retry.
+                        usage_recorder.finish();
+                        usage_input = None;
+                        usage_output = None;
+                        usage_cache_read = None;
+                        usage_cache_creation = None;
                         // Transient transport fault mid-stream; the provider is
                         // replaying the request. Discard this attempt's partial
                         // output so the replay doesn't duplicate it in history.
@@ -723,10 +823,13 @@ impl Agent {
                             execution_mode: ToolExecutionMode::AgentTurn,
                         };
                         crate::telemetry::record_tool_call();
-                        let tool_result = self
-                            .registry
-                            .execute(&tool_name, ToolCall::normalize_input_to_object(input), ctx)
-                            .await;
+                        let tool_result = super::turn_streaming_mpsc::execute_with_background(
+                            self.registry.clone(),
+                            tool_name.clone(),
+                            ToolCall::normalize_input_to_object(input),
+                            ctx,
+                        )
+                        .await;
                         if tool_result.is_err() {
                             crate::telemetry::record_tool_failure();
                         }
@@ -746,6 +849,7 @@ impl Agent {
                         if trace {
                             eprintln!("[trace] stream_error {}", message);
                         }
+                        usage_recorder.finish();
                         if self.try_auto_compact_after_context_limit(&message) {
                             log_agent_provider_stream_lifecycle(
                                 logging::LogLevel::Warn,
@@ -795,6 +899,7 @@ impl Agent {
                 }
             }
 
+            usage_recorder.finish();
             if retry_after_compaction {
                 log_agent_provider_stream_lifecycle(
                     logging::LogLevel::Info,
@@ -841,6 +946,7 @@ impl Agent {
                     usage_cache_read,
                     usage_cache_creation,
                 );
+<<<<<<< HEAD
                 crate::telemetry::record_provider_usage(
                     Some(&self.session.id),
                     self.provider.name(),
@@ -853,6 +959,28 @@ impl Agent {
                         cache_creation_input_tokens: usage_cache_creation,
                     },
                 );
+||||||| 752df77d3
+=======
+                let output = usage_output.unwrap_or(0);
+                let total = self
+                    .effective_context_tokens_from_usage(
+                        usage_input.unwrap_or(0),
+                        usage_cache_read,
+                        usage_cache_creation,
+                    )
+                    .saturating_add(output);
+                crate::session_metrics::record_token_usage(&self.session.id, total, output);
+                if usage_input.is_some() {
+                    crate::session_telemetry::save_context(
+                        &self.session,
+                        total.saturating_sub(output),
+                        Some(self.effective_context_budget().await),
+                        self.provider.name(),
+                        self.provider.active_resolved_credential(),
+                        self.provider.serving_oauth_account_label(),
+                    );
+                }
+>>>>>>> origin/feat/desktop-canvas-journal
             }
 
             if print_output
@@ -887,8 +1015,6 @@ impl Agent {
                 cache_read_input_tokens: usage_cache_read,
                 cache_creation_input_tokens: usage_cache_creation,
             };
-
-            self.recover_text_wrapped_tool_call(&mut text_content, &mut tool_calls);
 
             let visible_text_is_empty = text_content.trim().is_empty();
 
@@ -943,7 +1069,7 @@ impl Agent {
             };
 
             if let Some((encrypted_content, compacted_count)) = openai_native_compaction.take() {
-                self.apply_openai_native_compaction(encrypted_content, compacted_count)?;
+                let _ = self.apply_openai_native_compaction(encrypted_content, compacted_count)?;
             }
 
             // If stop_reason indicates truncation (e.g. max_tokens), discard tool calls
@@ -1040,6 +1166,7 @@ impl Agent {
                 logging::info("Provider handles tools internally - executing native tools locally");
             }
 
+            turn_tool_calls += tool_calls.len();
             let used_batch = tool_calls.iter().any(|tc| tc.name == "batch");
             sequential_single_tool_rounds = Self::update_sequential_tool_rounds(
                 sequential_single_tool_rounds,
@@ -1191,7 +1318,13 @@ impl Agent {
                     model: Some(self.provider.model()),
                 }));
 
-                let result = self.registry.execute(&tc.name, tc.input.clone(), ctx).await;
+                let result = super::turn_streaming_mpsc::execute_with_background(
+                    self.registry.clone(),
+                    tc.name.clone(),
+                    tc.input.clone(),
+                    ctx,
+                )
+                .await;
                 crate::telemetry::record_tool_call();
                 self.unlock_tools_if_needed(&tc.name);
                 let tool_elapsed = tool_start.elapsed();
@@ -1313,6 +1446,7 @@ impl Agent {
 
         Ok(final_text)
     }
+<<<<<<< HEAD
 
     pub(super) fn messages_end_with_tool_result(messages: &[Message]) -> bool {
         messages.iter().rev().any(|message| {
@@ -1344,6 +1478,28 @@ impl Agent {
             })
         })
     }
+||||||| 752df77d3
+
+    pub(super) fn messages_end_with_tool_result(messages: &[Message]) -> bool {
+        messages.iter().rev().any(|message| {
+            if !matches!(message.role, Role::User) {
+                return false;
+            }
+            if message
+                .content
+                .iter()
+                .any(|block| matches!(block, ContentBlock::ToolResult { .. }))
+            {
+                return true;
+            }
+            message.content.iter().any(|block| match block {
+                ContentBlock::Text { text, .. } => text.trim().starts_with("<system-reminder>"),
+                _ => false,
+            })
+        })
+    }
+=======
+>>>>>>> origin/feat/desktop-canvas-journal
 }
 
 #[cfg(test)]

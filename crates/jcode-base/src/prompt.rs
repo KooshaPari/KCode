@@ -1,5 +1,6 @@
 //! System prompt management
 
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -38,6 +39,55 @@ pub fn load_base_system_prompt(working_dir: Option<&Path>) -> String {
 
 /// Prompt guidance for the optional Mermaid rendering capability.
 pub const MERMAID_PROMPT: &str = "# Mermaid\n\nRender fenced `mermaid` blocks inline.";
+
+/// Explicit role of a session in the prompt assembly pipeline.
+///
+/// This is set at spawn time on the child session, not inferred from parent
+/// transcript text. Coordinators keep the normal instruction set (including
+/// any operator-level delegation guidance); subagents receive an additional
+/// block that overrides delegation-style instructions with do-the-work rules.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptRole {
+    #[default]
+    Coordinator,
+    Subagent,
+}
+
+impl PromptRole {
+    /// Used with `skip_serializing_if` so legacy coordinator sessions keep
+    /// their existing on-disk representation.
+    pub fn is_coordinator(&self) -> bool {
+        *self == Self::Coordinator
+    }
+}
+
+/// Appended to every subagent system prompt, after all other instruction
+/// sources (including AGENTS.md and prompt overrides), so it wins conflicts.
+pub const SUBAGENT_PROMPT_BLOCK: &str = "\
+## Subagent Role
+You are a subagent executing one assigned unit of work, not a coordinator.
+- Complete the assigned task inline using your own tools. Do the work yourself.
+- Do not delegate, spawn, or ask other agents to do the task.
+- Use `BROKEN` only for a genuine tool, route, or machine failure that blocks all work.
+- Use `OPERATOR NEEDED` only for a decision or credential only the operator can provide.
+- Do not reply with status words such as BROKEN or OPERATOR NEEDED in place of doing the work.";
+
+/// Apply role-specific guidance to an assembled system prompt.
+///
+/// Pure and independent of any parent context: `Subagent` always gets the
+/// block, `Coordinator` is returned unchanged.
+pub fn apply_prompt_role(prompt: String, role: PromptRole) -> String {
+    if role != PromptRole::Subagent {
+        return prompt;
+    }
+    let mut prompt = prompt;
+    if !prompt.is_empty() {
+        prompt.push_str("\n\n");
+    }
+    prompt.push_str(SUBAGENT_PROMPT_BLOCK);
+    prompt
+}
 
 /// Harness capabilities that conditionally contribute prompt modules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,13 +148,27 @@ pub fn load_swarm_prompt(working_dir: Option<&Path>) -> String {
     DEFAULT_SWARM_PROMPT.trim().to_string()
 }
 
+<<<<<<< HEAD
 /// Reasoning-effort sentinel that enables swarm orchestration. Providers
 /// translate this to the configured root effort (maximum by default) when
 /// building API requests, while the UI/session keep the literal `swarm` marker
 /// so the agent knows to
 /// inject [`SWARM_EFFORT_DIRECTIVE`].
+||||||| 752df77d3
+/// Reasoning-effort sentinel that means "use the strongest reasoning the model
+/// supports, AND actively orchestrate the work with the swarm tool". Providers
+/// translate this to their strongest real effort when building API requests,
+/// while the UI/session keep the literal `swarm` marker so the agent knows to
+/// inject [`SWARM_EFFORT_DIRECTIVE`].
+=======
+/// Reasoning-effort sentinel that enables swarm mode. Providers translate this
+/// to the configured root effort (low by default) when building API requests,
+/// while the UI/session keep the literal `swarm` marker so the agent knows to
+/// append [`SWARM_USER_MESSAGE_REMINDER`] to the user's message.
+>>>>>>> origin/feat/desktop-canvas-journal
 pub const SWARM_EFFORT: &str = "swarm";
 
+<<<<<<< HEAD
 /// Reasoning-effort sentinel for the **deep task graph** mode: configured root
 /// reasoning AND the comprehensive DAG-first swarm workflow (decompose into a
 /// validated task graph, critique/verify gates, typed artifact handoffs). Sits
@@ -113,7 +177,21 @@ pub const SWARM_EFFORT: &str = "swarm";
 /// the configured root effort, while the UI/session keep the literal marker so
 /// the agent knows to inject [`SWARM_DEEP_EFFORT_DIRECTIVE`].
 pub const SWARM_DEEP_EFFORT: &str = "swarm-deep";
+||||||| 752df77d3
+/// Reasoning-effort sentinel for the **deep task graph** mode: strongest model
+/// reasoning AND the comprehensive DAG-first swarm workflow (decompose into a
+/// validated task graph, critique/verify gates, typed artifact handoffs). Sits
+/// one rung above [`SWARM_EFFORT`] on the effort ladder: `... xhigh`, `swarm`
+/// (light fan-out), `swarm-deep` (deep task graph). Providers translate this to
+/// their strongest real effort, while the UI/session keep the literal marker so
+/// the agent knows to inject [`SWARM_DEEP_EFFORT_DIRECTIVE`].
+pub const SWARM_DEEP_EFFORT: &str = "swarm-deep";
+=======
+/// Appended to each user message while swarm mode is active.
+pub const SWARM_USER_MESSAGE_REMINDER: &str = "Use swarms to get things done in parallel.";
+>>>>>>> origin/feat/desktop-canvas-journal
 
+<<<<<<< HEAD
 /// System-prompt directive injected when the active reasoning effort is
 /// [`SWARM_EFFORT`]. Instructs the agent to lean on the swarm tooling.
 pub const SWARM_EFFORT_DIRECTIVE: &str = "# Swarm Effort\n\nSwarm orchestration is enabled. Your root reasoning effort is configured independently from worker effort. For any non-trivial task, decompose the work and use the `swarm` tool to spawn and coordinate parallel agents (spawn workers with concrete prompts, assign tasks, and collect their reports) instead of doing everything yourself in one thread. Prefer parallelizing independent subtasks across swarm members, and use a coordinator/plan when the work has multiple stages. Only skip the swarm for trivial, single-step requests.";
@@ -125,16 +203,33 @@ pub const SWARM_DEEP_EFFORT_DIRECTIVE: &str = "# Deep Task Graph\n\nThe deep tas
 
 /// Returns true when `effort` is either swarm sentinel (light or deep),
 /// case-insensitive. Providers resolve their configured root reasoning level.
+||||||| 752df77d3
+/// System-prompt directive injected when the active reasoning effort is
+/// [`SWARM_EFFORT`]. Instructs the agent to lean on the swarm tooling.
+pub const SWARM_EFFORT_DIRECTIVE: &str = "# Swarm Effort\n\nYou are running at the maximum reasoning effort with swarm orchestration enabled. For any non-trivial task, decompose the work and use the `swarm` tool to spawn and coordinate parallel agents (spawn workers with concrete prompts, assign tasks, and collect their reports) instead of doing everything yourself in one thread. Prefer parallelizing independent subtasks across swarm members, and use a coordinator/plan when the work has multiple stages. Only skip the swarm for trivial, single-step requests.";
+
+/// System-prompt directive injected when the active reasoning effort is
+/// [`SWARM_DEEP_EFFORT`]. Instructs the agent to run the comprehensive DAG-first
+/// task-graph workflow.
+pub const SWARM_DEEP_EFFORT_DIRECTIVE: &str = "# Deep Task Graph\n\nYou are running at maximum reasoning effort with the deep task-graph swarm workflow. Treat the task DAG as the primary object, not ad hoc agent chat. Workflow:\n\n1. Seed a graph with `swarm task_graph` using `mode: \"deep\"`: lay out nodes (kind explore|implement|verify|fix|synthesize) and `depends_on` edges instead of answering directly. (At this effort the server already defaults the plan to deep, but pass `mode: \"deep\"` explicitly anyway.) The engine auto-inserts a plan-wide root gate over your seed: the plan cannot finish until a final adversarial audit passes, and that audit can inject new top-level work.\n2. For any node that is too big, `swarm expand_node` to decompose it into a child sub-DAG (you become its planner/integrator). In deep mode a critique/verify gate is auto-inserted before a composite node can close. The graph is EXPECTED to outgrow its seed, often by several times: growth (expansions and gate-injected gaps) is the system working, not scope creep. plan_status reports seeded-vs-grown counts.\n3. Finish each node with `swarm complete_node` and a typed artifact: `findings`, `evidence` (file:line / commit refs), `validation`, `open_questions`, a required `confidence` (low|medium|high; report low honestly, it routes follow-up work to shore up that scope), and an honest `what_i_did_not_check`. Downstream nodes are hydrated with these artifacts automatically. There is no other way to close a deep node: a turn ending without expand_node/complete_node re-queues the node to a fresh worker and fails it on repeat.\n4. When a critique/verify gate finds gaps or failures, use `swarm inject_gap` to add new nodes; the parent cannot close until they drain. A passing gate artifact must account for EVERY node it audited by id (the server rejects rubber stamps), and cannot pass over a low-confidence sibling without addressing it explicitly, so treat low-confidence siblings as priority probe targets.\n5. Use `swarm run_plan` to drive the graph to completion. It returns immediately and drives the plan as a background task (progress card + wake on completion), so keep working or answer the user while it runs; check `swarm plan_status` or `bg` for progress. Deep mode fans out wide automatically (many workers run in parallel, bounded only by the swarm member cap), so prefer decomposing into MANY independent sibling nodes rather than a few serial ones: keep the ready set wide so run_plan can dispatch lots of agents at once. Only add `depends_on` edges for real data dependencies.\n\nComprehensiveness is structural: prefer decomposition + gates over a single thorough answer, so it is very unlikely any nook or cranny is missed.";
+
+/// Returns true when `effort` is either swarm sentinel (light or deep),
+/// case-insensitive. Used by providers to map to the strongest real effort.
+=======
+/// Returns true when `effort` is the swarm sentinel, case-insensitive.
+>>>>>>> origin/feat/desktop-canvas-journal
 pub fn is_swarm_effort(effort: &str) -> bool {
-    let trimmed = effort.trim();
-    trimmed.eq_ignore_ascii_case(SWARM_EFFORT) || trimmed.eq_ignore_ascii_case(SWARM_DEEP_EFFORT)
+    effort.trim().eq_ignore_ascii_case(SWARM_EFFORT)
 }
 
-/// Returns true when `effort` is specifically the deep task-graph sentinel.
-pub fn is_deep_swarm_effort(effort: &str) -> bool {
-    effort.trim().eq_ignore_ascii_case(SWARM_DEEP_EFFORT)
+/// Configured root reasoning level for the swarm sentinel. Providers translate
+/// this real level to their supported range while retaining the sentinel in
+/// session state. Ordinary reasoning efforts are left untouched.
+pub fn swarm_root_reasoning_effort(effort: &str) -> Option<&'static str> {
+    is_swarm_effort(effort).then(|| crate::config::config().agents.root_effort_for_swarm())
 }
 
+<<<<<<< HEAD
 /// Configured root reasoning level for an orchestration sentinel. Providers
 /// translate this real level to their supported range while retaining the
 /// sentinel in session state. Ordinary reasoning efforts are left untouched.
@@ -187,25 +282,65 @@ pub fn classify_effort(effort: &str) -> EffortKind {
 
 /// True when an effort rung is a swarm orchestration mode (light or deep) rather
 /// than a plain reasoning level. Convenience wrapper over [`classify_effort`].
-pub fn is_swarm_mode_effort(effort: &str) -> bool {
-    classify_effort(effort).is_swarm_mode()
+||||||| 752df77d3
+/// The user-facing "general effort" ladder is one list, but each rung is one of
+/// two internal kinds: a plain reasoning level (mapped straight to the provider
+/// wire effort) or a swarm orchestration mode (which also pins reasoning to the
+/// model's max). [`EffortKind`] is the single classifier all consumers use so the
+/// UI, providers, and scheduler never disagree about what a rung means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffortKind {
+    /// A plain reasoning level (none/low/medium/high/xhigh/max).
+    Reasoning,
+    /// Light swarm mode: max reasoning + parallel fan-out.
+    SwarmLight,
+    /// Deep swarm mode: max reasoning + DAG-first task graph.
+    SwarmDeep,
 }
 
-/// Append the appropriate swarm directive to a split prompt's dynamic part when
-/// the active reasoning effort is a swarm sentinel. The deep sentinel injects the
-/// DAG-first task-graph directive; the light sentinel injects the fan-out
-/// directive. No-op otherwise.
-pub fn append_swarm_effort_directive(split: &mut SplitSystemPrompt, effort: Option<&str>) {
-    let directive = match effort {
-        Some(effort) if is_deep_swarm_effort(effort) => SWARM_DEEP_EFFORT_DIRECTIVE,
-        Some(effort) if is_swarm_effort(effort) => SWARM_EFFORT_DIRECTIVE,
-        _ => return,
-    };
-    if !split.dynamic_part.is_empty() {
-        split.dynamic_part.push_str("\n\n");
+impl EffortKind {
+    /// True when this rung is a swarm orchestration mode rather than a plain
+    /// reasoning level. Such rungs must not be treated as per-model effort
+    /// variants (e.g. they should not generate `model (effort)` picker rows).
+    pub fn is_swarm_mode(self) -> bool {
+        matches!(self, EffortKind::SwarmLight | EffortKind::SwarmDeep)
     }
-    split.dynamic_part.push_str(directive);
 }
+
+/// Classify a general-effort rung string into its [`EffortKind`].
+pub fn classify_effort(effort: &str) -> EffortKind {
+    let trimmed = effort.trim();
+    if trimmed.eq_ignore_ascii_case(SWARM_DEEP_EFFORT) {
+        EffortKind::SwarmDeep
+    } else if trimmed.eq_ignore_ascii_case(SWARM_EFFORT) {
+        EffortKind::SwarmLight
+    } else {
+        EffortKind::Reasoning
+    }
+}
+
+/// True when an effort rung is a swarm orchestration mode (light or deep) rather
+/// than a plain reasoning level. Convenience wrapper over [`classify_effort`].
+=======
+/// True when an effort rung is swarm mode rather than a plain reasoning level.
+/// Swarm mode must not be treated as a per-model effort variant.
+>>>>>>> origin/feat/desktop-canvas-journal
+pub fn is_swarm_mode_effort(effort: &str) -> bool {
+    is_swarm_effort(effort)
+}
+
+/// Append the swarm reminder to a user message when swarm mode is active.
+/// No-op otherwise, and idempotent.
+pub fn with_swarm_user_message_reminder(message: &str, effort: Option<&str>) -> String {
+    if !effort.is_some_and(is_swarm_effort) || message.contains(SWARM_USER_MESSAGE_REMINDER) {
+        return message.to_string();
+    }
+    if message.trim().is_empty() {
+        return SWARM_USER_MESSAGE_REMINDER.to_string();
+    }
+    format!("{}\n\n{}", message.trim_end(), SWARM_USER_MESSAGE_REMINDER)
+}
+
 /// Mission-continuation template (embedded at compile time). Consumed by the
 /// `mission` module in the upper `jcode-app-core` layer; the asset lives here
 /// alongside the other prompt templates.
@@ -782,6 +917,171 @@ where
     ]
 }
 
+<<<<<<< HEAD
+||||||| 752df77d3
+/// Get git branch and status summary
+fn get_git_info(working_dir: Option<&Path>) -> Option<String> {
+    let mut command = Command::new("git");
+    if let Some(dir) = working_dir {
+        command.current_dir(dir);
+    }
+    // Check if we're in a git repo
+    let in_repo = command
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()
+        .ok()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    if !in_repo {
+        return None;
+    }
+
+    let mut info = vec!["Git:".to_string()];
+
+    // Current branch
+    let mut branch_command = Command::new("git");
+    if let Some(dir) = working_dir {
+        branch_command.current_dir(dir);
+    }
+    if let Ok(output) = branch_command.args(["branch", "--show-current"]).output()
+        && output.status.success()
+    {
+        let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !branch.is_empty() {
+            info.push(format!("  Branch: {}", branch));
+        }
+    }
+
+    // Short status (modified files count)
+    let mut status_command = Command::new("git");
+    if let Some(dir) = working_dir {
+        status_command.current_dir(dir);
+    }
+    if let Ok(output) = status_command.args(["status", "--porcelain"]).output()
+        && output.status.success()
+    {
+        let status = String::from_utf8_lossy(&output.stdout);
+        let modified: Vec<&str> = status.lines().take(5).collect();
+        if !modified.is_empty() {
+            info.push(format!("  Modified: {} files", status.lines().count()));
+            for file in modified {
+                info.push(format!("    {}", file));
+            }
+            if status.lines().count() > 5 {
+                info.push("    ...".to_string());
+            }
+        }
+    }
+
+    if info.len() > 1 {
+        Some(info.join("\n"))
+    } else {
+        None
+    }
+}
+
+=======
+/// Get git branch and status summary
+///
+/// Every connecting client builds a session context, and a reload reconnects
+/// dozens at once, each forking three `git` processes for usually the same
+/// repo (avg 0.8s, up to 2.4s under that storm). Share one probe per
+/// directory across concurrent callers and reuse it briefly. The TTL is short
+/// enough that a genuinely new session still sees current status.
+fn get_git_info(working_dir: Option<&Path>) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, LazyLock, Mutex};
+    use std::time::{Duration, Instant};
+
+    const TTL: Duration = Duration::from_secs(3);
+    type Slot = Arc<Mutex<Option<(Instant, Option<String>)>>>;
+    static CACHE: LazyLock<Mutex<HashMap<Option<std::path::PathBuf>, Slot>>> =
+        LazyLock::new(Default::default);
+
+    let key = working_dir.map(Path::to_path_buf);
+    let slot = CACHE
+        .lock()
+        .map(|mut cache| cache.entry(key).or_default().clone())
+        .ok();
+    let Some(slot) = slot else {
+        return get_git_info_uncached(working_dir);
+    };
+    // Holding the per-directory lock while probing makes concurrent callers
+    // for the same repo wait for one result instead of forking their own.
+    let mut entry = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some((at, info)) = entry.as_ref()
+        && at.elapsed() < TTL
+    {
+        return info.clone();
+    }
+    let info = get_git_info_uncached(working_dir);
+    *entry = Some((Instant::now(), info.clone()));
+    info
+}
+
+fn get_git_info_uncached(working_dir: Option<&Path>) -> Option<String> {
+    let mut command = Command::new("git");
+    if let Some(dir) = working_dir {
+        command.current_dir(dir);
+    }
+    // Check if we're in a git repo
+    let in_repo = command
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()
+        .ok()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+
+    if !in_repo {
+        return None;
+    }
+
+    let mut info = vec!["Git:".to_string()];
+
+    // Current branch
+    let mut branch_command = Command::new("git");
+    if let Some(dir) = working_dir {
+        branch_command.current_dir(dir);
+    }
+    if let Ok(output) = branch_command.args(["branch", "--show-current"]).output()
+        && output.status.success()
+    {
+        let branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !branch.is_empty() {
+            info.push(format!("  Branch: {}", branch));
+        }
+    }
+
+    // Short status (modified files count)
+    let mut status_command = Command::new("git");
+    if let Some(dir) = working_dir {
+        status_command.current_dir(dir);
+    }
+    if let Ok(output) = status_command.args(["status", "--porcelain"]).output()
+        && output.status.success()
+    {
+        let status = String::from_utf8_lossy(&output.stdout);
+        let modified: Vec<&str> = status.lines().take(5).collect();
+        if !modified.is_empty() {
+            info.push(format!("  Modified: {} files", status.lines().count()));
+            for file in modified {
+                info.push(format!("    {}", file));
+            }
+            if status.lines().count() > 5 {
+                info.push("    ...".to_string());
+            }
+        }
+    }
+
+    if info.len() > 1 {
+        Some(info.join("\n"))
+    } else {
+        None
+    }
+}
+
+>>>>>>> origin/feat/desktop-canvas-journal
 fn hardware_context() -> Option<String> {
     // Hardware never changes for the life of the process, but this used to be
     // rebuilt for every session create/attach, forking `lspci` each time. On a
@@ -972,10 +1272,22 @@ fn load_prompt_overlay_files_from_dir(working_dir: Option<&Path>) -> (Option<Str
     };
 
     let project_dir = working_dir.unwrap_or(Path::new("."));
+<<<<<<< HEAD
     let project_overlay = project_dir.join(".kcode").join("prompt-overlay.md");
+||||||| 752df77d3
+=======
+    let project_overlay = project_dir.join(".jcode").join("prompt-overlay.md");
+>>>>>>> origin/feat/desktop-canvas-journal
     if let Some((content, size)) = load_file(
         &project_overlay,
+<<<<<<< HEAD
         "Project Prompt Overlay (.kcode/prompt-overlay.md)",
+||||||| 752df77d3
+        &project_dir.join(".jcode").join("prompt-overlay.md"),
+        "Project Prompt Overlay (.jcode/prompt-overlay.md)",
+=======
+        "Project Prompt Overlay (.jcode/prompt-overlay.md)",
+>>>>>>> origin/feat/desktop-canvas-journal
     ) {
         total_chars += size;
         contents.push(content);
@@ -1017,10 +1329,22 @@ fn load_preferred_tools_files_from_dir(working_dir: Option<&Path>) -> (Option<St
     };
 
     let project_dir = working_dir.unwrap_or(Path::new("."));
+<<<<<<< HEAD
     let project_preferred_tools = project_dir.join(".kcode").join("preferred-tools.md");
+||||||| 752df77d3
+=======
+    let project_preferred_tools = project_dir.join(".jcode").join("preferred-tools.md");
+>>>>>>> origin/feat/desktop-canvas-journal
     if let Some((content, size)) = load_file(
         &project_preferred_tools,
+<<<<<<< HEAD
         "Project Preferred Tools (.kcode/preferred-tools.md)",
+||||||| 752df77d3
+        &project_dir.join(".jcode").join("preferred-tools.md"),
+        "Project Preferred Tools (.jcode/preferred-tools.md)",
+=======
+        "Project Preferred Tools (.jcode/preferred-tools.md)",
+>>>>>>> origin/feat/desktop-canvas-journal
     ) {
         total_chars += size;
         contents.push(content);

@@ -26,6 +26,8 @@ fn member(id: &str, status: &str, role: Option<&str>, body: &[&str]) -> GalleryM
         effort: None,
         elapsed_secs: None,
         input_tokens: None,
+        context_tokens: None,
+        context_limit: None,
         output_tokens: None,
         queue_depth: None,
         cost_cents: None,

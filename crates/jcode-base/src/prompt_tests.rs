@@ -499,12 +499,19 @@ fn test_swarm_prompt_prefers_project_then_global_then_default() {
 }
 
 #[test]
-fn test_default_swarm_prompt_mentions_model_and_list_models() {
-    assert!(DEFAULT_SWARM_PROMPT.contains("list_models"));
-    assert!(DEFAULT_SWARM_PROMPT.contains("model"));
-    assert!(DEFAULT_SWARM_PROMPT.contains("effort"));
-    assert!(DEFAULT_SWARM_PROMPT.contains("only the root session may spawn agents"));
-    assert!(DEFAULT_SWARM_PROMPT.contains("swarm-deep"));
+fn test_default_swarm_prompt_defines_lane_ownership_and_parallel_work() {
+    assert!(DEFAULT_SWARM_PROMPT.len() < 600);
+    assert!(!DEFAULT_SWARM_PROMPT.contains("<!--"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("named todo lane is the source of truth"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("prepopulated into the worker"));
+    assert!(!DEFAULT_SWARM_PROMPT.contains("Pass `effort`"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("Spawn workers when work can be parallelized"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("Avoid reviewers, auditors"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("Only the root session may spawn agents"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("updates sync only to that lane"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("Missing lanes are created"));
+    assert!(DEFAULT_SWARM_PROMPT.contains("report back"));
+    assert!(!DEFAULT_SWARM_PROMPT.contains("swarm-deep"));
 }
 
 #[test]
@@ -581,69 +588,45 @@ fn split_prompt_estimated_tokens_is_positive_when_populated() {
 }
 
 #[test]
-fn swarm_effort_directive_is_appended_only_for_swarm_sentinel() {
+fn swarm_reminder_is_appended_to_user_message_only_in_swarm_mode() {
+    use crate::prompt::{SWARM_USER_MESSAGE_REMINDER, with_swarm_user_message_reminder};
+
     assert!(is_swarm_effort("swarm"));
     assert!(is_swarm_effort("  Swarm "));
     assert!(!is_swarm_effort("xhigh"));
+    assert!(!is_swarm_effort("swarm-deep"));
 
-    let mut split = SplitSystemPrompt {
-        static_part: "base".to_string(),
-        dynamic_part: String::new(),
-    };
-    append_swarm_effort_directive(&mut split, Some("xhigh"));
-    assert!(!split.dynamic_part.contains("Swarm Effort"));
+    assert_eq!(
+        with_swarm_user_message_reminder("fix it", Some("high")),
+        "fix it"
+    );
+    assert_eq!(with_swarm_user_message_reminder("fix it", None), "fix it");
 
-    append_swarm_effort_directive(&mut split, Some("swarm"));
-    assert!(split.dynamic_part.contains("# Swarm Effort"));
-    assert!(split.dynamic_part.contains("swarm` tool"));
-
-    // None / empty effort should not inject.
-    let mut other = SplitSystemPrompt::default();
-    append_swarm_effort_directive(&mut other, None);
-    assert!(other.dynamic_part.is_empty());
+    let with = with_swarm_user_message_reminder("fix it  ", Some("swarm"));
+    assert_eq!(with, format!("fix it\n\n{SWARM_USER_MESSAGE_REMINDER}"));
+    // Idempotent.
+    assert_eq!(with_swarm_user_message_reminder(&with, Some("swarm")), with);
+    assert_eq!(
+        SWARM_USER_MESSAGE_REMINDER,
+        "Use swarms to get things done in parallel."
+    );
 }
 
 #[test]
-fn swarm_deep_effort_injects_task_graph_directive() {
-    use crate::prompt::is_deep_swarm_effort;
-
-    assert!(is_swarm_effort("swarm-deep"));
-    assert!(is_deep_swarm_effort("swarm-deep"));
-    assert!(is_deep_swarm_effort("  Swarm-Deep "));
-    assert!(!is_deep_swarm_effort("swarm"));
-    assert!(!is_deep_swarm_effort("xhigh"));
-
-    // Deep sentinel injects the DAG-first task-graph directive, not the light one.
-    let mut split = SplitSystemPrompt::default();
-    append_swarm_effort_directive(&mut split, Some("swarm-deep"));
-    assert!(split.dynamic_part.contains("# Deep Task Graph"));
-    assert!(split.dynamic_part.contains("swarm task_graph"));
+fn swarm_mode_does_not_change_system_prompt() {
+    let (split, _) = build_system_prompt_split(None, &[], false, None, None);
+    assert!(!split.static_part.contains("Deep Task Graph"));
+    assert!(!split.dynamic_part.contains("Deep Task Graph"));
     assert!(!split.dynamic_part.contains("# Swarm Effort"));
-
-    // Light sentinel still injects the fan-out directive, not the deep one.
-    let mut light = SplitSystemPrompt::default();
-    append_swarm_effort_directive(&mut light, Some("swarm"));
-    assert!(light.dynamic_part.contains("# Swarm Effort"));
-    assert!(!light.dynamic_part.contains("# Deep Task Graph"));
 }
 
 #[test]
-fn classify_effort_distinguishes_reasoning_from_swarm_modes() {
-    use crate::prompt::{EffortKind, classify_effort, is_swarm_mode_effort};
-
-    // Plain reasoning levels are not swarm modes.
+fn swarm_mode_effort_classification() {
+    use crate::prompt::is_swarm_mode_effort;
     for level in ["none", "minimal", "low", "medium", "high", "xhigh", "max"] {
-        assert_eq!(classify_effort(level), EffortKind::Reasoning, "{level}");
         assert!(!is_swarm_mode_effort(level), "{level}");
     }
-
-    assert_eq!(classify_effort("swarm"), EffortKind::SwarmLight);
-    assert_eq!(classify_effort("swarm-deep"), EffortKind::SwarmDeep);
     assert!(is_swarm_mode_effort("swarm"));
-    assert!(is_swarm_mode_effort("  Swarm-Deep "));
-    assert!(EffortKind::SwarmLight.is_swarm_mode());
-    assert!(EffortKind::SwarmDeep.is_swarm_mode());
-    assert!(!EffortKind::Reasoning.is_swarm_mode());
 }
 
 #[test]
@@ -779,6 +762,7 @@ fn desktop_prompt_detects_symlinked_nested_working_directory() {
     assert!(split.static_part.contains(DESKTOP_SELFDEV_MODE_PROMPT));
 }
 
+<<<<<<< HEAD
 // Restore KCODE_HOME even when a regression assertion panics.
 fn with_prompt_guidance_home(test: impl FnOnce(&Path)) {
     let _guard = crate::storage::lock_test_env();
@@ -960,4 +944,139 @@ fn get_git_info_cached_does_not_reprobe_within_ttl() {
         let _ = get_git_info_cached(&key2, Duration::ZERO, probe2.clone());
     }
     assert_eq!(calls2.load(Ordering::SeqCst), 2);
+||||||| 752df77d3
+=======
+// Restore JCODE_HOME even when a regression assertion panics.
+fn with_prompt_guidance_home(test: impl FnOnce(&Path)) {
+    let _guard = crate::storage::lock_test_env();
+    struct RestoreHome(Option<std::ffi::OsString>);
+    impl Drop for RestoreHome {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(value) => crate::env::set_var("JCODE_HOME", value),
+                None => crate::env::remove_var("JCODE_HOME"),
+            }
+        }
+    }
+    let _restore = RestoreHome(std::env::var_os("JCODE_HOME"));
+    let home = tempfile::TempDir::new().unwrap();
+    let jcode_dir = home.path().join(".jcode");
+    std::fs::create_dir(&jcode_dir).unwrap();
+    crate::env::set_var("JCODE_HOME", &jcode_dir);
+    test(home.path());
+}
+
+#[test]
+fn prompt_guidance_same_project_and_global_paths_are_loaded_once() {
+    with_prompt_guidance_home(|home| {
+        let overlay = "shared overlay marker\n";
+        let tools = "shared preferred tools marker\n";
+        std::fs::write(home.join(".jcode/prompt-overlay.md"), overlay).unwrap();
+        std::fs::write(home.join(".jcode/preferred-tools.md"), tools).unwrap();
+
+        let (full, full_info) = build_system_prompt_full(None, &[], false, None, Some(home));
+        let (split, split_info) = build_system_prompt_split(None, &[], false, None, Some(home));
+        for prompt in [&full, &split.static_part] {
+            assert_eq!(prompt.matches(overlay.trim()).count(), 1);
+            assert_eq!(prompt.matches(tools.trim()).count(), 1);
+            assert!(prompt.contains("Project Prompt Overlay"));
+            assert!(prompt.contains("Project Preferred Tools"));
+            assert!(!prompt.contains("Global Prompt Overlay"));
+            assert!(!prompt.contains("Global Preferred Tools"));
+        }
+        for info in [full_info, split_info] {
+            assert_eq!(info.prompt_overlay_chars, overlay.len());
+            assert_eq!(info.preferred_tools_chars, tools.len());
+        }
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn prompt_guidance_symlink_aliases_are_loaded_once() {
+    with_prompt_guidance_home(|home| {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(project.path().join(".jcode")).unwrap();
+        for name in ["prompt-overlay.md", "preferred-tools.md"] {
+            let global = home.join(".jcode").join(name);
+            std::fs::write(&global, "shared symlink guidance").unwrap();
+            std::os::unix::fs::symlink(&global, project.path().join(".jcode").join(name)).unwrap();
+        }
+        for (content, size) in [
+            load_prompt_overlay_files_from_dir(Some(project.path())),
+            load_preferred_tools_files_from_dir(Some(project.path())),
+        ] {
+            let content = content.unwrap();
+            assert_eq!(content.matches("shared symlink guidance").count(), 1);
+            assert!(content.starts_with("# Project"));
+            assert!(!content.contains("# Global"));
+            assert_eq!(size, "shared symlink guidance".len());
+        }
+    });
+}
+
+#[test]
+fn prompt_guidance_distinct_files_with_identical_contents_are_both_loaded() {
+    with_prompt_guidance_home(|home| {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(project.path().join(".jcode")).unwrap();
+        for name in ["prompt-overlay.md", "preferred-tools.md"] {
+            for root in [home, project.path()] {
+                std::fs::write(root.join(".jcode").join(name), "identical guidance").unwrap();
+            }
+        }
+        for (content, size) in [
+            load_prompt_overlay_files_from_dir(Some(project.path())),
+            load_preferred_tools_files_from_dir(Some(project.path())),
+        ] {
+            let content = content.unwrap();
+            assert_eq!(content.matches("identical guidance").count(), 2);
+            assert!(content.find("# Project").unwrap() < content.find("# Global").unwrap());
+            assert_eq!(size, 2 * "identical guidance".len());
+        }
+    });
+}
+
+#[test]
+fn prompt_guidance_missing_or_unreadable_project_keeps_global_content() {
+    with_prompt_guidance_home(|home| {
+        let project = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(project.path().join(".jcode")).unwrap();
+        for name in ["prompt-overlay.md", "preferred-tools.md"] {
+            std::fs::write(home.join(".jcode").join(name), "global only").unwrap();
+        }
+        for unreadable in [false, true] {
+            if unreadable {
+                for name in ["prompt-overlay.md", "preferred-tools.md"] {
+                    std::fs::write(project.path().join(".jcode").join(name), [0xff]).unwrap();
+                }
+            }
+            for (content, size) in [
+                load_prompt_overlay_files_from_dir(Some(project.path())),
+                load_preferred_tools_files_from_dir(Some(project.path())),
+            ] {
+                let content = content.unwrap();
+                assert_eq!(content.matches("global only").count(), 1);
+                assert!(content.starts_with("# Global"));
+                assert!(!content.contains("# Project"));
+                assert_eq!(size, "global only".len());
+            }
+        }
+    });
+}
+
+#[test]
+fn prompt_role_block_is_unconditional_for_subagents_only() {
+    let base = "existing instructions".to_string();
+
+    let coordinator = apply_prompt_role(base.clone(), PromptRole::Coordinator);
+    assert_eq!(coordinator, base);
+    assert!(!coordinator.contains(SUBAGENT_PROMPT_BLOCK));
+
+    let subagent = apply_prompt_role(base, PromptRole::Subagent);
+    assert!(subagent.contains(SUBAGENT_PROMPT_BLOCK));
+    assert!(subagent.contains("Do not delegate, spawn, or ask other agents"));
+    assert!(subagent.contains("BROKEN` only for a genuine"));
+    assert!(subagent.contains("OPERATOR NEEDED` only for a decision"));
+>>>>>>> origin/feat/desktop-canvas-journal
 }

@@ -7,6 +7,14 @@ impl Config {
         reason = "Environment override parsing is intentionally explicit and grouped by config area"
     )]
     pub(crate) fn apply_env_overrides(&mut self) {
+        if let Ok(endpoint) = std::env::var("JCODE_JARVIS_SPEECH_ENDPOINT") {
+            // Preserve an explicitly empty value so endpoint validation fails
+            // rather than silently changing the selected voice to eSpeak.
+            self.jarvis.speech.endpoint = Some(endpoint);
+        }
+        if let Ok(value) = std::env::var("JCODE_BROWSER_HANDOFF") {
+            self.tools.browser_handoff = value == "1" || value.eq_ignore_ascii_case("true");
+        }
         // Server/operator behavior
         if let Ok(v) = std::env::var("KCODE_WAKE_MODE")
             && let Some(parsed) = WakeMode::parse(&v)
@@ -92,6 +100,9 @@ impl Config {
         }
         if let Ok(v) = std::env::var("KCODE_DIFF_MODE_CYCLE_KEY") {
             self.keybindings.diff_mode_cycle = v;
+        }
+        if let Ok(v) = std::env::var("KCODE_COMMIT_LOG_KEY") {
+            self.keybindings.commit_log = v;
         }
         if let Ok(v) = std::env::var("KCODE_INFO_WIDGET_TOGGLE_KEY") {
             self.keybindings.info_widget_toggle = v;
@@ -284,6 +295,21 @@ impl Config {
                 self.display.external_sessions = parsed;
             }
         }
+        if let Ok(v) = std::env::var("KCODE_RESUME_PROJECT_SCOPE") {
+            if let Some(parsed) = parse_env_bool(&v) {
+                self.display.resume_project_scope = parsed;
+            }
+        }
+        if let Ok(v) = std::env::var("KCODE_RESUME_TIME") {
+            if let Some(parsed) = ResumeTimeMode::parse(&v) {
+                self.display.resume_time = parsed;
+            }
+        }
+        if let Ok(v) = std::env::var("KCODE_RESUME_OPEN_ELSEWHERE") {
+            if let Some(parsed) = ResumeOpenElsewhere::parse(&v) {
+                self.display.resume_open_elsewhere = parsed;
+            }
+        }
         if let Ok(v) = std::env::var("KCODE_PERFORMANCE") {
             let trimmed = v.trim().to_lowercase();
             if matches!(trimmed.as_str(), "auto" | "full" | "reduced" | "minimal") {
@@ -418,14 +444,13 @@ impl Config {
                 *target = (!value.is_empty()).then(|| value.to_string());
             }
         }
+        if let Ok(value) = std::env::var("JCODE_SWARM_ROOT_EFFORT") {
+            let value = value.trim();
+            self.agents.swarm_root_effort = (!value.is_empty()).then(|| value.to_string());
+        }
         if let Ok(v) = std::env::var("KCODE_SWARM_SPAWN_MODE") {
             if let Some(parsed) = SwarmSpawnMode::parse(&v) {
                 self.agents.swarm_spawn_mode = parsed;
-            }
-        }
-        if let Ok(v) = std::env::var("KCODE_SWARM_STRIP_LAYOUT") {
-            if let Some(parsed) = SwarmStripLayout::parse(&v) {
-                self.agents.swarm_strip_layout = parsed;
             }
         }
         if let Ok(v) = std::env::var("KCODE_SWARM_MAX_CONCURRENT_AGENTS") {
@@ -433,8 +458,52 @@ impl Config {
                 self.agents.swarm_max_concurrent_agents = parsed;
             }
         }
+        if let Ok(v) = std::env::var("JCODE_SWARM_STALL_AFTER_SECS") {
+            if let Ok(parsed) = v.trim().parse::<u64>() {
+                self.agents.swarm_stall_after_secs = parsed;
+            }
+        }
+        if let Ok(v) = std::env::var("JCODE_SWARM_STALL_NUDGE") {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "on" => self.agents.swarm_stall_nudge = true,
+                "0" | "false" | "no" | "off" => self.agents.swarm_stall_nudge = false,
+                _ => {}
+            }
+        }
+        if let Ok(v) = std::env::var("JCODE_MEMORY_JEV_PROVIDER") {
+            self.agents.memory_jev_provider = v.trim().to_ascii_lowercase();
+        }
+        for (key, target) in [
+            ("JCODE_MEMORY_JEV_MODEL", &mut self.agents.memory_jev_model),
+            (
+                "JCODE_BROWSER_JEV_MODEL",
+                &mut self.agents.browser_jev_model,
+            ),
+            ("JCODE_VOICE_JEV_MODEL", &mut self.agents.voice_jev_model),
+        ] {
+            if let Ok(value) = std::env::var(key) {
+                let value = value.trim();
+                *target = (!value.is_empty()).then(|| value.to_string());
+            }
+        }
+        if let Ok(v) = std::env::var("JCODE_MEMORY_MODEL") {
+            let trimmed = v.trim();
+            self.agents.memory_model = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
+        }
         if let Ok(v) = std::env::var("KCODE_MEMORY_JEV_PROVIDER") {
             self.agents.memory_jev_provider = v.trim().to_ascii_lowercase();
+        }
+        if let Ok(v) = std::env::var("KCODE_MEMORY_MODEL") {
+            let trimmed = v.trim();
+            self.agents.memory_model = if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
         }
         if let Ok(v) = std::env::var("KCODE_MEMORY_MODEL") {
             let trimmed = v.trim();
@@ -787,6 +856,17 @@ impl Config {
             }
         }
 
+        if let Ok(v) = std::env::var("JCODE_HIBERNATION_IDLE_SECS") {
+            if let Ok(seconds) = v.trim().parse::<u64>() {
+                self.session.hibernation_idle_secs = seconds;
+            }
+        }
+        if let Ok(v) = std::env::var("JCODE_HIBERNATION_MODE") {
+            if let Some(mode) = jcode_config_types::HibernationMode::parse(&v) {
+                self.session.hibernation_mode = mode;
+            }
+        }
+
         // Power management
         if let Ok(v) = std::env::var("KCODE_PREVENT_SLEEP_WHILE_STREAMING") {
             if let Some(parsed) = parse_env_bool(&v) {
@@ -880,6 +960,11 @@ impl Config {
         {
             self.provider.retry_backoff_cap_secs = parsed;
         }
+        if let Ok(v) = std::env::var("JCODE_REQUEST_COMPRESSION")
+            && !v.trim().is_empty()
+        {
+            self.provider.request_compression = v.trim().to_ascii_lowercase();
+        }
 
         // Copilot premium mode: env var overrides config
         // If set in config but not in env, propagate config -> env
@@ -899,6 +984,21 @@ impl Config {
         // Explicit environment overrides win, but never export config values:
         // self-written env would mask subsequent config edits/removals.
         if let Ok(v) = std::env::var("KCODE_GEMINI_FORCE_OAUTH") {
+            self.provider.gemini_force_oauth = parse_env_bool(&v).unwrap_or(false);
+        }
+
+        if let Ok(v) = std::env::var("GOOGLE_CLOUD_PROJECT")
+            .or_else(|_| std::env::var("GOOGLE_CLOUD_PROJECT_ID"))
+        {
+            let v = v.trim();
+            if !v.is_empty() {
+                self.provider.gemini_project = Some(v.to_string());
+            }
+        }
+
+        // Explicit environment overrides win, but never export config values:
+        // self-written env would mask subsequent config edits/removals.
+        if let Ok(v) = std::env::var("JCODE_GEMINI_FORCE_OAUTH") {
             self.provider.gemini_force_oauth = parse_env_bool(&v).unwrap_or(false);
         }
 

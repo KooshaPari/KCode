@@ -237,7 +237,7 @@ pub async fn login(no_browser: bool) -> Result<AntigravityTokens> {
     {
         eprintln!("\nOpening browser for Antigravity login...\n");
         eprintln!("If the browser didn't open, visit:\n{}\n", auth_url);
-        if let Some(qr) = crate::login_qr::indented_section(
+        if let Some(qr) = crate::auth::login_ui::qr_section(
             &auth_url,
             "Scan this QR on another device if this machine has no browser:",
             "    ",
@@ -246,7 +246,7 @@ pub async fn login(no_browser: bool) -> Result<AntigravityTokens> {
             eprintln!("{qr}\n");
         }
 
-        let browser_opened = open::that(&auth_url).is_ok();
+        let browser_opened = crate::companion_client::open_url(&auth_url);
         if browser_opened {
             eprintln!(
                 "Waiting up to 300s for automatic callback on {}",
@@ -300,7 +300,7 @@ async fn manual_login(
 
     eprintln!("\nManual Antigravity auth required.\n");
     eprintln!("Open this URL in your browser:\n\n{}\n", auth_url);
-    if let Some(qr) = crate::login_qr::indented_section(
+    if let Some(qr) = crate::auth::login_ui::qr_section(
         auth_url,
         "Scan this QR on another device if needed:",
         "    ",
@@ -309,7 +309,7 @@ async fn manual_login(
         eprintln!("{qr}\n");
     }
     if !crate::auth::browser_suppressed(no_browser) {
-        let _ = open::that(auth_url);
+        let _ = crate::companion_client::open_url(auth_url);
     }
     eprintln!(
         "After approving access, paste the full callback URL (or query string) here so jcode can verify the login state.\n"
@@ -319,7 +319,7 @@ async fn manual_login(
     );
     eprint!("Callback URL: ");
     io::stdout().flush()?;
-    let input = crate::secret_input::read_secret_line()?;
+    let input = crate::auth::login_ui::read_secret_line()?;
     if input.trim().is_empty() {
         anyhow::bail!("No callback URL provided.");
     }
@@ -458,6 +458,7 @@ fn project_lookup_endpoints(configured_endpoint: &str) -> Vec<String> {
 }
 
 pub async fn fetch_project_id(access_token: &str) -> Result<String> {
+<<<<<<< HEAD
     // Try the configured endpoint (`KCODE_ANTIGRAVITY_ENDPOINT`, defaulting to
     // the daily Cloud Code host) before the fixed fallback list. Without this,
     // an account whose project can only be resolved through an explicitly
@@ -466,6 +467,41 @@ pub async fn fetch_project_id(access_token: &str) -> Result<String> {
     let configured_endpoint = jcode_provider_antigravity::antigravity_endpoint();
     let candidate_endpoints = project_lookup_endpoints(&configured_endpoint);
     fetch_project_id_from_endpoints(access_token, &candidate_endpoints).await
+||||||| 752df77d3
+=======
+    // Try the configured endpoint (`JCODE_ANTIGRAVITY_ENDPOINT`, defaulting to
+    // the daily Cloud Code host) before the fixed fallback list. Without this,
+    // an account whose project can only be resolved through an explicitly
+    // configured endpoint would have its project lookup probe only the
+    // hardcoded hosts below, never the one actually configured for inference.
+    let configured_endpoint = jcode_provider_antigravity::antigravity_endpoint();
+    let candidate_endpoints = project_lookup_endpoints(&configured_endpoint);
+    fetch_project_id_from_endpoints(access_token, &candidate_endpoints).await
+}
+
+#[derive(Serialize)]
+struct ProjectLookupRequest<'a> {
+    metadata: ProjectLookupMetadata<'a>,
+}
+
+// Field order matches the legacy serde_json map's serialized key order.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProjectLookupMetadata<'a> {
+    ide_type: &'a str,
+    platform: &'a str,
+    plugin_type: &'a str,
+}
+
+fn project_lookup_request(platform: &str) -> ProjectLookupRequest<'_> {
+    ProjectLookupRequest {
+        metadata: ProjectLookupMetadata {
+            ide_type: "ANTIGRAVITY",
+            platform,
+            plugin_type: "GEMINI",
+        },
+    }
+>>>>>>> origin/feat/desktop-canvas-journal
 }
 
 /// Core of [`fetch_project_id`], taking an explicit ordered endpoint list so
@@ -484,13 +520,7 @@ async fn fetch_project_id_from_endpoints(
 ) -> Result<String> {
     let client = crate::provider::shared_http_client();
     let headers = antigravity_headers(access_token)?;
-    let body = serde_json::json!({
-        "metadata": {
-            "ideType": "ANTIGRAVITY",
-            "platform": metadata_platform(),
-            "pluginType": "GEMINI"
-        }
-    });
+    let body = project_lookup_request(metadata_platform());
     let mut errors = Vec::new();
 
     for base_url in candidate_endpoints {
@@ -671,6 +701,41 @@ mod tests {
     }
 
     #[test]
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+    fn project_lookup_request_matches_legacy_bytes_and_builder_owns_body() {
+        let legacy = serde_json::json!({
+            "metadata": {
+                "ideType": "ANTIGRAVITY",
+                "platform": metadata_platform(),
+                "pluginType": "GEMINI"
+            }
+        });
+        let expected = serde_json::to_vec(&legacy).expect("serialize legacy metadata");
+        assert_eq!(
+            expected,
+            br#"{"metadata":{"ideType":"ANTIGRAVITY","platform":"PLATFORM_UNSPECIFIED","pluginType":"GEMINI"}}"#
+        );
+        let client = reqwest::Client::new();
+        let builder = {
+            let platform = metadata_platform().to_owned();
+            let body = project_lookup_request(&platform);
+            assert!(std::ptr::eq(body.metadata.platform, platform.as_str()));
+            assert_eq!(serde_json::to_vec(&body).unwrap(), expected);
+            client
+                .post("http://localhost/v1internal:loadCodeAssist")
+                .json(&body)
+        };
+        let request = builder.build().expect("build request after metadata drops");
+        assert_eq!(
+            request.body().and_then(reqwest::Body::as_bytes),
+            Some(expected.as_slice())
+        );
+    }
+
+    #[test]
+>>>>>>> origin/feat/desktop-canvas-journal
     fn project_lookup_tries_configured_endpoint_first() {
         let endpoints = project_lookup_endpoints("https://configured.example.com");
         assert_eq!(endpoints[0], "https://configured.example.com");

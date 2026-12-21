@@ -55,11 +55,8 @@ use macos_terminal::load_preferred_macos_terminal;
 use macos_terminal::paused_jcode_shell_command;
 #[cfg(target_os = "macos")]
 use macos_terminal::save_preferred_macos_terminal;
-// `MacTerminalKind` is used by the notice helper and its tests, but every
-// `effective_macos_terminal()` caller is macOS-only, so the gates must differ:
-// one import was otherwise unused in a non-macOS test build.
-#[cfg(target_os = "macos")]
-use macos_terminal::effective_macos_terminal;
+#[cfg(any(test, target_os = "macos"))]
+use macos_terminal::{MacTerminalKind, effective_macos_terminal};
 #[cfg(windows)]
 use windows_setup::{
     create_windows_desktop_shortcut, maybe_show_windows_setup_hints, run_setup_hotkey_windows,
@@ -125,6 +122,11 @@ pub struct SetupHintsState {
     /// small number of spaced repetitions.
     #[serde(default)]
     pub cli_launch_hint_shown_count: HashMap<String, u64>,
+    /// Set once the first-run onboarding start choice ("Find bugs in my most
+    /// active repo" / "Start a new session") has been shown. Onboarding never
+    /// auto-starts again after this.
+    #[serde(default)]
+    pub onboarding_start_choice_shown: bool,
 }
 
 /// Serde default helper: fields documented as "true by default".
@@ -154,6 +156,7 @@ impl Default for SetupHintsState {
             launch_hotkey_usage: HashMap::new(),
             cli_launch_hint_last_shown: HashMap::new(),
             cli_launch_hint_shown_count: HashMap::new(),
+            onboarding_start_choice_shown: false,
         }
     }
 }
@@ -318,8 +321,8 @@ fn load_launch_hotkeys_config() -> jcode_config_types::LaunchHotkeysConfig {
     };
     let path = dir.join("config.toml");
     // Startup calls this several times (hotkey notice, resolve, install
-    // checks), each a full TOML parse. Memoize on path, mtime and length so
-    // edits are still picked up immediately.
+    // checks), each a full TOML parse of config.toml. Memoize on the file's
+    // path, mtime and length so edits are still picked up immediately.
     type Key = (
         std::path::PathBuf,
         Option<std::time::SystemTime>,

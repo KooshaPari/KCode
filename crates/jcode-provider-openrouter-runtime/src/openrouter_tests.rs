@@ -2,6 +2,7 @@ use super::*;
 use bytes::Bytes;
 use futures::StreamExt;
 use jcode_provider_openrouter::stream::OpenRouterStream;
+
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -113,193 +114,8 @@ fn isolate_openrouter_autodetect_env() -> Vec<EnvVarGuard> {
     guards
 }
 
-#[test]
-fn test_has_credentials() {
-    let _has_creds = OpenRouterProvider::has_credentials();
-}
-
-#[test]
-fn openai_compatible_models_endpoint_allows_minimal_model_objects() {
-    let parsed = parse_openai_compatible_models_response(
-        r#"{
-            "object": "list",
-            "data": [
-                {"id": "glm-51-nvfp4", "object": "model", "created": null, "owned_by": null},
-                {"id": "gte-qwen2-7b", "object": "model"}
-            ]
-        }"#,
-    )
-    .expect("minimal OpenAI-compatible /models response should parse");
-
-    assert_eq!(parsed.len(), 2);
-    assert_eq!(parsed[0].id, "glm-51-nvfp4");
-    assert_eq!(parsed[0].name, "");
-}
-
-#[test]
-fn openai_compatible_models_endpoint_allows_chutes_numeric_pricing() {
-    let parsed = parse_openai_compatible_models_response(
-        r#"{
-            "object": "list",
-            "data": [{
-                "id": "Qwen/Qwen3-32B-TEE",
-                "root": "Qwen/Qwen3-32B-FP8",
-                "price": {
-                    "input": {"tao": 0.0002439746644509701, "usd": 0.08},
-                    "output": {"tao": 0.0007319239933529102, "usd": 0.24}
-                },
-                "object": "model",
-                "parent": null,
-                "created": 1778439139,
-                "pricing": {
-                    "prompt": 0.08,
-                    "completion": 0.24,
-                    "input_cache_read": 0.04
-                },
-                "owned_by": "sglang",
-                "context_length": 40960,
-                "supported_features": ["json_mode", "tools"]
-            }]
-        }"#,
-    )
-    .expect("Chutes /models response with numeric pricing should parse");
-
-    assert_eq!(parsed.len(), 1);
-    assert_eq!(parsed[0].id, "Qwen/Qwen3-32B-TEE");
-    assert_eq!(parsed[0].pricing.prompt.as_deref(), Some("0.08"));
-    assert_eq!(parsed[0].pricing.completion.as_deref(), Some("0.24"));
-    assert_eq!(parsed[0].pricing.input_cache_read.as_deref(), Some("0.04"));
-}
-
-#[test]
-fn openai_compatible_models_endpoint_allows_together_top_level_array() {
-    let parsed = parse_openai_compatible_models_response(
-        r#"[
-            {
-                "id": "Austism/chronos-hermes-13b",
-                "object": "model",
-                "created": 1692896905,
-                "type": "chat",
-                "display_name": "Chronos Hermes (13B)",
-                "context_length": 2048,
-                "pricing": {
-                    "input": 0.3,
-                    "output": 0.3,
-                    "cached_input": 0.2
-                }
-            }
-        ]"#,
-    )
-    .expect("Together /models top-level array should parse");
-
-    assert_eq!(parsed.len(), 1);
-    assert_eq!(parsed[0].id, "Austism/chronos-hermes-13b");
-    assert_eq!(parsed[0].name, "Chronos Hermes (13B)");
-    assert_eq!(parsed[0].context_length, Some(2048));
-    assert_eq!(parsed[0].pricing.prompt.as_deref(), Some("0.3"));
-    assert_eq!(parsed[0].pricing.completion.as_deref(), Some("0.3"));
-    assert_eq!(parsed[0].pricing.input_cache_read.as_deref(), Some("0.2"));
-}
-
-#[test]
-fn openai_compatible_models_endpoint_allows_models_array_with_name_ids() {
-    let parsed = parse_openai_compatible_models_response(
-        r#"{
-            "models": [{
-                "name": "accounts/fireworks/models/example",
-                "displayName": "Example Fireworks Model",
-                "contextLength": 8192
-            }]
-        }"#,
-    )
-    .expect("models array with name-based identifiers should parse");
-
-    assert_eq!(parsed.len(), 1);
-    assert_eq!(parsed[0].id, "accounts/fireworks/models/example");
-    assert_eq!(parsed[0].name, "accounts/fireworks/models/example");
-    assert_eq!(parsed[0].context_length, Some(8192));
-}
-
-#[test]
-fn openai_compatible_models_endpoint_reads_llamacpp_meta_n_ctx() {
-    // llama.cpp's /v1/models only exposes the context window inside `meta`
-    // (issue #447). The `data` entry mirrors llama.cpp's response shape.
-    let parsed = parse_openai_compatible_models_response(
-        r#"{
-            "object": "list",
-            "data": [{
-                "id": "unsloth/gemma-4-31B-it-UD-Q8_K_XL",
-                "object": "model",
-                "created": 1783253170,
-                "owned_by": "llamacpp",
-                "meta": {
-                    "vocab_type": 2,
-                    "n_vocab": 262144,
-                    "n_ctx": 262144,
-                    "n_ctx_train": 262144,
-                    "n_embd": 5376
-                }
-            }]
-        }"#,
-    )
-    .expect("llama.cpp /v1/models response should parse");
-
-    assert_eq!(parsed.len(), 1);
-    assert_eq!(parsed[0].id, "unsloth/gemma-4-31B-it-UD-Q8_K_XL");
-    assert_eq!(parsed[0].context_length, Some(262144));
-}
-
-#[test]
-fn named_openai_compatible_provider_sets_catalog_cache_namespace() {
-    let _lock = ENV_LOCK.lock();
-    let _namespace = EnvVarGuard::remove("KCODE_OPENROUTER_CACHE_NAMESPACE");
-    let _key = EnvVarGuard::set("TEST_NAMED_COMPAT_KEY", "test-key");
-
-    let profile = jcode_base::config::NamedProviderConfig {
-        base_url: "https://llm.example.com/v1".to_string(),
-        api_key_env: Some("TEST_NAMED_COMPAT_KEY".to_string()),
-        model_catalog: true,
-        default_model: Some("example-model".to_string()),
-        ..Default::default()
-    };
-
-    let _provider = OpenRouterProvider::new_named_openai_compatible("example-compat", &profile)
-        .expect("named profile should initialize");
-
-    assert_eq!(
-        std::env::var("KCODE_OPENROUTER_CACHE_NAMESPACE").as_deref(),
-        Ok("example-compat")
-    );
-}
-
-#[test]
-fn named_openai_compatible_provider_exposes_static_models_as_routes() {
-    let _lock = ENV_LOCK.lock();
-    let _namespace = EnvVarGuard::remove("KCODE_OPENROUTER_CACHE_NAMESPACE");
-    let _key = EnvVarGuard::set("TEST_NAMED_COMPAT_KEY", "test-key");
-
-    let profile = jcode_base::config::NamedProviderConfig {
-        base_url: "https://llm.example.com/v1".to_string(),
-        api_key_env: Some("TEST_NAMED_COMPAT_KEY".to_string()),
-        model_catalog: true,
-        default_model: Some("glm-51-nvfp4".to_string()),
-        models: vec![jcode_base::config::NamedProviderModelConfig {
-            id: "glm-51-nvfp4".to_string(),
-            ..Default::default()
-        }],
-        ..Default::default()
-    };
-
-    let provider = OpenRouterProvider::new_named_openai_compatible("comtegra-test", &profile)
-        .expect("named profile should initialize");
-    let routes = provider.model_routes();
-
-    assert!(routes.iter().any(|route| {
-        route.model == "glm-51-nvfp4"
-            && route.api_method == "openai-compatible:comtegra-test"
-            && route.available
-    }));
-}
+#[path = "openrouter_tests/catalog_shape_tests.rs"]
+mod catalog_shape_tests;
 
 #[test]
 fn direct_openai_compatible_provider_advertises_image_input_support() {
@@ -502,7 +318,8 @@ fn deepseek_image_input_captured_requests_preserve_only_allowed_pixels() {
                 media_type: "image/png".to_string(),
                 data: pixels.to_string(),
             },
-        ],
+        ]
+        .into(),
         timestamp: None,
         tool_duration_ms: None,
     }];
@@ -600,7 +417,8 @@ fn direct_deepseek_profile_omits_image_url_parts() {
                 media_type: "image/png".to_string(),
                 data: "aW1hZ2U=".to_string(),
             },
-        ],
+        ]
+        .into(),
         timestamp: None,
         tool_duration_ms: None,
     }];
@@ -669,7 +487,8 @@ fn interrupted_reasoning_only_assistant_message_is_not_sent_empty() {
             content: vec![ContentBlock::Text {
                 text: "do a thing".to_string(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -679,7 +498,8 @@ fn interrupted_reasoning_only_assistant_message_is_not_sent_empty() {
             role: Role::Assistant,
             content: vec![ContentBlock::Reasoning {
                 text: "thinking about the request".to_string(),
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -688,7 +508,8 @@ fn interrupted_reasoning_only_assistant_message_is_not_sent_empty() {
             content: vec![ContentBlock::Text {
                 text: "actually do this instead".to_string(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -762,7 +583,8 @@ fn interrupted_reasoning_only_assistant_message_keeps_reasoning_with_content() {
             content: vec![ContentBlock::Text {
                 text: "do a thing".to_string(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -770,7 +592,8 @@ fn interrupted_reasoning_only_assistant_message_keeps_reasoning_with_content() {
             role: Role::Assistant,
             content: vec![ContentBlock::Reasoning {
                 text: "thinking about the request".to_string(),
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -779,7 +602,8 @@ fn interrupted_reasoning_only_assistant_message_keeps_reasoning_with_content() {
             content: vec![ContentBlock::Text {
                 text: "actually do this instead".to_string(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -856,7 +680,8 @@ fn kimi_for_coding_tool_call_message_includes_reasoning_content() {
             content: vec![ContentBlock::Text {
                 text: "list the files".to_string(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -869,7 +694,8 @@ fn kimi_for_coding_tool_call_message_includes_reasoning_content() {
                 name: "bash".to_string(),
                 input: serde_json::json!({"command": "ls"}),
                 thought_signature: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -879,7 +705,8 @@ fn kimi_for_coding_tool_call_message_includes_reasoning_content() {
                 tool_use_id: "call_1".to_string(),
                 content: "a.txt\nb.txt".to_string(),
                 is_error: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -950,7 +777,8 @@ fn direct_compatible_deepseek_tool_call_replays_reasoning_content() {
             content: vec![ContentBlock::Text {
                 text: "list the files".to_string(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -966,7 +794,8 @@ fn direct_compatible_deepseek_tool_call_replays_reasoning_content() {
                     input: serde_json::json!({"command": "ls"}),
                     thought_signature: None,
                 },
-            ],
+            ]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -976,7 +805,8 @@ fn direct_compatible_deepseek_tool_call_replays_reasoning_content() {
                 tool_use_id: "call_1".to_string(),
                 content: "a.txt\nb.txt".to_string(),
                 is_error: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         },
@@ -1436,6 +1266,7 @@ fn make_provider() -> OpenRouterProvider {
         supports_provider_features: true,
         supports_model_catalog: true,
         profile_id: None,
+        builtin_azure: false,
         reasoning_effort_support: None,
         disable_reasoning_heuristics: false,
         static_reasoning_config: HashMap::new(),
@@ -1470,6 +1301,7 @@ fn make_custom_compatible_provider() -> OpenRouterProvider {
         supports_provider_features: false,
         supports_model_catalog: true,
         profile_id: None,
+        builtin_azure: false,
         reasoning_effort_support: None,
         disable_reasoning_heuristics: false,
         static_reasoning_config: HashMap::new(),
@@ -1556,15 +1388,7 @@ fn direct_deepseek_profile_exposes_max_reasoning_effort() {
 
     assert_eq!(
         provider.available_efforts(),
-        vec![
-            "none",
-            "low",
-            "medium",
-            "high",
-            "max",
-            "swarm",
-            "swarm-deep"
-        ]
+        vec!["none", "low", "medium", "high", "max", "swarm"]
     );
     provider
         .set_reasoning_effort("max")
@@ -1618,16 +1442,7 @@ fn openrouter_profile_exposes_unified_reasoning_effort() {
 
     assert_eq!(
         provider.available_efforts(),
-        vec![
-            "none",
-            "minimal",
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "swarm",
-            "swarm-deep"
-        ]
+        vec!["none", "minimal", "low", "medium", "high", "xhigh", "swarm"]
     );
     provider
         .set_reasoning_effort("minimal")
@@ -1652,16 +1467,7 @@ fn openrouter_with_openrouter_profile_id_exposes_unified_reasoning_effort() {
 
     assert_eq!(
         provider.available_efforts(),
-        vec![
-            "none",
-            "minimal",
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "swarm",
-            "swarm-deep"
-        ]
+        vec!["none", "minimal", "low", "medium", "high", "xhigh", "swarm"]
     );
     provider
         .set_reasoning_effort("high")
@@ -1701,7 +1507,8 @@ fn openrouter_chat_request_sends_unified_reasoning_effort() {
         content: vec![ContentBlock::Text {
             text: "hello".to_string(),
             cache_control: None,
-        }],
+        }]
+        .into(),
         timestamp: None,
         tool_duration_ms: None,
     }];
@@ -1813,7 +1620,8 @@ async fn live_openrouter_unified_reasoning_smoke() -> Result<()> {
             content: vec![ContentBlock::Text {
                 text: "Live smoke test: answer exactly OK.".to_string(),
                 cache_control: None,
-            }],
+            }]
+            .into(),
             timestamp: None,
             tool_duration_ms: None,
         }];
@@ -1866,7 +1674,8 @@ fn direct_deepseek_chat_request_sends_reasoning_effort() {
         content: vec![ContentBlock::Text {
             text: "hello".to_string(),
             cache_control: None,
-        }],
+        }]
+        .into(),
         timestamp: None,
         tool_duration_ms: None,
     }];
@@ -1903,6 +1712,58 @@ fn direct_deepseek_chat_request_sends_reasoning_effort() {
 }
 
 #[test]
+fn sol_compatible_request_sends_low_reasoning_effort() {
+    let (api_base, request_rx) = spawn_single_response_chat_server();
+    let provider = OpenRouterProvider {
+        api_base,
+        model: Arc::new(RwLock::new("gpt-6.1-sol".to_string())),
+        supports_provider_features: false,
+        supports_model_catalog: false,
+        send_openrouter_headers: false,
+        ..make_custom_compatible_provider()
+    };
+    provider
+        .set_reasoning_effort("low")
+        .expect("Sol supports low effort");
+    assert_eq!(provider.reasoning_effort().as_deref(), Some("low"));
+    let messages = vec![Message {
+        role: Role::User,
+        content: vec![ContentBlock::Text {
+            text: "hello".to_string(),
+            cache_control: None,
+        }]
+        .into(),
+        timestamp: None,
+        tool_duration_ms: None,
+    }];
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let mut stream = provider.complete(&messages, &[], "", None).await.unwrap();
+        while let Some(event) = stream.next().await {
+            event.unwrap();
+        }
+    });
+    let request = request_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(request.contains(r#""model":"gpt-6.1-sol""#), "{request}");
+    assert!(request.contains(r#""reasoning_effort":"low""#), "{request}");
+
+    let disabled = OpenRouterProvider {
+        reasoning_effort_support: Some(false),
+        ..make_custom_compatible_provider()
+    };
+    disabled.set_model("gpt-6.1-sol").unwrap();
+    assert!(disabled.set_reasoning_effort("low").is_err());
+    for unknown in ["gpt-6", "gpt-6.1-sol-pro", "gpt-7"] {
+        assert!(!OpenRouterProvider::model_is_openai_reasoning_family(
+            unknown
+        ));
+    }
+}
+
+#[test]
 fn direct_openai_compatible_chat_request_preserves_max_reasoning_effort() {
     let (api_base, request_rx) = spawn_single_response_chat_server();
     let provider = OpenRouterProvider {
@@ -1923,7 +1784,8 @@ fn direct_openai_compatible_chat_request_preserves_max_reasoning_effort() {
         content: vec![ContentBlock::Text {
             text: "hello".to_string(),
             cache_control: None,
-        }],
+        }]
+        .into(),
         timestamp: None,
         tool_duration_ms: None,
     }];
@@ -3223,9 +3085,11 @@ fn midstream_transport_fault_emits_retry_rollback_before_replay() {
             false,
             new_conversation_id(),
             request,
+            false,
             tx,
             Arc::new(Mutex::new(None)),
             "test-model".to_string(),
+            false,
         )
         .await;
 
@@ -3302,15 +3166,7 @@ fn compat_profile_serving_deepseek_model_supports_reasoning_effort() {
     provider.set_model("deepseek-v4-flash").unwrap();
     assert_eq!(
         provider.available_efforts(),
-        vec![
-            "none",
-            "low",
-            "medium",
-            "high",
-            "max",
-            "swarm",
-            "swarm-deep"
-        ]
+        vec!["none", "low", "medium", "high", "max", "swarm"]
     );
     provider
         .set_reasoning_effort("high")
@@ -3327,6 +3183,7 @@ fn compat_profile_serving_gpt_family_model_supports_reasoning_effort() {
 
     for model in [
         "gpt-5.3-codex-spark",
+        "gpt-6.1-sol",
         "gpt-5.5",
         "gpt-5.1-codex-mini",
         "o1",
@@ -3336,15 +3193,7 @@ fn compat_profile_serving_gpt_family_model_supports_reasoning_effort() {
         assert_eq!(
             provider.available_efforts(),
             vec![
-                "none",
-                "minimal",
-                "low",
-                "medium",
-                "high",
-                "xhigh",
-                "max",
-                "swarm",
-                "swarm-deep"
+                "none", "minimal", "low", "medium", "high", "xhigh", "max", "swarm"
             ],
             "{model} should expose OpenAI effort vocabulary"
         );
@@ -3391,15 +3240,7 @@ fn named_profile_supports_reasoning_effort_config_override() {
     force_on.set_model("not-a-deepseek-model").unwrap();
     assert_eq!(
         force_on.available_efforts(),
-        vec![
-            "none",
-            "low",
-            "medium",
-            "high",
-            "max",
-            "swarm",
-            "swarm-deep"
-        ]
+        vec!["none", "low", "medium", "high", "max", "swarm"]
     );
     force_on
         .set_reasoning_effort("medium")
@@ -3571,7 +3412,8 @@ model_catalog = false
         content: vec![ContentBlock::Text {
             text: "hello".to_string(),
             cache_control: None,
-        }],
+        }]
+        .into(),
         timestamp: None,
         tool_duration_ms: None,
     }];
@@ -3642,3 +3484,27 @@ fn named_openai_compatible_provider_keeps_stable_name_and_profile_display_name()
 
 #[path = "openrouter_wire_tests.rs"]
 mod wire_tests;
+
+#[test]
+fn venice_disables_venice_system_prompt_by_default_but_user_can_override() {
+    let body = OpenRouterProvider::with_profile_default_extra_body(Some("venice"), None).unwrap();
+    assert_eq!(
+        body["venice_parameters"]["include_venice_system_prompt"],
+        serde_json::json!(false)
+    );
+    let user = serde_json::json!({"venice_parameters": {"include_venice_system_prompt": true}})
+        .as_object()
+        .cloned();
+    let body = OpenRouterProvider::with_profile_default_extra_body(Some("venice"), user).unwrap();
+    assert_eq!(
+        body["venice_parameters"]["include_venice_system_prompt"],
+        serde_json::json!(true)
+    );
+    assert!(OpenRouterProvider::with_profile_default_extra_body(Some("cerebras"), None).is_none());
+}
+
+#[path = "catalog_auth_tests.rs"]
+mod catalog_auth;
+
+#[path = "openrouter_tests_additional_tests.rs"]
+mod additional_cache_breakpoint_preserves_shared_payload_when_already_marked;

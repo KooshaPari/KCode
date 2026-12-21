@@ -1097,7 +1097,16 @@ if ($DownloadMode -eq "tar") {
         Write-Err "Failed to clone $Repo at $Version (exit code: $($gitCloneResult.ExitCode))"
     }
 
+<<<<<<< HEAD
     Write-Info "Building kcode from source (this can take several minutes)..."
+||||||| 752df77d3
+    Write-Info "Building jcode from source (this can take several minutes)..."
+=======
+    Write-Info "Building jcode from source (this can take several minutes)..."
+    # .cargo/config.toml sets a POSIX shell rustc wrapper for local builds.
+    # Windows cannot run it, so clear it for this build.
+    $env:CARGO_BUILD_RUSTC_WRAPPER = ""
+>>>>>>> origin/feat/desktop-canvas-journal
     $cargoResult = Invoke-ProcessWithTimeout -FilePath "cargo" -ArgumentList @(
         "build", "--release", "--locked", "-p", "kcode", "--bin", "kcode",
         "--manifest-path", (Join-Path $SrcDir "Cargo.toml")

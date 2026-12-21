@@ -6,7 +6,42 @@
 
 use crossterm::event::{KeyCode, KeyModifiers};
 
+<<<<<<< HEAD
 /// Put a Gemini CLI login where the detector looks (`$KCODE_HOME/external`).
+||||||| 752df77d3
+#[test]
+fn onboarding_sim_starts_steps_and_exits() {
+    let mut app = create_test_app();
+    assert!(!app.onboarding_sim_active());
+
+    // Cmd+5 starts the simulator on the first screen.
+    app.handle_key(KeyCode::Char('5'), KeyModifiers::SUPER)
+        .unwrap();
+    assert!(app.onboarding_sim_active(), "Cmd+5 should start the sim");
+    assert!(
+        app.onboarding_welcome_active(),
+        "sim should render the onboarding welcome screen"
+    );
+    // First screen is the LoginOpenAi prompt.
+    assert!(matches!(
+        app.onboarding_phase(),
+        Some(OnboardingPhase::LoginOpenAi { .. })
+    ));
+
+    // Tab advances to the import-review screen.
+    app.handle_key(KeyCode::Tab, KeyModifiers::NONE).unwrap();
+    assert!(matches!(
+        app.onboarding_phase(),
+        Some(OnboardingPhase::Login { import: Some(_) })
+    ));
+
+    // Esc exits and clears all onboarding state.
+    app.handle_key(KeyCode::Esc, KeyModifiers::NONE).unwrap();
+    assert!(!app.onboarding_sim_active(), "Esc should stop the sim");
+    assert!(app.onboarding_phase().is_none());
+=======
+/// Put a Gemini CLI login where the detector looks (`$JCODE_HOME/external`).
+>>>>>>> origin/feat/desktop-canvas-journal
 fn write_fake_gemini_cli_login() -> std::path::PathBuf {
     let path = crate::storage::user_home_path(".gemini/oauth_creds.json").unwrap();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -119,6 +154,7 @@ fn rehearsal_telemetry_choice_is_not_saved() {
         write_fake_gemini_cli_login();
         let mut app = create_test_app();
         app.start_onboarding_simulator();
+<<<<<<< HEAD
         let before = crate::tui::app::onboarding_flow::TelemetryLevel::current();
 
         // Open telemetry settings, pick "Send nothing".
@@ -133,6 +169,23 @@ fn rehearsal_telemetry_choice_is_not_saved() {
             before
         );
         let marker = std::path::Path::new(&std::env::var_os("KCODE_HOME").unwrap())
+||||||| 752df77d3
+fn altgr_5_does_not_start_onboarding_simulator() {
+=======
+        let before = crate::telemetry::category_settings();
+
+        // Open telemetry settings, uncheck everything, Continue.
+        app.handle_key(KeyCode::Char('t'), KeyModifiers::NONE)
+            .unwrap();
+        app.handle_key(KeyCode::Char('n'), KeyModifiers::NONE).unwrap();
+        app.handle_key(KeyCode::Enter, KeyModifiers::NONE).unwrap();
+
+        assert_eq!(
+            crate::telemetry::category_settings(),
+            before
+        );
+        let marker = std::path::Path::new(&std::env::var_os("JCODE_HOME").unwrap())
+>>>>>>> origin/feat/desktop-canvas-journal
             .join("no_telemetry");
         assert!(!marker.exists(), "rehearsal must not write telemetry markers");
     });

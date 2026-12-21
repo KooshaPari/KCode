@@ -1,3 +1,10 @@
+#[path = "commands_release_prompts.rs"]
+mod release_prompts;
+pub(super) use release_prompts::*;
+#[path = "commands_manual_subagent.rs"]
+mod manual_subagent;
+use manual_subagent::launch_manual_subagent;
+
 pub(super) use super::commands_improve::{
     build_improve_prompt, build_improve_resume_prompt, build_refactor_prompt,
     build_refactor_resume_prompt, format_improve_status, format_refactor_status,
@@ -14,12 +21,14 @@ pub(super) use super::commands_review::queue_autojudge_remote;
 pub(super) use super::commands_review::{
     ImproveCommand, ManualSubagentSpec, RefactorCommand, autojudge_status_message,
     autoreview_status_message, build_autojudge_startup_message, build_autoreview_startup_message,
-    build_judge_startup_message, build_review_startup_message, current_feedback_target_session_id,
-    handle_autojudge_command_local, handle_autoreview_command_local, handle_judge_command_local,
-    handle_observe_command, handle_review_command_local, launch_forked_session_local,
-    launch_prompt_in_new_session_local, maybe_trigger_autojudge_local,
-    maybe_trigger_autoreview_local, preferred_one_shot_review_override,
-    prepare_review_spawned_session, queue_review_spawn_remote, reset_current_session,
+    build_judge_startup_message, build_review_startup_message, current_autojudge_model_override,
+    current_autoreview_model_override, current_feedback_target_session_id,
+    current_judge_model_override, current_review_model_override, handle_autojudge_command_local,
+    handle_autoreview_command_local, handle_judge_command_local, handle_observe_command,
+    handle_review_command_local, launch_forked_session_local, launch_prompt_in_new_session_local,
+    maybe_trigger_autojudge_local, maybe_trigger_autoreview_local,
+    preferred_one_shot_review_override, prepare_review_spawned_session, queue_review_spawn_remote,
+    reset_current_session,
 };
 pub(super) use super::todos_view::handle_todos_view_command;
 use super::{App, DisplayMessage, LocalRewindUndoSnapshot, ProcessingStatus};
@@ -62,6 +71,27 @@ pub(super) fn is_todo_confidence_summary_message(message: &str) -> bool {
         || message.starts_with("All todos are done. Todo confidence summary:")
 }
 
+fn is_incomplete_todo_poke(message: &str) -> bool {
+    let trimmed = message.trim();
+    trimmed.starts_with("You have ")
+        && trimmed
+            .lines()
+            .next()
+            .is_some_and(|line| line.contains(" incomplete todo"))
+        && is_poke_message(trimmed)
+}
+
+/// An incomplete-todo poke can linger in the queue (for example re-queued
+/// after a server busy rejection) while the model finishes every todo.
+/// Sending it afterwards nags about finished work, so drop it at dispatch.
+pub(super) fn drop_stale_incomplete_todo_pokes(app: &App, messages: &mut Vec<String>) {
+    if messages.iter().any(|m| is_incomplete_todo_poke(m)) && incomplete_poke_todos(app).is_empty()
+    {
+        crate::logging::info("Dropping stale incomplete-todo poke: no open todos remain");
+        messages.retain(|m| !is_incomplete_todo_poke(m));
+    }
+}
+
 pub(super) fn queued_messages_are_only_pokes(messages: &[String]) -> bool {
     !messages.is_empty() && messages.iter().all(|message| is_poke_message(message))
 }
@@ -91,6 +121,7 @@ pub(super) fn disable_auto_poke(app: &mut App) -> usize {
     app.todo_confidence_spike_challenged = false;
     app.todo_completion_gate_attempts = 0;
     app.last_auto_poke_fingerprint = None;
+    app.auto_poke_attempts = 0;
     app.last_todo_ownership_fingerprint = None;
     app.todo_gate_digest_delivered = false;
     cleared
@@ -224,6 +255,7 @@ pub(super) fn activate_auto_poke(app: &mut App) -> PokeActivation {
     app.todo_confidence_spike_challenged = false;
     app.todo_completion_gate_attempts = 0;
     app.last_auto_poke_fingerprint = None;
+    app.auto_poke_attempts = 0;
     app.last_todo_ownership_fingerprint = None;
     // Re-arming starts a fresh review cycle, so the deferred quality digest is
     // eligible to be delivered again for the upcoming work.
@@ -340,10 +372,22 @@ pub(super) fn create_transfer_session_from_parent(
     parent: &crate::session::Session,
     compaction: Option<crate::session::StoredCompactionState>,
 ) -> anyhow::Result<(String, String)> {
-    let todos = crate::todo::load_todos(parent_session_id).unwrap_or_default();
+    let mut todos = crate::todo::load_todos(parent_session_id).unwrap_or_default();
+    // Background task IDs belong to the parent session. Transfer the work,
+    // not foreign dependencies, and leave the parent's durable todos intact.
+    for todo in &mut todos {
+        todo.waiting_on.clear();
+        todo.waiting_reason = None;
+    }
     let mut child = crate::session::Session::create(Some(parent_session_id.to_string()), None);
     child.messages.clear();
+<<<<<<< HEAD
     child.compaction = compaction;
+||||||| 752df77d3
+    child.compaction = compaction;
+=======
+    child.compaction = compaction.map(std::sync::Arc::new);
+>>>>>>> origin/feat/desktop-canvas-journal
     child.system_prompt = parent.system_prompt.clone();
     child.working_dir = parent.working_dir.clone();
     child.model = parent.model.clone();
@@ -368,7 +412,7 @@ async fn prepare_transfer_session_local(
     let compaction = crate::compaction::build_transfer_compaction_state(
         provider,
         transfer_active_messages(&parent),
-        parent.compaction.clone(),
+        parent.compaction.as_deref().cloned(),
     )
     .await?;
     let (session_id, session_name) =
@@ -618,116 +662,6 @@ pub(super) fn parse_manual_subagent_spec(rest: &str) -> Result<ManualSubagentSpe
     })
 }
 
-fn launch_manual_subagent(app: &mut App, spec: ManualSubagentSpec) {
-    let description = derive_subagent_description(&spec.prompt);
-    let tool_call = crate::message::ToolCall {
-        id: id::new_id("call"),
-        name: "subagent".to_string(),
-        input: serde_json::json!({
-            "description": description,
-            "prompt": spec.prompt,
-            "subagent_type": spec.subagent_type,
-            "model": spec.model,
-            "session_id": spec.session_id,
-            "command": "/subagent",
-        }),
-        intent: None,
-        thought_signature: None,
-    };
-
-    app.push_display_message(DisplayMessage {
-        role: "tool".to_string(),
-        content: tool_call.name.clone(),
-        tool_calls: vec![],
-        duration_secs: None,
-        title: None,
-        tool_data: Some(tool_call.clone()),
-    });
-
-    let content_blocks = vec![ContentBlock::ToolUse {
-        id: tool_call.id.clone(),
-        name: tool_call.name.clone(),
-        input: tool_call.input.clone(),
-        thought_signature: None,
-    }];
-    app.add_provider_message(Message {
-        role: Role::Assistant,
-        content: content_blocks.clone(),
-        timestamp: Some(chrono::Utc::now()),
-        tool_duration_ms: None,
-    });
-    let message_id = app.session.add_message(Role::Assistant, content_blocks);
-    let _ = app.session.save();
-    app.subagent_status = Some("starting subagent".to_string());
-    app.set_status_notice("Running subagent");
-
-    let registry = app.registry.clone();
-    let session_id = app.session.id.clone();
-    let working_dir = app.session.working_dir.clone();
-    let tool_call_for_task = tool_call.clone();
-    tokio::spawn(async move {
-        Bus::global().publish(BusEvent::ToolUpdated(ToolEvent {
-            session_id: session_id.clone(),
-            message_id: message_id.clone(),
-            tool_call_id: tool_call_for_task.id.clone(),
-            tool_name: tool_call_for_task.name.clone(),
-            status: ToolStatus::Running,
-            intent: tool_call_for_task.intent.clone(),
-            title: None,
-        }));
-
-        let ctx = crate::tool::ToolContext {
-            session_id: session_id.clone(),
-            message_id: message_id.clone(),
-            tool_call_id: tool_call_for_task.id.clone(),
-            working_dir: working_dir.as_deref().map(PathBuf::from),
-            stdin_request_tx: None,
-            graceful_shutdown_signal: None,
-            execution_mode: crate::tool::ToolExecutionMode::Direct,
-        };
-
-        let start = Instant::now();
-        let result = registry
-            .execute(
-                &tool_call_for_task.name,
-                tool_call_for_task.input.clone(),
-                ctx,
-            )
-            .await;
-        let duration_ms = start.elapsed().as_millis() as u64;
-
-        let (output, is_error, title, status) = match result {
-            Ok(output) => {
-                crate::telemetry::record_tool_call();
-                (output.output, false, output.title, ToolStatus::Completed)
-            }
-            Err(error) => {
-                crate::telemetry::record_tool_failure();
-                (format!("Error: {}", error), true, None, ToolStatus::Error)
-            }
-        };
-
-        Bus::global().publish(BusEvent::ToolUpdated(ToolEvent {
-            session_id: session_id.clone(),
-            message_id,
-            tool_call_id: tool_call_for_task.id.clone(),
-            tool_name: tool_call_for_task.name.clone(),
-            status,
-            intent: tool_call_for_task.intent.clone(),
-            title: title.clone(),
-        }));
-
-        Bus::global().publish(BusEvent::ManualToolCompleted(ManualToolCompleted {
-            session_id,
-            tool_call: tool_call_for_task,
-            output,
-            is_error,
-            title,
-            duration_ms,
-        }));
-    });
-}
-
 fn handle_subagent_model_command(app: &mut App, trimmed: &str) -> bool {
     if !trimmed.starts_with("/subagent-model") {
         return false;
@@ -745,12 +679,78 @@ fn handle_subagent_model_command(app: &mut App, trimmed: &str) -> bool {
         .unwrap_or_default()
         .trim();
 
-    if rest.is_empty() || matches!(rest, "show" | "status") {
-        app.push_display_message(DisplayMessage::system(format!(
-            "Subagent model for this session: {}\n\nUse /subagent-model <name> to pin a model, or /subagent-model inherit to use the current model.",
-            current_subagent_model_summary(app)
-        )));
+    if rest.is_empty() || matches!(rest, "show" | "status" | "policy") {
+        let agents = crate::config::Config::load().agents;
+        app.push_display_message(DisplayMessage::system(
+            format_subagent_model_policy(app, &agents),
+        ));
         return true;
+    }
+
+    let (verb, argument) = match rest.split_once(char::is_whitespace) {
+        Some((verb, argument)) => (verb, argument.trim()),
+        None => (rest, ""),
+    };
+
+    match verb {
+        "allow" | "deny" | "default" | "premium" | "unpremium" => {
+            // Inner result carries whether the configured default was cleared.
+            let result: anyhow::Result<bool> = match verb {
+                "allow" if !argument.is_empty() => {
+                    // Bare ids are qualified at add time when the catalog can
+                    // tell us the route, so the whitelist never stores an
+                    // under-specified entry.
+                    resolve_policy_route_argument(app, argument).and_then(|route| {
+                        crate::config::Config::allow_swarm_model(&route).map(|()| false)
+                    })
+                }
+                "deny" if !argument.is_empty() => {
+                    crate::config::Config::deny_swarm_model(argument)
+                }
+                "default" => crate::config::Config::set_swarm_model_default(
+                    if argument.is_empty() || argument.eq_ignore_ascii_case("inherit") {
+                        None
+                    } else {
+                        Some(argument)
+                    },
+                )
+                .map(|()| false),
+                "premium" if !argument.is_empty() => {
+                    crate::config::Config::set_swarm_model_premium(argument, true).map(|()| false)
+                }
+                "unpremium" if !argument.is_empty() => {
+                    crate::config::Config::set_swarm_model_premium(argument, false).map(|()| false)
+                }
+                _ => {
+                    app.push_display_message(DisplayMessage::error(
+                        "Usage: /subagent-model allow|deny|premium|unpremium <route>, or /subagent-model default <route|inherit>."
+                            .to_string(),
+                    ));
+                    return true;
+                }
+            };
+
+            match result {
+                Ok(cleared_default) => {
+                    let agents = crate::config::Config::load().agents;
+                    let warning = if cleared_default {
+                        " (warning: that route was the configured default, so the default was cleared)"
+                    } else {
+                        ""
+                    };
+                    app.push_display_message(DisplayMessage::system(format!(
+                        "Saved swarm model policy: {verb} {argument}{warning}\n\n{}",
+                        format_subagent_model_policy(app, &agents)
+                    )));
+                    app.set_status_notice(format!("Swarm model policy: {verb} {argument}"));
+                }
+                Err(error) => app.push_display_message(DisplayMessage::error(format!(
+                    "Could not update the swarm model policy: {error}"
+                ))),
+            }
+            return true;
+        }
+        _ => {}
     }
 
     if matches!(rest, "inherit" | "reset" | "clear") {
@@ -764,6 +764,14 @@ fn handle_subagent_model_command(app: &mut App, trimmed: &str) -> bool {
         return true;
     }
 
+    // Reject an unlisted session pin up front with the same policy message the
+    // spawn layer would produce, instead of failing at the provider later.
+    let agents = crate::config::Config::load().agents;
+    if let Err(error) = agents.validate_swarm_model_request(Some(rest), false) {
+        app.push_display_message(DisplayMessage::error(error));
+        return true;
+    }
+
     app.session.subagent_model = Some(rest.to_string());
     let _ = app.session.save();
     app.push_display_message(DisplayMessage::system(format!(
@@ -772,6 +780,125 @@ fn handle_subagent_model_command(app: &mut App, trimmed: &str) -> bool {
     )));
     app.set_status_notice(format!("Subagent model → {}", rest));
     true
+}
+
+fn format_subagent_model_policy(app: &App, agents: &crate::config::AgentsConfig) -> String {
+    let routes = app.provider.model_routes();
+    let tier_for = |model: &str| {
+        routes
+            .iter()
+            .find(|route| {
+                route.model == model
+                    || format!("{}:{}", route.api_method, route.model) == model
+            })
+            .and_then(crate::provider::ModelRoute::estimated_reference_cost_micros)
+    };
+    let mut out = format!(
+        "Subagent model for this session: {}\nConfigured spawn default (agents.swarm_model): {}\n",
+        current_subagent_model_summary(app),
+        agents
+            .swarm_model
+            .as_deref()
+            .unwrap_or("none (workers inherit the coordinator's model)")
+    );
+    if agents.swarm_model_allowlist.is_empty() {
+        out.push_str(
+            "Swarm model whitelist (agents.swarm_model_allowlist): empty - no model override is permitted.\n",
+        );
+    } else {
+        out.push_str("Swarm model whitelist (agents.swarm_model_allowlist):\n");
+        for model in &agents.swarm_model_allowlist {
+            let cost = tier_for(model)
+                .map(|micros| {
+                    format!(
+                        " tier={} ~${:.2}/ref-task",
+                        subagent_cost_tier(micros),
+                        micros as f64 / 1_000_000.0
+                    )
+                })
+                .unwrap_or_else(|| " tier=unknown".to_string());
+            let premium = if agents.swarm_model_premium(model) {
+                " [premium: spawn needs premium_opt_in]"
+            } else {
+                ""
+            };
+            let default = agents
+                .swarm_model
+                .as_deref()
+                .is_some_and(|value| value == model);
+            out.push_str(&format!(
+                "- {model}{}{}{}\n",
+                if default { " (default)" } else { "" },
+                premium,
+                cost
+            ));
+        }
+        let mut blocked: Vec<&str> = routes
+            .iter()
+            .map(|route| route.model.as_str())
+            .filter(|model| !agents.swarm_model_allowed(model))
+            .collect();
+        blocked.sort_unstable();
+        blocked.dedup();
+        if !blocked.is_empty() {
+            out.push_str(&format!(
+                "Blocked (configured routes not on the whitelist): {}\n",
+                blocked.join(", ")
+            ));
+        }
+    }
+    out.push_str(
+        "\nCommands:\n\
+         /subagent-model allow <route>       add an exact route to the whitelist\n\
+         /subagent-model deny <route>        remove it (clears the default if it points there)\n\
+         /subagent-model default <route>     set the deterministic spawn default (must be whitelisted)\n\
+         /subagent-model premium <route>     require premium_opt_in: true for this route\n\
+         /subagent-model unpremium <route>   drop that acknowledgement\n\
+         /subagent-model <route>             pin this session's subagent model\n\
+         /subagent-model inherit             clear the session pin",
+    );
+    out
+}
+
+/// Informational cost band only; the whitelist is the admission gate.
+fn subagent_cost_tier(micros: u64) -> &'static str {
+    const CHEAP_LIMIT: u64 = 1_000_000;
+    match micros {
+        0 => "free",
+        m if m < CHEAP_LIMIT => "cheap",
+        _ => "premium",
+    }
+}
+
+/// Turn a whitelist argument into a route-qualified id.
+///
+/// Qualified ids pass through. A bare id is qualified only when exactly one
+/// configured route serves it; ambiguous ids are refused with the candidates so
+/// the operator can choose, and unknown ids are refused (with an empty catalog
+/// the argument is passed through unchanged because nothing can be checked).
+fn resolve_policy_route_argument(app: &App, argument: &str) -> anyhow::Result<String> {
+    let argument = argument.trim();
+    if argument.contains(':') {
+        return Ok(argument.to_string());
+    }
+    let routes = app.provider.model_routes();
+    if routes.is_empty() {
+        return Ok(argument.to_string());
+    }
+    match jcode_provider_core::spawn_model_candidates(&routes, argument) {
+        jcode_provider_core::SpawnModelCandidates::Qualifiable(route) => Ok(route),
+        jcode_provider_core::SpawnModelCandidates::Ambiguous(candidates) => anyhow::bail!(
+            "`{argument}` matches {} configured routes: {}. Qualify it with a route prefix, \
+             for example `{}`.",
+            candidates.len(),
+            candidates.join(", "),
+            candidates.first().cloned().unwrap_or_default()
+        ),
+        jcode_provider_core::SpawnModelCandidates::Unknown => anyhow::bail!(
+            "`{argument}` is not a configured route. Use `/model` to see available routes, \
+             then `/subagent-model allow <prefix>:{argument}`."
+        ),
+    }
 }
 
 fn handle_subagent_command(app: &mut App, trimmed: &str) -> bool {
@@ -1336,7 +1463,7 @@ pub(super) fn fork_session_with_prompt_local(app: &mut App, prompt: Option<&str>
     // Images attached to the input belong to the prompt being forked off, so
     // they travel with it instead of lingering on the parent's next message.
     let images = if prompt.is_some() {
-        std::mem::take(&mut app.pending_images)
+        app.take_pending_image_payloads()
     } else {
         Vec::new()
     };
@@ -1664,6 +1791,23 @@ pub(super) fn handle_session_command(app: &mut App, trimmed: &str) -> bool {
 
     if super::commands_cloud::parse_cloud_command(trimmed).is_some() {
         let session_id = active_session_id(app);
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+        if matches!(
+            super::commands_cloud::parse_cloud_command(trimmed),
+            Some(
+                super::commands_cloud::CloudCommand::Move { .. }
+                    | super::commands_cloud::CloudCommand::MoveSelected { .. }
+            )
+        ) && let Err(error) = app.session.save_prepared()
+        {
+            app.push_display_message(DisplayMessage::error(format!(
+                "Could not save this session before moving it: {error}. Nothing moved."
+            )));
+            return true;
+        }
+>>>>>>> origin/feat/desktop-canvas-journal
         super::commands_cloud::handle_cloud_command(app, trimmed, &session_id);
         return true;
     }
@@ -2037,7 +2181,7 @@ pub(super) fn handle_session_command(app: &mut App, trimmed: &str) -> bool {
         }
         history.push_str("\nUse /rewind N to rewind to message N (removes all messages after). After rewinding, use /rewind undo to restore the removed messages.");
 
-        app.push_display_message(DisplayMessage::system(history));
+        app.push_display_message(DisplayMessage::system(history).with_title("Rewind"));
         return true;
     }
 
@@ -2199,44 +2343,6 @@ pub(super) fn build_commit_push_prompt() -> String {
     prompt
 }
 
-fn build_release_prompt(before_bump_instruction: &str, release_instruction: &str) -> String {
-    let mut prompt = build_commit_push_prompt();
-    prompt.push(' ');
-    prompt.push_str("Then cut a release. Find the last release tag (git describe --tags --abbrev=0 or gh release list) and review everything that changed since it to pick the semver bump: patch for fixes and small internal changes, minor for new features, major only for breaking changes. ");
-    if !before_bump_instruction.is_empty() {
-        prompt.push_str(before_bump_instruction);
-        prompt.push(' ');
-    }
-    prompt.push_str("Bump the version in the root Cargo.toml, refresh Cargo.lock (for example with cargo check), and, if the repo has a changelog/ directory, write a user-facing changelog entry changelog/v<version>.json following changelog/README.md (translate commits into user-visible effects, skip internal-only changes, update changelog/index.json). Commit the version bump together with the changelog entry as one release-metadata commit, and push. ");
-    prompt.push_str(release_instruction);
-    prompt.push_str(" Do not force-push or move existing tags. Finally, report the new version, the commits created, the tag push, and the release status.");
-    prompt
-}
-
-pub(super) fn build_fast_release_prompt() -> String {
-    build_release_prompt(
-        "Before editing Cargo.toml or the changelog for the version bump, run scripts/quick-release.sh --prepare-fast v<version>. It must refresh the warm target/selfdev cache for the Linux x86_64 binary while the existing Cargo version is unchanged and record the prepared commit.",
-        "Then run scripts/quick-release.sh --fast-local v<version>. It must wrap the prepared selfdev binary with the release identity, publish that Linux asset and the GitHub release immediately, and let CI replace it with the portable Linux artifact while adding macOS, Windows, FreeBSD, signatures, and final checksums. Do not run the separate local macOS cross-build or wait for release optimization. If preparation is stale or the release-metadata commit contains code changes, stop instead of publishing a binary that differs from the tag.",
-    )
-}
-
-pub(super) fn build_fast_macos_release_prompt() -> String {
-    build_release_prompt(
-        "Before editing Cargo.toml or the changelog for the version bump, run scripts/quick-release.sh --prepare-fast-macos v<version>. It must cross-build and record the macOS arm64 binary with the future release identity while the release metadata is still unchanged.",
-        "Then run scripts/quick-release.sh --fast-macos-local v<version>. It must validate and publish the prepared macOS arm64 asset and GitHub release immediately, while CI replaces it with the signoff artifact and adds macOS Intel, Linux, Windows, FreeBSD, signatures, and final checksums. If preparation is stale or the release-metadata commit contains code changes, stop instead of publishing a binary that differs from the tag.",
-    )
-}
-
-pub(super) fn build_remote_release_prompt() -> String {
-    let jcode_release = build_release_prompt(
-        "",
-        "Then run scripts/quick-release.sh --remote v<version> to push the tag immediately without any local build. Let the release workflow build, sign, checksum, and publish every platform, and leave publication gated on those remote checks.",
-    );
-    format!(
-        "First identify the repository in the current working directory from its git remote, release documentation, package manifests, existing tags, and CI workflows. Only use the following Jcode-specific procedure when this is the Jcode self-development repository and scripts/quick-release.sh exists: {jcode_release} Otherwise, use the repository's own established release conventions. Inspect its release documentation, workflows, scripts, manifests, tag format, and recent releases before changing anything. Make logical commits for current work without disturbing unrelated changes and push them normally. Determine the next version from this repository's versioning scheme and user-visible changes, update only the version files and changelog formats it actually uses, validate the metadata, commit and push it, then trigger the repository's documented remote release mechanism. Prefer a tag-triggered or workflow-dispatch CI release that performs builds and publication remotely. Do not assume the project uses Cargo, changelog JSON, v-prefixed tags, or scripts/quick-release.sh. Do not build release artifacts locally unless this repository explicitly requires it and no remote release path exists. Never force-push, move an existing tag, bypass remote release gates, or invent a release process. Report the detected release convention, version, commits, tag or workflow invocation, and remote release status."
-    )
-}
-
 pub(super) fn build_triage_prompt(focus: &str) -> String {
     let mut prompt = String::from(
         "Triage the open GitHub issues for the repository in the current working directory, then autonomously fix the ones that are safe to fix. \
@@ -2330,6 +2436,14 @@ pub(super) fn fast_macos_release_launch_notice(interrupted: bool) -> String {
         "👉 Interrupting and starting logical commits + push + fast macOS release...".to_string()
     } else {
         "▸ Starting logical commits + push + fast macOS release...".to_string()
+    }
+}
+
+pub(super) fn merge_remote_release_launch_notice(interrupted: bool) -> String {
+    if interrupted {
+        "👉 Interrupting and starting merge + push + remote release...".to_string()
+    } else {
+        "🚀 Starting merge + push + remote release...".to_string()
     }
 }
 
@@ -2538,6 +2652,14 @@ fn handle_selfdev_command(app: &mut App, trimmed: &str) -> bool {
     true
 }
 
+/// `/initiatives` is an explicit request to see the page, so it reopens a side
+/// panel the user closed. Agent-driven panel updates stay hidden.
+fn show_in_side_panel(app: &mut App, snapshot: crate::side_panel::SidePanelSnapshot) {
+    app.side_panel_user_hidden = false;
+    app.side_panel_explicit_hidden = false;
+    app.set_side_panel_snapshot(snapshot);
+}
+
 pub(super) fn handle_goals_command(app: &mut App, trimmed: &str) -> bool {
     let Some(trimmed) = trimmed
         .strip_prefix("/initiatives")
@@ -2554,7 +2676,7 @@ pub(super) fn handle_goals_command(app: &mut App, trimmed: &str) -> bool {
             true,
         ) {
             Ok(snapshot) => {
-                app.set_side_panel_snapshot(snapshot);
+                show_in_side_panel(app, snapshot);
                 let count = crate::goal::list_relevant_goals(active_working_dir(app).as_deref())
                     .map(|goals| goals.len())
                     .unwrap_or(0);
@@ -2580,7 +2702,7 @@ pub(super) fn handle_goals_command(app: &mut App, trimmed: &str) -> bool {
             true,
         ) {
             Ok(Some(result)) => {
-                app.set_side_panel_snapshot(result.snapshot);
+                show_in_side_panel(app, result.snapshot);
                 let mut msg = format!("Resumed initiative {}.", result.goal.title);
                 if let Some(next_step) = result.goal.next_steps.first() {
                     msg.push_str(&format!(" Next step: {}", next_step));
@@ -2614,7 +2736,7 @@ pub(super) fn handle_goals_command(app: &mut App, trimmed: &str) -> bool {
             true,
         ) {
             Ok(Some(result)) => {
-                app.set_side_panel_snapshot(result.snapshot);
+                show_in_side_panel(app, result.snapshot);
                 app.push_display_message(DisplayMessage::system(format!(
                     "Opened initiative {} in the side panel.",
                     result.goal.title
@@ -2738,7 +2860,7 @@ pub(super) fn incomplete_poke_todos(app: &App) -> Vec<crate::todo::TodoItem> {
 }
 
 pub(super) fn build_poke_message(incomplete: &[crate::todo::TodoItem]) -> String {
-    crate::todo::build_auto_poke_message(incomplete.len())
+    crate::todo::build_actionable_poke_message(incomplete)
 }
 
 fn todo_confidence_weight(priority: &str) -> u32 {
@@ -2760,15 +2882,6 @@ fn weighted_confidence_average(scores: impl IntoIterator<Item = (u8, u32)>) -> O
         None
     } else {
         Some(((weighted_sum + total_weight / 2) / total_weight) as u8)
-    }
-}
-
-pub(super) fn build_todo_confidence_summary_message(todos: &[crate::todo::TodoItem]) -> String {
-    let summary = todo_confidence_summary(todos);
-    if summary.confidence_spike_detected && !summary.completion_confidence_needs_validation {
-        crate::todo::build_todo_confidence_spike_continuation_message(todos)
-    } else {
-        crate::todo::build_todo_completion_continuation_message(todos)
     }
 }
 
@@ -2812,14 +2925,6 @@ pub(super) fn todo_confidence_summary(todos: &[crate::todo::TodoItem]) -> TodoCo
     }
 }
 
-pub(super) fn format_todo_completion_confidence(summary: TodoConfidenceSummary) -> String {
-    summary
-        .completion_average
-        .map(crate::todo::ConfidenceState::from_legacy_score)
-        .map(|state| state.as_str().to_string())
-        .unwrap_or_else(|| "unknown".to_string())
-}
-
 pub(super) fn active_working_dir(app: &App) -> Option<std::path::PathBuf> {
     app.session
         .working_dir
@@ -2836,7 +2941,12 @@ pub(super) fn handle_dictation_command(app: &mut App, trimmed: &str) -> bool {
         let key = app.voice_input_key_label().unwrap_or("unbound").to_string();
         app.push_display_message(DisplayMessage::error(format!(
             "Usage: /voice (or {key}) starts recording, run it again to send, Esc cancels.\n\
+<<<<<<< HEAD
              Needs a Nari API key (NARI_API_KEY or ~/.config/kcode/nari.env)."
+||||||| 752df77d3
+=======
+             Needs a Nari API key (NARI_API_KEY or ~/.config/jcode/nari.env)."
+>>>>>>> origin/feat/desktop-canvas-journal
         )));
         return true;
     }
@@ -3020,6 +3130,59 @@ fn handle_show_agentgrep_output_command(app: &mut App, trimmed: &str) -> bool {
     true
 }
 
+pub(super) fn handle_latex_command(app: &mut App, trimmed: &str) -> bool {
+    let Some(rest) = slash_command_rest(trimmed, "/latex") else {
+        return false;
+    };
+    let arg = rest.trim();
+
+    let current = crate::config::config().display.latex_rendering;
+    if arg.is_empty() || arg.eq_ignore_ascii_case("status") {
+        app.push_display_message(DisplayMessage::system(format!(
+            "LaTeX rendering: {} (use /latex [on|off|none|unicode|image|status])\n\n  none    - keep raw $...$ source\n  unicode - terminal-friendly text math\n  image   - typeset PNG per formula (needs latex+dvipng or pdflatex+pdftocairo)",
+            current.as_str()
+        )));
+        return true;
+    }
+
+    let mode = match arg.to_ascii_lowercase().as_str() {
+        "on" => Some(crate::config::LatexRenderingMode::Image),
+        "off" => Some(crate::config::LatexRenderingMode::Unicode),
+        _ => crate::config::LatexRenderingMode::parse(arg),
+    };
+    let Some(mode) = mode else {
+        app.push_display_message(DisplayMessage::error(
+            "Usage: /latex [on|off|none|unicode|image|status]".to_string(),
+        ));
+        return true;
+    };
+
+    match crate::config::Config::set_latex_rendering(mode) {
+        Ok(()) => {
+            let effective = crate::config::config().display.latex_rendering;
+            app.set_status_notice(format!("LaTeX rendering: {}", effective.as_str()));
+            let override_note = if effective != mode {
+                " JCODE_LATEX_RENDERING overrides the saved mode."
+            } else {
+                ""
+            };
+            app.push_display_message(DisplayMessage::system(format!(
+                "Saved LaTeX rendering: {}. Effective mode: {}.{}",
+                mode.as_str(),
+                effective.as_str(),
+                override_note
+            )))
+        }
+        Err(error) => app.push_display_message(DisplayMessage::error(format!(
+            "Failed to set LaTeX rendering to {}: {}. Nothing changed; the session keeps {}.",
+            mode.as_str(),
+            error,
+            crate::config::config().display.latex_rendering.as_str()
+        ))),
+    }
+    true
+}
+
 fn parse_agents_target(raw: &str) -> Option<crate::tui::AgentModelTarget> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "swarm" | "agent" | "agents" | "subagent" | "subagents" => {
@@ -3153,12 +3316,210 @@ fn run_interactive_editor(
     )
 }
 
+<<<<<<< HEAD
+||||||| 752df77d3
+fn run_interactive_editor_with(
+    command: &mut std::process::Command,
+    suspend: impl FnOnce(),
+    resume: impl FnOnce(),
+) -> std::io::Result<std::process::ExitStatus> {
+    suspend();
+    let result = command.status();
+    resume();
+    result
+}
+
+fn suspend_terminal_for_editor() {
+    use crossterm::event::{DisableBracketedPaste, DisableFocusChange, DisableMouseCapture};
+
+    // These commands are safe even when a mode was not enabled. Disable them
+    // before leaving the alternate screen so the child receives normal input.
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        DisableBracketedPaste,
+        DisableFocusChange,
+        DisableMouseCapture
+    );
+    crate::tui::disable_keyboard_enhancement();
+    jcode_tui_style::restore_terminal_quietly();
+}
+
+fn resume_terminal_after_editor() {
+    use crossterm::event::{EnableBracketedPaste, EnableFocusChange, EnableMouseCapture};
+
+    // Re-enter the TUI before returning to the event loop. The existing
+    // ratatui Terminal remains usable and the next loop iteration redraws it.
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(ratatui::init));
+    let policy = crate::perf::tui_policy();
+    let _ = crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
+    if policy.enable_focus_change {
+        let _ = crossterm::execute!(std::io::stdout(), EnableFocusChange);
+    }
+    if policy.enable_mouse_capture {
+        let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
+    }
+    if policy.enable_keyboard_enhancement {
+        crate::tui::enable_keyboard_enhancement();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod interactive_editor_tests {
+    use super::run_interactive_editor_with;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn handoff_waits_for_editor_before_resuming_terminal() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let child_events = Rc::clone(&events);
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "sleep 0.05"]);
+
+        let started = std::time::Instant::now();
+        let status = run_interactive_editor_with(
+            &mut command,
+            {
+                let events = Rc::clone(&events);
+                move || events.borrow_mut().push("suspend")
+            },
+            move || {
+                assert!(
+                    started.elapsed() >= std::time::Duration::from_millis(40),
+                    "terminal resumed before the editor process exited"
+                );
+                child_events.borrow_mut().push("resume");
+            },
+        )
+        .expect("editor command should run");
+
+        assert!(status.success());
+        assert_eq!(&*events.borrow(), &["suspend", "resume"]);
+    }
+
+    #[test]
+    fn handoff_resumes_terminal_after_editor_failure_status() {
+        let resumed = Rc::new(RefCell::new(false));
+        let resumed_after = Rc::clone(&resumed);
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "exit 7"]);
+
+        let status = run_interactive_editor_with(
+            &mut command,
+            || {},
+            move || {
+                *resumed_after.borrow_mut() = true;
+            },
+        )
+        .expect("shell should launch");
+
+        assert_eq!(status.code(), Some(7));
+        assert!(*resumed.borrow());
+    }
+}
+
+=======
+fn run_interactive_editor_with(
+    command: &mut std::process::Command,
+    suspend: impl FnOnce(),
+    resume: impl FnOnce(),
+) -> std::io::Result<std::process::ExitStatus> {
+    suspend();
+    // Publish only after the restores completed. The flag must never be
+    // observable while jcode's own modes are still armed: a termination
+    // signal firing mid-suspend would skip its cleanup and leave the shell in
+    // raw mode (greptile #4230626960). While the disable writes are in flight
+    // the flag is still false, so a signal in that window restores everything;
+    // the flag is then published under the same kitty state lock the signal
+    // cleanup takes, so cleanup either sees the completed handoff or runs in
+    // full.
+    crate::tui::publish_editor_terminal_handoff();
+    let result = command.status();
+    // Reclaim before resume re-arms our modes: while the flag is still set a
+    // termination signal skips its cleanup, which must only happen while the
+    // editor really is the one controlling the tty.
+    crate::tui::reclaim_editor_terminal_handoff();
+    // A termination signal that skipped its cleanup while the editor owned
+    // the terminal recorded termination under the kitty state lock before
+    // this reclaim ran, and the process is exiting. The reclaim leaves
+    // ownership set in that case; re-arming modes now would leave them
+    // enabled on the shell after death because no further cleanup runs
+    // (greptile #4232838288), so skip the resume entirely.
+    if crate::tui::editor_owns_terminal() {
+        return result;
+    }
+    resume();
+    result
+}
+
+fn suspend_terminal_for_editor() {
+    use crossterm::event::{DisableBracketedPaste, DisableFocusChange, DisableMouseCapture};
+
+    // The caller publishes the handoff only after this function returns, so a
+    // termination signal firing between these restores and the publication
+    // runs a full cleanup instead of skipping one (greptile #4230626960).
+    //
+    // These commands are safe even when a mode was not enabled. Disable them
+    // before leaving the alternate screen so the child receives normal input.
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        DisableBracketedPaste,
+        DisableFocusChange,
+        DisableMouseCapture
+    );
+    crate::tui::disable_keyboard_enhancement();
+    jcode_tui_style::restore_terminal_quietly();
+}
+
+fn resume_terminal_after_editor() {
+    use crossterm::event::{EnableBracketedPaste, EnableFocusChange, EnableMouseCapture};
+
+    // Defense in depth for the run_interactive_editor_with early return: a
+    // termination signal already recorded that the process is exiting, so
+    // enabling modes here would leave them active on the shell after death
+    // (greptile #4232838288).
+    if crate::tui::editor_owns_terminal() {
+        return;
+    }
+    // The caller reclaimed the handoff before entering here, so a termination
+    // signal arriving while these modes are re-armed runs the full cleanup.
+    // Re-enter the TUI before returning to the event loop. The existing
+    // ratatui Terminal remains usable and the next loop iteration redraws it.
+    if let Err(error) = jcode_tui_style::init_terminal() {
+        crate::logging::warn(&format!(
+            "failed to re-enter the TUI after the editor: {error}"
+        ));
+    }
+    let policy = crate::perf::tui_policy();
+    let _ = crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
+    if policy.enable_focus_change {
+        let _ = crossterm::execute!(std::io::stdout(), EnableFocusChange);
+    }
+    if policy.enable_mouse_capture {
+        let _ = crossterm::execute!(std::io::stdout(), EnableMouseCapture);
+    }
+    if policy.enable_keyboard_enhancement {
+        crate::tui::enable_keyboard_enhancement();
+    }
+}
+
+#[cfg(all(test, unix))]
+#[path = "commands/interactive_editor_tests.rs"]
+mod interactive_editor_tests;
+
+>>>>>>> origin/feat/desktop-canvas-journal
 pub(super) fn handle_agents_command(app: &mut App, trimmed: &str) -> bool {
     if !trimmed.starts_with("/agents") {
         return false;
     }
 
     let rest = trimmed.strip_prefix("/agents").unwrap_or_default().trim();
+    let (global, rest) = match rest.split_once(' ') {
+        Some(("global" | "default", tail)) => (true, tail.trim()),
+        _ if matches!(rest, "global" | "default") => (true, ""),
+        _ => (false, rest),
+    };
+    app.agent_models_global_scope = global;
     if rest.is_empty() {
         app.open_agents_picker();
         return true;
@@ -3166,7 +3527,7 @@ pub(super) fn handle_agents_command(app: &mut App, trimmed: &str) -> bool {
 
     let Some(target) = parse_agents_target(rest) else {
         app.push_display_message(DisplayMessage::error(
-            "Usage: /agents or /agents <swarm|review|judge|memory|ambient>".to_string(),
+            "Usage: /agents [default|global] [swarm|review|judge|memory|ambient]".to_string(),
         ));
         return true;
     };
@@ -3276,24 +3637,16 @@ fn handle_reasoning_display_command(app: &mut App, trimmed: &str) -> bool {
     true
 }
 
+pub(super) fn handle_display_settings_command(app: &mut App, trimmed: &str) -> bool {
+    handle_alignment_command(app, trimmed)
+        || handle_reasoning_display_command(app, trimmed)
+        || handle_compact_notifications_command(app, trimmed)
+        || handle_show_agentgrep_output_command(app, trimmed)
+        || handle_tool_call_details_command(app, trimmed)
+}
+
 pub(super) fn handle_config_command(app: &mut App, trimmed: &str) -> bool {
-    if handle_alignment_command(app, trimmed) {
-        return true;
-    }
-
-    if handle_reasoning_display_command(app, trimmed) {
-        return true;
-    }
-
-    if handle_compact_notifications_command(app, trimmed) {
-        return true;
-    }
-
-    if handle_show_agentgrep_output_command(app, trimmed) {
-        return true;
-    }
-
-    if handle_tool_call_details_command(app, trimmed) {
+    if handle_display_settings_command(app, trimmed) {
         return true;
     }
 
@@ -3569,6 +3922,8 @@ pub(super) fn handle_usage_command(app: &mut App, trimmed: &str) -> bool {
         return false;
     }
 
+    let filter = rest.trim();
+    app.usage_provider_filter = (!filter.is_empty()).then(|| filter.to_string());
     app.open_usage_inline_loading();
     app.request_usage_report();
     true
@@ -3595,8 +3950,8 @@ pub(super) fn handle_feedback_command(app: &mut App, trimmed: &str) -> bool {
     true
 }
 
-/// `/telemetry [everything|no-prompts|nothing]` - show or change the same
-/// three-way telemetry level offered by the onboarding "Telemetry settings"
+/// `/telemetry [all|none|<category> on|off]` - show or change the same
+/// per-category telemetry choices offered by the onboarding "Telemetry settings"
 /// page, so the promise made there ("change this later with /telemetry") holds.
 pub(super) fn handle_telemetry_command(app: &mut App, trimmed: &str) -> bool {
     let Some(rest) = trimmed.strip_prefix("/telemetry") else {
@@ -3612,39 +3967,64 @@ pub(super) fn handle_telemetry_command(app: &mut App, trimmed: &str) -> bool {
         return false;
     }
 
-    use crate::tui::app::onboarding_flow::TelemetryLevel;
-    let arg = rest.trim().to_ascii_lowercase();
-    let level = match arg.as_str() {
-        "" => {
-            let current = TelemetryLevel::current();
-            let detail = match current {
-                TelemetryLevel::Everything => {
-                    "Sending everything, including prompts and transcripts. Thank you."
-                }
-                TelemetryLevel::NoContent => {
-                    "Sending usage stats and crash reports only. No prompts or transcripts."
-                }
-                TelemetryLevel::Nothing => "Sending nothing.",
-            };
-            app.push_display_message(DisplayMessage::system(format!(
-                "{detail}\nChange it with /telemetry everything | no-prompts | nothing."
-            )));
-            app.set_status_notice(current.status_label());
-            return true;
-        }
-        "everything" | "all" => TelemetryLevel::Everything,
-        "no-prompts" | "no-content" | "usage" => TelemetryLevel::NoContent,
-        "nothing" | "off" | "none" => TelemetryLevel::Nothing,
-        other => {
-            app.push_display_message(DisplayMessage::error(format!(
-                "Unknown telemetry level \"{other}\". Use everything, no-prompts, or nothing."
-            )));
-            return true;
-        }
+    use crate::telemetry::TelemetryCategory;
+    use crate::tui::app::onboarding_flow::status_label_for;
+    let args: Vec<String> = rest
+        .split_whitespace()
+        .map(|a| a.to_ascii_lowercase())
+        .collect();
+    let mut checked = crate::telemetry::category_settings();
+    let parse_on = |v: &str| match v {
+        "on" | "yes" | "true" | "1" => Some(true),
+        "off" | "no" | "false" | "0" => Some(false),
+        _ => None,
     };
-    level.persist();
-    app.push_display_message(DisplayMessage::system(level.status_label().to_string()));
-    app.set_status_notice(level.status_label());
+    let usage = "Usage: /telemetry [all|none] or /telemetry <category> on|off. Categories: content, usage, crashes, features, cost, accounts.";
+    match args.as_slice() {
+        [] => {
+            let mut text = String::from("Telemetry settings:\n");
+            for (i, category) in TelemetryCategory::ALL.into_iter().enumerate() {
+                text.push_str(&format!(
+                    "  [{}] {} ({}): {}\n",
+                    if checked[i] { "x" } else { " " },
+                    category.label(),
+                    category.key(),
+                    category.caption()
+                ));
+            }
+            if crate::telemetry::opt_out_forced_by_env() {
+                text.push_str("Your environment disables all telemetry (JCODE_NO_TELEMETRY / DO_NOT_TRACK).\n");
+            }
+            text.push_str(usage);
+            app.push_display_message(DisplayMessage::system(text));
+            app.set_status_notice(status_label_for(checked));
+            return true;
+        }
+        [all] if matches!(all.as_str(), "all" | "everything" | "on") => checked = [true; 6],
+        [none] if matches!(none.as_str(), "none" | "nothing" | "off") => checked = [false; 6],
+        [all, value] if all == "all" && parse_on(value).is_some() => {
+            checked = [parse_on(value).unwrap_or(false); 6]
+        }
+        [key, value] => match (TelemetryCategory::from_key(key), parse_on(value)) {
+            (Some(category), Some(on)) => {
+                if let Some(i) = TelemetryCategory::ALL.iter().position(|c| *c == category) {
+                    checked[i] = on;
+                }
+            }
+            _ => {
+                app.push_display_message(DisplayMessage::error(usage.to_string()));
+                return true;
+            }
+        },
+        _ => {
+            app.push_display_message(DisplayMessage::error(usage.to_string()));
+            return true;
+        }
+    }
+    crate::telemetry::set_category_settings(checked);
+    let label = status_label_for(checked);
+    app.push_display_message(DisplayMessage::system(label.clone()));
+    app.set_status_notice(label);
     true
 }
 

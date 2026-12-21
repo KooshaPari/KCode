@@ -18,6 +18,9 @@ jcode-message-types = { path = "../jcode-message-types" }
 jcode-provider-core = { path = "../jcode-provider-core" }
 jcode-provider-openrouter-runtime = { path = "../jcode-provider-openrouter-runtime" }
 serde_json = { version = "1", features = ["raw_value"] }
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tokio-stream = "0.1"
+tokio-util = { version = "0.7", features = ["compat"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

@@ -1,5 +1,7 @@
 use super::*;
+use futures::Stream;
 use jcode_provider_openrouter::stream::OpenRouterStream;
+use std::pin::Pin;
 
 /// Models that require the OpenAI Responses API endpoint (`/responses`)
 /// instead of chat completions when served through OpenCode Go.
@@ -170,9 +172,11 @@ pub(super) async fn run_stream_with_retries(
     send_openrouter_headers: bool,
     conversation_id: String,
     request: Value,
+    azure_responses: bool,
     tx: mpsc::Sender<Result<StreamEvent>>,
     provider_pin: Arc<Mutex<Option<ProviderPin>>>,
     model: String,
+    responses_api: bool,
 ) {
     let mut last_error = None;
     let mut next_retry_delay = None;
@@ -230,10 +234,12 @@ pub(super) async fn run_stream_with_retries(
             auth.clone(),
             send_openrouter_headers,
             &conversation_id,
-            request.clone(),
+            &request,
+            azure_responses,
             attempt_tx,
             Arc::clone(&provider_pin),
             model.clone(),
+            responses_api,
         )
         .await
         {
@@ -245,8 +251,7 @@ pub(super) async fn run_stream_with_retries(
                 let saw_output = attempt_guard.finish().await;
                 // Full anyhow chain ({:#}) so a `.context(...)`-wrapped transport
                 // cause (e.g. TLS BadRecordMac) is visible to the classifier.
-                let error_str = format!("{e:#}").to_lowercase();
-                if is_retryable_error(&error_str) && attempt + 1 < max_retries {
+                if retryable_stream_failure(&e) && attempt + 1 < max_retries {
                     if saw_output {
                         // Partial output already reached the consumer; tell it
                         // to discard the partial attempt so the retried
@@ -299,10 +304,12 @@ async fn stream_response(
     auth: ProviderAuth,
     send_openrouter_headers: bool,
     conversation_id: &str,
-    request: Value,
+    request: &Value,
+    azure_responses: bool,
     tx: mpsc::Sender<Result<StreamEvent>>,
     provider_pin: Arc<Mutex<Option<ProviderPin>>>,
     model: String,
+    responses_api: bool,
 ) -> Result<()> {
     use jcode_message_types::ConnectionPhase;
     let _ = tx
@@ -313,14 +320,17 @@ async fn stream_response(
     let connect_start = std::time::Instant::now();
     let stream_idle_timeout = jcode_base::provider::stream_idle_timeout();
 
-    // OpenCode Go routes certain models to the Responses API instead of chat completions.
-    let use_responses_api = needs_responses_api(&model, &api_base);
-    let (url, request) = if use_responses_api {
-        let converted = convert_to_responses_format(request);
-        (format!("{}/responses", api_base), converted)
+    let route = if azure_responses || responses_api {
+        "responses"
     } else {
-        (format!("{}/chat/completions", api_base), request)
+        "chat/completions"
     };
+    let request_kind = if azure_responses {
+        "Azure OpenAI Responses"
+    } else {
+        "OpenAI-compatible chat"
+    };
+    let url = format!("{}/{}", api_base, route);
     let mut req = apply_kimi_coding_agent_headers(
         auth.apply(
             client
@@ -342,14 +352,18 @@ async fn stream_response(
     req = apply_grok_cli_turn_headers(req, &auth, &model, conversation_id);
 
     let response = jcode_provider_core::transport::send_with_initial_response_timeout(
-        req.json(&request),
+        req.json(request),
         stream_idle_timeout,
     )
     .await
     .with_context(|| {
-        let hint = local_endpoint_troubleshooting_hint(&api_base, &model);
+        let hint = if azure_responses {
+            "Hint: check the Azure deployment and that the endpoint supports /openai/v1/responses."
+        } else {
+            local_endpoint_troubleshooting_hint(&api_base, &model)
+        };
         format!(
-            "Failed to send OpenAI-compatible chat request\n  endpoint: {}\n  model: {}\n  auth: {}\n{}",
+            "Failed to send {request_kind} request\n  endpoint: {}\n  model: {}\n  auth: {}\n{}",
             url,
             model,
             auth.label(),
@@ -368,14 +382,26 @@ async fn stream_response(
         let status = response.status();
         let retry_after = jcode_provider_core::retry_after::retry_after(response.headers());
         let body = jcode_base::util::http_error_body(response, "HTTP error").await;
-        let hint = http_status_hint(status.as_u16(), &api_base, &model);
+        let hint = if azure_responses {
+            match status.as_u16() {
+                401 | 402 | 403 | 500..=599 => http_status_hint(status.as_u16(), &api_base, &model),
+                429 => {
+                    "Hint: Azure rate limited the request; jcode will retry before returning this error."
+                }
+                _ => {
+                    "Hint: check the Azure deployment and that the endpoint supports /openai/v1/responses."
+                }
+            }
+        } else {
+            http_status_hint(status.as_u16(), &api_base, &model)
+        };
         let request_id = match provider_request_id(&body) {
             Some(id) => format!("\n  request_id: {id}"),
             None => String::new(),
         };
         return Err(jcode_provider_core::retry_after::error_with_retry_after(
             format!(
-                "OpenAI-compatible chat request failed\n  endpoint: {}\n  model: {}\n  auth: {}\n  status: {}\n  response: {}{}\n{}",
+                "{request_kind} request failed\n  endpoint: {}\n  model: {}\n  auth: {}\n  status: {}\n  response: {}{}\n{}",
                 url,
                 model,
                 auth.label(),
@@ -394,12 +420,21 @@ async fn stream_response(
         }))
         .await;
 
-    // Responses API models use a different SSE format than chat completions.
-    if use_responses_api {
-        return stream_responses_api_response(response, tx, &model).await;
-    }
-
-    let mut stream = OpenRouterStream::new(response.bytes_stream(), model.clone(), provider_pin);
+    let mut stream: Pin<Box<dyn Stream<Item = Result<StreamEvent>> + Send>> = if azure_responses {
+        Box::pin(jcode_provider_openai::stream::OpenAIResponsesStream::new(
+            response.bytes_stream(),
+        ))
+    } else if responses_api {
+        Box::pin(super::opencode_go_responses::ResponsesStream::new(
+            response.bytes_stream(),
+        ))
+    } else {
+        Box::pin(OpenRouterStream::new(
+            response.bytes_stream(),
+            model.clone(),
+            provider_pin,
+        ))
+    };
 
     // Idle timeout between streamed chunks. Configurable so slow reasoning
     // models (e.g. DeepSeek) that think silently for minutes before emitting
@@ -408,6 +443,7 @@ async fn stream_response(
     // defaulting to 180s. Shared with the native provider paths (issue #434).
     let idle_timeout_secs = stream_idle_timeout.as_secs();
 
+    let mut saw_message_end = false;
     loop {
         let event = match tokio::time::timeout(stream_idle_timeout, stream.next()).await {
             Ok(Some(Ok(event))) => event,
@@ -434,250 +470,119 @@ async fn stream_response(
                 );
             }
         };
+        if azure_responses {
+            if let StreamEvent::Error {
+                message,
+                retry_after_secs,
+            } = &event
+            {
+                return Err(azure_response_failure(message, *retry_after_secs));
+            }
+            if matches!(event, StreamEvent::MessageEnd { .. }) {
+                saw_message_end = true;
+            }
+        }
         if tx.send(Ok(event)).await.is_err() {
             return Ok(());
         }
-    }
-
-    Ok(())
-}
-
-/// Parse and stream Responses API SSE events, converting them to StreamEvents.
-/// The Responses API uses `event: <type>\ndata: <json>` format instead of
-/// chat-completions' `data: <json>` format.
-async fn stream_responses_api_response(
-    response: reqwest::Response,
-    tx: mpsc::Sender<Result<StreamEvent>>,
-    _model: &str,
-) -> Result<()> {
-    use futures::StreamExt;
-    let mut bytes_stream = response.bytes_stream();
-    let mut buffer = String::new();
-    let mut _current_event_type = String::new();
-    let mut in_thinking = false;
-    let stream_idle_timeout = jcode_base::provider::stream_idle_timeout();
-
-    loop {
-        let chunk_result = match tokio::time::timeout(stream_idle_timeout, bytes_stream.next())
-            .await
-        {
-            Ok(Some(result)) => result,
-            Ok(None) => break, // stream ended
-            Err(_) => {
-                jcode_base::logging::warn(&format!(
-                    "Responses API stream timed out (no data for {}s)\n  model: {}",
-                    stream_idle_timeout.as_secs(),
-                    _model
-                ));
-                anyhow::bail!(
-                    "Responses API stream timeout\n  model: {}\n  timeout: no data received for {} seconds",
-                    _model,
-                    stream_idle_timeout.as_secs()
-                );
-            }
-        };
-        let chunk = chunk_result.map_err(|e| anyhow::anyhow!("Response stream error: {}", e))?;
-        buffer.push_str(&String::from_utf8_lossy(&chunk));
-
-        // Process complete SSE events (terminated by \n\n or \r\n\r\n)
-        while let Some(newline_pos) = buffer.find("\n\n").or_else(|| buffer.find("\r\n\r\n")) {
-            let sep_len = if buffer[newline_pos..].starts_with("\r\n\r\n") {
-                4
-            } else {
-                2
-            };
-            let event_block = buffer[..newline_pos].to_string();
-            buffer = buffer[newline_pos + sep_len..].to_string();
-
-            // Parse event type and data from the block
-            let mut data = String::new();
-            let mut event_type = String::new();
-
-            for line in event_block.lines() {
-                // Handle both "event: x" and "event:x" (no space after colon)
-                if let Some(etype) = line
-                    .strip_prefix("event: ")
-                    .or_else(|| line.strip_prefix("event:"))
-                {
-                    event_type = etype.trim().to_string();
-                } else if let Some(d) = line
-                    .strip_prefix("data: ")
-                    .or_else(|| line.strip_prefix("data:"))
-                {
-                    data = d.to_string();
-                }
-                // Ignore comment lines (e.g. ": ping") and other fields
-            }
-
-            // Skip keepalive/empty blocks that have no data payload
-            if data.is_empty() {
-                continue;
-            }
-
-            if data == "[DONE]" {
-                // End-of-stream sentinel: close thinking if active, then finish
-                if in_thinking {
-                    let _ = tx.send(Ok(StreamEvent::ThinkingEnd)).await;
-                }
-                let _ = tx
-                    .send(Ok(StreamEvent::MessageEnd { stop_reason: None }))
-                    .await;
-                return Ok(());
-            }
-
-            // Parse the JSON and convert to StreamEvent
-            let json = match serde_json::from_str::<Value>(&data) {
-                Ok(v) => v,
-                Err(e) => {
-                    jcode_base::logging::warn(&format!(
-                        "Responses API: malformed JSON in event '{}': {} -- data: {}",
-                        event_type,
-                        e,
-                        &data[..data.len().min(200)]
-                    ));
-                    continue; // skip malformed blocks instead of ending the stream
-                }
-            };
-
-            match event_type.as_str() {
-                "response.output_text.delta" => {
-                    // If we were in thinking, close it first
-                    if in_thinking {
-                        let _ = tx.send(Ok(StreamEvent::ThinkingEnd)).await;
-                        in_thinking = false;
-                    }
-                    if let Some(delta) = json.get("delta").and_then(|d| d.as_str()) {
-                        let _ = tx.send(Ok(StreamEvent::TextDelta(delta.to_string()))).await;
-                    }
-                }
-                "response.reasoning.delta" | "response.reasoning_summary_text.delta" => {
-                    if !in_thinking {
-                        let _ = tx.send(Ok(StreamEvent::ThinkingStart)).await;
-                        in_thinking = true;
-                    }
-                    if let Some(delta) = json.get("delta").and_then(|d| d.as_str()) {
-                        let _ = tx
-                            .send(Ok(StreamEvent::ThinkingDelta(delta.to_string())))
-                            .await;
-                    }
-                }
-                "response.output_item.added" => {
-                    if let Some(item) = json.get("item") {
-                        match item.get("type").and_then(|v| v.as_str()) {
-                            Some("reasoning") => {
-                                let _ = tx.send(Ok(StreamEvent::ThinkingStart)).await;
-                                in_thinking = true;
-                            }
-                            Some("function_call") => {
-                                let id = item
-                                    .get("call_id")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-                                let name = item
-                                    .get("name")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string();
-                                let _ = tx.send(Ok(StreamEvent::ToolUseStart { id, name })).await;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                "response.function_call_arguments.delta" => {
-                    if let Some(delta) = json.get("delta").and_then(|d| d.as_str()) {
-                        let _ = tx
-                            .send(Ok(StreamEvent::ToolInputDelta(delta.to_string())))
-                            .await;
-                    }
-                }
-                "response.function_call_arguments.done" => {
-                    let _ = tx.send(Ok(StreamEvent::ToolUseEnd)).await;
-                }
-                "response.completed" => {
-                    // Close thinking if still active
-                    if in_thinking {
-                        let _ = tx.send(Ok(StreamEvent::ThinkingEnd)).await;
-                    }
-                    // Emit token usage if present
-                    if let Some(usage) = json.get("usage") {
-                        let _ = tx
-                            .send(Ok(StreamEvent::TokenUsage {
-                                input_tokens: usage.get("input_tokens").and_then(|v| v.as_u64()),
-                                output_tokens: usage.get("output_tokens").and_then(|v| v.as_u64()),
-                                cache_read_input_tokens: usage
-                                    .get("input_tokens_cache_read")
-                                    .and_then(|v| v.as_u64()),
-                                cache_creation_input_tokens: usage
-                                    .get("input_tokens_cache_creation")
-                                    .and_then(|v| v.as_u64()),
-                            }))
-                            .await;
-                    }
-                    // Forward stop reason from response
-                    let stop_reason = json
-                        .get("stop_reason")
-                        .and_then(|r| r.as_str())
-                        .map(|s| s.to_string());
-                    let _ = tx.send(Ok(StreamEvent::MessageEnd { stop_reason })).await;
-                    return Ok(());
-                }
-                "response.incomplete" => {
-                    if in_thinking {
-                        let _ = tx.send(Ok(StreamEvent::ThinkingEnd)).await;
-                    }
-                    let _ = tx
-                        .send(Ok(StreamEvent::MessageEnd {
-                            stop_reason: Some("length".to_string()),
-                        }))
-                        .await;
-                    return Ok(());
-                }
-                "response.failed" => {
-                    if in_thinking {
-                        let _ = tx.send(Ok(StreamEvent::ThinkingEnd)).await;
-                    }
-                    let error_msg = json
-                        .get("error")
-                        .and_then(|e| e.get("message"))
-                        .and_then(|m| m.as_str())
-                        .unwrap_or("Response failed");
-                    anyhow::bail!("Responses API error: {}", error_msg);
-                }
-                "response.in_progress" | "response.created" | "response.output_item.done" => {
-                    // No-op events
-                }
-                "error" => {
-                    if in_thinking {
-                        let _ = tx.send(Ok(StreamEvent::ThinkingEnd)).await;
-                    }
-                    let error_msg = json
-                        .get("message")
-                        .and_then(|m| m.as_str())
-                        .unwrap_or("Stream error");
-                    anyhow::bail!("Responses API stream error: {}", error_msg);
-                }
-                _ => {
-                    // Unknown event type — log once for visibility, skip
-                    jcode_base::logging::debug(&format!(
-                        "Responses API: unknown event type '{}'",
-                        event_type
-                    ));
-                }
-            }
+        if saw_message_end {
+            break;
         }
     }
 
-    // Stream ended without explicit completion event
-    if in_thinking {
-        let _ = tx.send(Ok(StreamEvent::ThinkingEnd)).await;
+    if azure_responses && !saw_message_end {
+        return Err(anyhow::Error::new(AzureResponseFailure {
+            retryable: true,
+            source: anyhow::anyhow!(
+                "Azure OpenAI Responses stream ended before response.completed"
+            ),
+        }));
     }
-    let _ = tx
-        .send(Ok(StreamEvent::MessageEnd { stop_reason: None }))
-        .await;
+
     Ok(())
 }
+
+/// An Azure protocol failure is not necessarily a transient transport failure.
+/// Keep its retry decision separate from the legacy string classifier, and
+/// retain the shared retry-hint error as a source for deadline extraction.
+#[derive(Debug)]
+struct AzureResponseFailure {
+    retryable: bool,
+    source: anyhow::Error,
+}
+
+impl std::fmt::Display for AzureResponseFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.source, formatter)
+    }
+}
+
+impl std::error::Error for AzureResponseFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
+fn retryable_stream_failure(error: &anyhow::Error) -> bool {
+    if let Some(failure) = error.downcast_ref::<AzureResponseFailure>() {
+        return failure.retryable;
+    }
+    // Preserve the existing classifier and full transport context for every
+    // non-Azure failure, including HTTP errors and reqwest body errors.
+    is_retryable_error(&format!("{error:#}").to_lowercase())
+}
+
+fn azure_response_failure(message: &str, retry_after_secs: Option<u64>) -> anyhow::Error {
+    let lower = message.to_ascii_lowercase();
+    // The shared Responses parser preserves error type/code in the message.
+    // Permanent failures must win even if their prose mentions a timeout or
+    // overload, or the server supplies a retry hint.
+    let permanent = [
+        "invalid_request",
+        "invalid_argument",
+        "content_filter",
+        "content_policy",
+        "authentication",
+        "permission_denied",
+        "insufficient_quota",
+        "billing",
+        "unauthorized",
+        "forbidden",
+        "model_not_found",
+        "deployment_not_found",
+        "tool argument snapshot differs",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker));
+    let transient = [
+        "rate_limit",
+        "rate limit",
+        "server_error",
+        "internal_error",
+        "internal server error",
+        "service_unavailable",
+        "overloaded",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+        || jcode_provider_core::is_transient_transport_error(&lower);
+    let retry_after = retry_after_secs.and_then(|seconds| {
+        jcode_provider_core::retry_after::retry_after_body(
+            &serde_json::json!({"retry_after_seconds": seconds}).to_string(),
+        )
+    });
+    anyhow::Error::new(AzureResponseFailure {
+        retryable: !permanent && (transient || retry_after.is_some()),
+        source: jcode_provider_core::retry_after::error_with_retry_after(
+            format!("Azure OpenAI Responses stream error: {message}"),
+            retry_after,
+        ),
+    })
+}
+
+#[cfg(test)]
+#[path = "azure_retry_tests.rs"]
+mod azure_retry_tests;
 
 /// Extract the HTTP status code reported in a formatted provider error string.
 ///
@@ -696,6 +601,21 @@ fn parsed_http_status(error_str: &str) -> Option<u16> {
     }
 }
 
+/// Whether a (lowercased) 429 body says the account's allowance is used up,
+/// as opposed to asking the client to slow down.
+fn is_exhausted_quota_error(error_str: &str) -> bool {
+    [
+        "freeusagelimiterror",
+        "free usage limit",
+        "insufficient_quota",
+        "insufficient quota",
+        "exceeded your current quota",
+        "billing",
+    ]
+    .iter()
+    .any(|marker| error_str.contains(marker))
+}
+
 fn is_retryable_error(error_str: &str) -> bool {
     // Explicit non-retryable HTTP statuses take precedence over the loose
     // substring heuristics below. These are deterministic client-side failures
@@ -707,6 +627,7 @@ fn is_retryable_error(error_str: &str) -> bool {
         // 429 rate limit, and every 5xx: the server answered but is overloaded
         // or failing on its side. This includes non-standard codes such as the
         // 529 "overloaded" some OpenAI-compatible providers send (#1596).
+        Some(429) if is_exhausted_quota_error(error_str) => return false,
         Some(429 | 500..=599) => return true,
         _ => {}
     }
@@ -790,6 +711,19 @@ mod tests {
             {\"error\":{\"message\":\"this request requires more credits, or fewer \
             max_tokens. you requested up to 65536 tokens, but can only afford 34424\"}}";
         assert!(!is_retryable_error(err));
+    }
+
+    /// Field report: OpenCode Zen free models answer 429 FreeUsageLimitError.
+    /// That was retried 8 times with backoff, so `jcode run` printed nothing.
+    #[test]
+    fn exhausted_quota_429_fails_fast_but_rate_limit_429_retries() {
+        let quota = "openai-compatible chat request failed\n  status: 429 Too Many Requests\n  response: {\"type\":\"error\",\"error\":{\"type\":\"FreeUsageLimitError\",\"message\":\"Free usage limit reached.\"}}"
+            .to_lowercase();
+        assert!(!is_retryable_error(&quota));
+        let openai = "status: 429 too many requests\n  response: {\"error\":{\"code\":\"insufficient_quota\"}}";
+        assert!(!is_retryable_error(openai));
+        let rate = "status: 429 too many requests\n  response: {\"error\":{\"message\":\"rate limit exceeded, retry in 2s\"}}";
+        assert!(is_retryable_error(rate));
     }
 
     #[test]

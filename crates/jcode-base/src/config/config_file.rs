@@ -14,6 +14,13 @@ static TRUSTED_EXTERNAL_AUTH_MEMO: std::sync::Mutex<
 > = std::sync::Mutex::new(None);
 
 impl Config {
+    /// Persist only the update preference, without baking in environment overrides.
+    pub fn set_update_channel(channel: UpdateChannel) -> anyhow::Result<()> {
+        let mut config = Self::load_for_update()?;
+        config.features.update_channel = channel;
+        config.save()
+    }
+
     /// Get the config file path
     pub fn path() -> Option<PathBuf> {
         jcode_dir().ok().map(|d| d.join("config.toml"))
@@ -71,6 +78,12 @@ impl Config {
         let mut config = toml::from_str::<Self>(&content).map_err(|e| {
             anyhow::anyhow!("Failed to parse config file {}: {}", path.display(), e)
         })?;
+        // A broken swarm model policy is a hard load error: silently falling
+        // back to defaults would change which models workers may use.
+        config
+            .agents
+            .validate_swarm_model_policy()
+            .map_err(|e| anyhow::anyhow!("Config validation failed for {}: {e}", path.display()))?;
         config.display.apply_legacy_compat();
         // An explicit discovery opt-out is authoritative. Older saves wrote the
         // default endpoint too, so table shape cannot establish user intent.
@@ -102,6 +115,125 @@ impl Config {
         super::invalidate_config_cache();
     }
 
+<<<<<<< HEAD
+||||||| 752df77d3
+=======
+    /// Persist a worker-model default (`/agents global`). None clears it.
+    pub fn set_agent_model_default(target: &str, model: Option<&str>) -> anyhow::Result<()> {
+        let value = model
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let mut cfg = Self::load_for_update()?;
+        match target {
+            "swarm" => {
+                // Setting the spawn default through the UI implies permitting
+                // it: otherwise the policy validator would reject the config it
+                // just wrote.
+                if let Some(model) = value.as_deref()
+                    && !cfg.agents.swarm_model_allowed(model)
+                {
+                    cfg.agents.swarm_model_allowlist.push(model.to_string());
+                }
+                cfg.agents.swarm_model = value;
+            }
+            "review" => cfg.autoreview.model = value,
+            "judge" => cfg.autojudge.model = value,
+            "memory" => cfg.agents.memory_model = value,
+            "ambient" => cfg.ambient.model = value,
+            other => anyhow::bail!("Unknown agent model target: {other}"),
+        }
+        cfg.save()
+    }
+
+    /// Mutate the swarm model whitelist policy and persist it.
+    ///
+    /// The whole policy is re-validated before writing, so the UI cannot leave
+    /// an invalid default or a premium entry that is not whitelisted.
+    pub fn update_swarm_model_policy<T>(
+        f: impl FnOnce(&mut jcode_config_types::AgentsConfig) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        let mut cfg = Self::load_for_update()?;
+        let result = f(&mut cfg.agents)?;
+        cfg.agents
+            .validate_swarm_model_policy()
+            .map_err(anyhow::Error::msg)?;
+        cfg.save()?;
+        crate::logging::info("Saved agents.swarm_model policy to config");
+        Ok(result)
+    }
+
+    /// Add an exact route to `agents.swarm_model_allowlist`.
+    pub fn allow_swarm_model(model: &str) -> anyhow::Result<()> {
+        let model = model.trim();
+        if model.is_empty() {
+            anyhow::bail!("Swarm model route cannot be empty.");
+        }
+        Self::update_swarm_model_policy(|agents| {
+            if !agents.swarm_model_allowed(model) {
+                agents.swarm_model_allowlist.push(model.to_string());
+            }
+            Ok(())
+        })
+    }
+
+    /// Remove a route from the whitelist. Returns `true` when the configured
+    /// default was also cleared because it pointed at the removed route.
+    pub fn deny_swarm_model(model: &str) -> anyhow::Result<bool> {
+        let model = model.trim();
+        Self::update_swarm_model_policy(|agents| {
+            agents.swarm_model_allowlist.retain(|entry| entry != model);
+            agents.swarm_premium_models.retain(|entry| entry != model);
+            let cleared_default = agents
+                .swarm_model
+                .as_deref()
+                .is_some_and(|default| default.trim() == model);
+            if cleared_default {
+                agents.swarm_model = None;
+            }
+            Ok(cleared_default)
+        })
+    }
+
+    /// Set the deterministic spawn default. Must already be whitelisted.
+    pub fn set_swarm_model_default(model: Option<&str>) -> anyhow::Result<()> {
+        let value = model
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("inherit"))
+            .map(str::to_string);
+        Self::update_swarm_model_policy(|agents| {
+            if let Some(value) = value.as_deref()
+                && !agents.swarm_model_allowed(value)
+            {
+                anyhow::bail!(
+                    "agents.swarm_model = {value:?} is not in agents.swarm_model_allowlist. \
+                     Run `/subagent-model allow {value}` first."
+                );
+            }
+            agents.swarm_model = value;
+            Ok(())
+        })
+    }
+
+    /// Mark or unmark a whitelisted route as premium (requires per-spawn opt-in).
+    pub fn set_swarm_model_premium(model: &str, premium: bool) -> anyhow::Result<()> {
+        let model = model.trim();
+        Self::update_swarm_model_policy(|agents| {
+            if premium && !agents.swarm_model_allowed(model) {
+                anyhow::bail!(
+                    "Cannot mark {model:?} premium: it is not in agents.swarm_model_allowlist. \
+                     Run `/subagent-model allow {model}` first."
+                );
+            }
+            agents.swarm_premium_models.retain(|entry| entry != model);
+            if premium {
+                agents.swarm_premium_models.push(model.to_string());
+            }
+            Ok(())
+        })
+    }
+
+>>>>>>> origin/feat/desktop-canvas-journal
     /// Persist the Anthropic cache duration for clients and the shared daemon.
     pub fn set_anthropic_cache_ttl_1h(enabled: bool) -> anyhow::Result<()> {
         let mut cfg = Self::load_for_update()?;
@@ -254,6 +386,18 @@ impl Config {
         crate::logging::info(&format!(
             "Saved display.show_agentgrep_output to config: {}",
             show
+        ));
+        Ok(())
+    }
+
+    /// Update the persisted LaTeX rendering mode.
+    pub fn set_latex_rendering(mode: LatexRenderingMode) -> anyhow::Result<()> {
+        let mut cfg = Self::load_for_update()?;
+        cfg.display.latex_rendering = mode;
+        cfg.save()?;
+        crate::logging::info(&format!(
+            "Saved display.latex_rendering to config: {}",
+            mode.as_str()
         ));
         Ok(())
     }
@@ -587,7 +731,8 @@ impl Config {
         if source_id.is_empty() {
             anyhow::bail!("External auth source id cannot be empty");
         }
-        let canonical = crate::storage::validate_external_auth_file(path)?;
+        let canonical = crate::storage::validate_external_auth_file(path)
+            .map_err(anyhow::Error::msg)?;
         Ok(format!(
             "{}|{}",
             source_id,
@@ -633,7 +778,12 @@ impl Config {
             path,
             metadata.as_ref().and_then(|meta| meta.modified().ok()),
             metadata.as_ref().map(std::fs::Metadata::len),
+<<<<<<< HEAD
             std::env::var("KCODE_TRUSTED_EXTERNAL_AUTH_SOURCES").ok(),
+||||||| 752df77d3
+=======
+            std::env::var("JCODE_TRUSTED_EXTERNAL_AUTH_SOURCES").ok(),
+>>>>>>> origin/feat/desktop-canvas-journal
         );
         if let Ok(guard) = TRUSTED_EXTERNAL_AUTH_MEMO.lock()
             && let Some((cached_key, lists)) = guard.as_ref()
@@ -674,7 +824,18 @@ impl Config {
         }
 
         // The global config snapshot can be initialized before an auth flow saves
+<<<<<<< HEAD
         // a new path-bound trust decision, or before tests switch KCODE_HOME. Fall
+||||||| 752df77d3
+        // a new path-bound trust decision, or before tests switch JCODE_HOME. Fall
+        // back to a fresh load on cache misses so fast auth probes remain correct
+        // without penalizing the common already-trusted path.
+        Self::load()
+            .auth
+            .trusted_external_source_paths
+=======
+        // a new path-bound trust decision, or before tests switch JCODE_HOME. Fall
+>>>>>>> origin/feat/desktop-canvas-journal
         // back to a fresh read on cache misses so fast auth probes remain correct
         // without penalizing the common already-trusted path. The memo re-stats
         // config.toml, so it is as fresh as a full reload.
@@ -802,6 +963,31 @@ mod issue_1056_tests {
             }
             Config::invalidate_cache();
         }
+    }
+
+    #[test]
+    fn update_channel_save_is_persistent_and_preserves_unrelated_preferences() {
+        let _lock = crate::storage::lock_test_env();
+        let home = tempfile::tempdir().unwrap();
+        let _home = EnvGuard::set("JCODE_HOME", home.path());
+        let _channel = EnvGuard::set("JCODE_UPDATE_CHANNEL", "main");
+        let path = home.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[features]\nmemory = false\n[display]\ncentered = true\n",
+        )
+        .unwrap();
+        Config::set_update_channel(super::UpdateChannel::Preview).unwrap();
+        let saved: Config = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.features.update_channel, super::UpdateChannel::Preview);
+        assert!(!saved.features.memory);
+        assert!(saved.display.centered);
+        Config::set_update_channel(super::UpdateChannel::Stable).unwrap();
+        let saved: Config = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.features.update_channel, super::UpdateChannel::Stable);
+        std::fs::write(&path, "[broken").unwrap();
+        assert!(Config::set_update_channel(super::UpdateChannel::Preview).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[broken");
     }
 
     #[test]

@@ -85,12 +85,26 @@ static SECRET_HARDEN_STATE: LazyLock<Mutex<SecretHardenState>> =
 
 mod active_pids;
 pub use active_pids::{
+<<<<<<< HEAD
     ActivePidMarker, BOOT_EPOCH_TOLERANCE_SECS, SessionCounts, SessionPresence, StreamingGuard,
     active_pids_dir, active_session_ids, boot_epoch_secs, boot_matches,
     find_active_session_id_by_pid, internal_pids_dir, mark_streaming, prune_active_pids_owned_by,
     read_active_pid, read_pid_marker, register_active_pid, session_counts, session_is_internal,
     session_presence, set_session_internal, streaming_pids_dir, streaming_session_ids,
     unmark_streaming, unregister_active_pid, user_session_counts, user_session_presence,
+||||||| 752df77d3
+    SessionCounts, SessionPresence, StreamingGuard, active_pids_dir, active_session_ids,
+    find_active_session_id_by_pid, internal_pids_dir, mark_streaming, register_active_pid,
+    session_counts, session_is_internal, session_presence, set_session_internal,
+    streaming_pids_dir, unmark_streaming, unregister_active_pid, user_session_counts,
+    user_session_presence,
+=======
+    SessionCounts, SessionPresence, StreamingGuard, active_pids_dir, active_session_ids,
+    find_active_session_id_by_pid, internal_pids_dir, mark_streaming, prune_active_pids_owned_by,
+    register_active_pid, session_counts, session_is_internal, session_presence,
+    set_session_internal, streaming_pids_dir, streaming_session_ids, unmark_streaming,
+    unregister_active_pid, user_session_counts, user_session_presence,
+>>>>>>> origin/feat/desktop-canvas-journal
 };
 
 mod session_lease;
@@ -99,7 +113,12 @@ pub use session_lease::{
     session_leases_dir, write_session_lease,
 };
 
+<<<<<<< HEAD
 /// Serialize this crate's tests that mutate `KCODE_HOME`.
+||||||| 752df77d3
+=======
+/// Serialize this crate's tests that mutate `JCODE_HOME`.
+>>>>>>> origin/feat/desktop-canvas-journal
 #[cfg(test)]
 pub(crate) fn test_jcode_home_lock() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -112,13 +131,81 @@ pub(crate) fn test_jcode_home_lock() -> std::sync::MutexGuard<'static, ()> {
 /// - macOS: `$TMPDIR` (per-user, e.g. `/var/folders/xx/.../T/`)
 /// - Fallback: `std::env::temp_dir()`
 ///
+<<<<<<< HEAD
 /// Can be overridden with `$KCODE_RUNTIME_DIR`.
+||||||| 752df77d3
+/// Can be overridden with `$JCODE_RUNTIME_DIR`.
+=======
+/// Can be overridden with `$JCODE_RUNTIME_DIR` (or `$KCODE_RUNTIME_DIR` for a
+/// kcode binary; each product reads only its own override).
+>>>>>>> origin/feat/desktop-canvas-journal
 pub fn runtime_dir() -> PathBuf {
+<<<<<<< HEAD
     if let Ok(dir) = std::env::var("KCODE_RUNTIME_DIR") {
         let path = PathBuf::from(dir);
         if product_paths::require_kcode_path(&path).is_ok() {
             return path;
         }
+||||||| 752df77d3
+    if let Ok(dir) = std::env::var("JCODE_RUNTIME_DIR") {
+        return PathBuf::from(dir);
+=======
+    runtime_dir_for_product(product_slug())
+}
+
+/// Canonical product slug for the running binary: `kcode` or `jcode`.
+///
+/// Both products are built from this source tree but they must not share
+/// runtime state: a kcode process binding, probing, or reaping jcode's daemon
+/// socket would let one product wedge the other. The slug is derived from the
+/// *invoked* program name (`argv[0]`), which keeps the decision local to the
+/// binary the operator actually ran rather than to whatever name a build
+/// happened to use.
+///
+/// Anything that is not recognisably kcode stays `jcode`, so existing installs,
+/// tests, helper binaries, and old callers keep the historical paths.
+pub fn product_slug() -> &'static str {
+    static SLUG: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    SLUG.get_or_init(|| {
+        let invoked = std::env::args_os().next().map(PathBuf::from);
+        let program = invoked.or_else(|| std::env::current_exe().ok());
+        let name = program
+            .as_deref()
+            .and_then(Path::file_stem)
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("jcode");
+        product_slug_from_program(name)
+    })
+}
+
+/// Map an invoked program name (with or without an `.exe`-style extension) to
+/// its product slug.
+///
+/// Only the product a binary belongs to is inferred, never a new arbitrary
+/// slug: names such as `kcode`, `kcode-dev`, or `kcode_0.93` all mean the kcode
+/// product, and every other name means jcode.
+pub fn product_slug_from_program(program: &str) -> &'static str {
+    let stem = Path::new(program)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(program);
+    let normalized = stem.to_ascii_lowercase();
+    if normalized == "kcode"
+        || normalized.starts_with("kcode-")
+        || normalized.starts_with("kcode_")
+        || normalized.starts_with("kcode.")
+    {
+        "kcode"
+    } else {
+        "jcode"
+    }
+}
+
+/// Runtime directory for an explicit product slug (see [`product_slug`]).
+pub fn runtime_dir_for_product(product: &str) -> PathBuf {
+    if let Ok(dir) = std::env::var(runtime_dir_env_var(product)) {
+        return PathBuf::from(dir);
+>>>>>>> origin/feat/desktop-canvas-journal
     }
     if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR") {
         let path = PathBuf::from(dir);
@@ -133,13 +220,29 @@ pub fn runtime_dir() -> PathBuf {
         }
     }
 
-    let dir = fallback_runtime_dir();
+    let dir = fallback_runtime_dir(product);
     ensure_private_runtime_dir(&dir);
     dir
 }
 
+<<<<<<< HEAD
 fn fallback_runtime_dir() -> PathBuf {
     std::env::temp_dir().join(format!("kcode-{}", runtime_user_discriminator()))
+||||||| 752df77d3
+fn fallback_runtime_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("jcode-{}", runtime_user_discriminator()))
+=======
+/// Environment variable that overrides the runtime directory for `product`.
+///
+/// Product-scoped on purpose: an inherited `JCODE_RUNTIME_DIR` must not move a
+/// kcode binary onto jcode's runtime state.
+pub fn runtime_dir_env_var(product: &str) -> String {
+    format!("{}_RUNTIME_DIR", product.to_ascii_uppercase())
+}
+
+fn fallback_runtime_dir(product: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("{product}-{}", runtime_user_discriminator()))
+>>>>>>> origin/feat/desktop-canvas-journal
 }
 
 #[cfg(unix)]
@@ -216,14 +319,30 @@ pub fn logs_dir() -> Result<PathBuf> {
 /// such as swarm plans and member records, belongs here instead: it resolves
 /// to `~/.kcode/state` (respecting `KCODE_HOME`).
 ///
+<<<<<<< HEAD
 /// When `KCODE_RUNTIME_DIR` is set (tests and sandboxed temp servers), it
 /// takes precedence so isolated runs never touch the real jcode home.
+||||||| 752df77d3
+/// When `JCODE_RUNTIME_DIR` is set (tests and sandboxed temp servers), it
+/// takes precedence so isolated runs never touch the real jcode home.
+=======
+/// When `JCODE_RUNTIME_DIR` (or the kcode counterpart) is set, it takes
+/// precedence so isolated runs never touch the real product home.
+>>>>>>> origin/feat/desktop-canvas-journal
 pub fn durable_state_dir() -> PathBuf {
+<<<<<<< HEAD
     if let Ok(dir) = std::env::var("KCODE_RUNTIME_DIR") {
         let path = PathBuf::from(dir);
         if product_paths::require_kcode_path(&path).is_ok() {
             return path.join("durable-state");
         }
+||||||| 752df77d3
+    if let Ok(dir) = std::env::var("JCODE_RUNTIME_DIR") {
+        return PathBuf::from(dir).join("durable-state");
+=======
+    if let Ok(dir) = std::env::var(runtime_dir_env_var(product_slug())) {
+        return PathBuf::from(dir).join("durable-state");
+>>>>>>> origin/feat/desktop-canvas-journal
     }
     match jcode_dir() {
         Ok(dir) => dir.join("state"),
@@ -566,11 +685,28 @@ fn write_json_inner<T: Serialize + ?Sized>(
     durable: bool,
     secret: bool,
 ) -> Result<()> {
-    let bytes = serde_json::to_vec(value)?;
-    write_bytes_inner(path, &bytes, durable, secret)
+    // Serialize directly into the atomic temporary file. Materializing the
+    // entire JSON document first duplicates large transcripts and picker indexes
+    // on every save and leaves those transient allocations in allocator arenas.
+    write_atomic_inner(path, durable, secret, |writer| {
+        serde_json::to_writer(writer, value)?;
+        Ok(())
+    })
 }
 
 fn write_bytes_inner(path: &Path, bytes: &[u8], durable: bool, secret: bool) -> Result<()> {
+    write_atomic_inner(path, durable, secret, |writer| {
+        writer.write_all(bytes)?;
+        Ok(())
+    })
+}
+
+fn write_atomic_inner(
+    path: &Path,
+    durable: bool,
+    secret: bool,
+    write: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> Result<()>,
+) -> Result<()> {
     if let Some(parent) = path.parent() {
         ensure_dir(parent)?;
         if secret {
@@ -592,7 +728,7 @@ fn write_bytes_inner(path: &Path, bytes: &[u8], durable: bool, secret: bool) -> 
             jcode_core::fs::set_permissions_owner_only(&tmp_path)?;
         }
         let mut writer = std::io::BufWriter::new(file);
-        writer.write_all(bytes)?;
+        write(&mut writer)?;
         let file = writer
             .into_inner()
             .map_err(|e| anyhow::anyhow!("flush failed: {}", e))?;
@@ -654,6 +790,9 @@ fn write_bytes_inner(path: &Path, bytes: &[u8], durable: bool, secret: bool) -> 
 
     result
 }
+
+#[cfg(test)]
+mod atomic_write_tests;
 
 pub enum StorageRecoveryEvent<'a> {
     CorruptPrimary {

@@ -2,7 +2,7 @@
  * Opt-in acceptance check using the real SDK, private daemon, bridge, provider,
  * and bash tool. Requires a working provider login. No mocks or shared daemon.
  *
- * Usage: node sdk/typescript/test/live-text-framing.mjs ./target/selfdev/kcode
+ * Usage: node sdk/typescript/test/live-text-framing.mjs ./target/selfdev/jcode
  * Optional: KCODE_SDK_TEST_MODEL (defaults to the daemon's chosen route).
  */
 import assert from "node:assert/strict";
@@ -11,11 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import { JcodeClient } from "../dist/index.js";
 
-// `target/selfdev/kcode` is the binary cargo actually produces; the pre-rebrand
-// `jcode` spelling both pointed at a file that does not exist and named a path
-// segment `assertKcodePath` rejects outright.
-const binary = path.resolve(process.argv[2] ?? "target/selfdev/kcode");
-const workingDir = fs.mkdtempSync(path.join(process.env.KCODE_SCRATCH_DIR ?? os.tmpdir(), "kcode-guy-live-"));
+const binary = path.resolve(process.argv[2] ?? "target/selfdev/jcode");
+const workingDir = fs.mkdtempSync(path.join(process.env.KCODE_SCRATCH_DIR ?? os.tmpdir(), "guy-live-"));
 const client = await JcodeClient.launch({
   binary,
   workingDir,
@@ -23,9 +20,6 @@ const client = await JcodeClient.launch({
   inheritStderr: true,
   wakeMode: "external",
   env: {
-    // The daemon reads KCODE_-prefixed knobs; the pre-rebrand JCODE_ spellings
-    // were inert, so this instance quietly ran with telemetry, memory, and the
-    // caller's selected provider still enabled.
     KCODE_NO_TELEMETRY: "1",
     KCODE_MEMORY_ENABLED: "0",
     KCODE_MEMORY_SIDECAR_ENABLED: "0",

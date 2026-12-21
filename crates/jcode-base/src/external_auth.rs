@@ -818,6 +818,7 @@ mod rerun_safety_tests {
 
     impl TempHome {
         fn new() -> Self {
+<<<<<<< HEAD
             let dir = crate::test_temp::tempdir().unwrap();
             let prev = std::env::var_os("KCODE_HOME");
             crate::env::set_var("KCODE_HOME", dir.path());
@@ -832,6 +833,23 @@ mod rerun_safety_tests {
             match self.prev.take() {
                 Some(value) => crate::env::set_var("KCODE_HOME", value),
                 None => crate::env::remove_var("KCODE_HOME"),
+||||||| 752df77d3
+=======
+            let dir = tempfile::TempDir::new().unwrap();
+            let prev = std::env::var_os("JCODE_HOME");
+            crate::env::set_var("JCODE_HOME", dir.path());
+            crate::config::invalidate_config_cache();
+            auth::AuthStatus::invalidate_cache();
+            Self { _dir: dir, prev }
+        }
+    }
+
+    impl Drop for TempHome {
+        fn drop(&mut self) {
+            match self.prev.take() {
+                Some(value) => crate::env::set_var("JCODE_HOME", value),
+                None => crate::env::remove_var("JCODE_HOME"),
+>>>>>>> origin/feat/desktop-canvas-journal
             }
             crate::config::invalidate_config_cache();
             auth::AuthStatus::invalidate_cache();
