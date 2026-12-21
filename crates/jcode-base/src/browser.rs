@@ -1241,6 +1241,16 @@ pub fn is_browser_running(kind: BrowserKind) -> bool {
     }
 }
 
+/// Whether the specific pid still runs a process of `kind`. Used by the
+/// browser launch tests to distinguish a live browser from an unreaped
+/// zombie that still carries the browser's `/proc/<pid>/comm` name.
+#[cfg(target_os = "linux")]
+fn linux_browser_process_matches(kind: BrowserKind, pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .is_ok_and(|comm| kind.process_names().contains(&comm.trim()))
+        && crate::platform::is_process_running(pid)
+}
+
 /// Launch Firefox detached, without any install prompt. Returns whether a
 /// launch was started (not whether Firefox finished starting).
 fn launch_firefox_detached() -> bool {
