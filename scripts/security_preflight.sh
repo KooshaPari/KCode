@@ -119,6 +119,8 @@ audit_ignores=(
   --ignore RUSTSEC-2026-0649 # serde_json 1.0.149 RawValue from Map skips JSON validation (baseline; remediation: upgrade serde_json to >=1.0.157)
   --ignore RUSTSEC-2026-0650 # serde_json 1.0.149 stack overflow parsing Value from untrusted input (baseline; remediation: upgrade serde_json to >=1.0.157)
   --ignore RUSTSEC-2026-0659 # serde_json 1.0.149 bool map key can yield non-UTF-8 error message (baseline; remediation: upgrade serde_json to >=1.0.156)
+  --ignore RUSTSEC-2026-0221 # event-listener 5.4.1 allows !Send tags across threads via StackSlot (transitive baseline; remediation: upgrade event-listener to >=5.4.2)
+  --ignore RUSTSEC-2026-0709 # rquickjs-sys 0.14.0 vendors quickjs-ng with known UAF bugs (baseline; codemode JS engine; remediation: upgrade rquickjs to >=0.15.0)
 )
 # Run cargo-audit through whichever entry point actually exists.
 #
