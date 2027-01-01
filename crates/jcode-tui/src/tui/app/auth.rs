@@ -2697,7 +2697,7 @@ impl App {
                 if selected.is_empty() {
                     self.push_display_message(DisplayMessage::system(
                         "Skipped external login import. Run `/login` anytime to choose a provider."
-                            .to_string(),
+                            .into(),
                     ));
                     self.set_status_notice("Login: auto import skipped");
                     return;
@@ -2719,18 +2719,14 @@ impl App {
                             for (provider, method) in &outcome.imported_auth_labels {
                                 crate::telemetry::record_auth_success(provider, method);
                             }
-                            let imported_provider = if outcome.imported > 0 {
-                                crate::auth::lifecycle::preferred_frontier_auth_provider(
-                                    &crate::auth::AuthStatus::check_fast(),
-                                )
+                            use crate::auth::lifecycle::preferred_frontier_auth_provider as frontier;
+                            let imported_provider = (outcome.imported > 0)
+                                .then(|| frontier(&crate::auth::AuthStatus::check_fast()))
+                                .flatten()
                                 .or_else(|| outcome.preferred_activation_provider())
-                                .unwrap_or("auto-import")
-                                .to_string()
-                            } else {
-                                "auto-import".to_string()
-                            };
+                                .unwrap_or("auto-import");
                             Bus::global().publish(BusEvent::LoginCompleted(LoginCompleted {
-                                provider: imported_provider,
+                                provider: imported_provider.to_string(),
                                 success: outcome.imported > 0,
                                 message: outcome.render_markdown(),
                             }));
