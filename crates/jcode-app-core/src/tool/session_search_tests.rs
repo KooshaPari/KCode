@@ -326,8 +326,7 @@ fn session_search_prefers_todo_plan_title_over_prompt_title() {
         );
 
         let plan = crate::todo::TodoPlan {
-            title: Some("Bootstrap rust-kernel Repository".to_string()),
-            user_intention: Some("Scaffold a Rust framekernel".to_string()),
+            user_intention: Some("Bootstrap rust-kernel Repository".to_string()),
             ..Default::default()
         };
         crate::todo::save_plan(&session.id, &plan).expect("save todo plan");

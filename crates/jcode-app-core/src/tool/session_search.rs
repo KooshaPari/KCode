@@ -6,7 +6,7 @@
 //! - snapshot + journal persistence is searched so recent messages are visible
 //! - results are grouped by session by default to avoid duplicate floods
 
-use super::session_search_index::{self, IndexFileSpec};
+use super::session_search_index::{self, IndexFileSpec, jcode_session_title};
 use super::{Tool, ToolContext, ToolOutput};
 use crate::message::ContentBlock;
 use crate::session::{Session, StoredMessage, session_journal_path_from_snapshot};
@@ -1520,13 +1520,12 @@ fn append_session_results(
         return;
     }
 
-    let todo_title = crate::todo::load_session_title(&session.id);
-    let display_title = jcode_session_display_title(session, todo_title.as_deref());
+    let display_title = jcode_session_title(session);
 
     if role_filter_allows_metadata(options)
         && session_datetime_matches(session.updated_at, options.after, options.before)
         && let Some(match_score) =
-            score_message_match(&metadata_text(session, display_title.as_deref()), query)
+            score_message_match(&metadata_text(session, &display_title), query)
     {
         results.push(SearchResult {
             source: "jcode".to_string(),
@@ -1605,24 +1604,7 @@ fn append_session_results(
     }
 }
 
-fn jcode_session_display_title(session: &Session, todo_title: Option<&str>) -> Option<String> {
-    fn non_empty(value: Option<&str>) -> Option<&str> {
-        value.map(str::trim).filter(|value| !value.is_empty())
-    }
-
-    non_empty(session.custom_title.as_deref())
-        .or_else(|| {
-            session
-                .saved
-                .then(|| non_empty(session.save_label.as_deref()))
-                .flatten()
-        })
-        .or_else(|| non_empty(todo_title))
-        .or_else(|| non_empty(session.title.as_deref()))
-        .map(ToOwned::to_owned)
-}
-
-fn metadata_text(session: &Session, display_title: Option<&str>) -> String {
+fn metadata_text(session: &Session, display_title: &Option<String>) -> String {
     let mut fields = vec![
         format!("Session ID: {}", session.id),
         format!("Updated: {}", format_datetime(session.updated_at)),
@@ -1636,7 +1618,7 @@ fn metadata_text(session: &Session, display_title: Option<&str>) -> String {
         fields.push(format!("Title: {title}"));
     }
     if let Some(generated_title) = &session.title
-        && Some(generated_title.as_str()) != display_title
+        && Some(generated_title.as_str()) != display_title.as_deref()
     {
         fields.push(format!("Generated title: {generated_title}"));
     }
@@ -1646,13 +1628,6 @@ fn metadata_text(session: &Session, display_title: Option<&str>) -> String {
     if let Some(save_label) = &session.save_label {
         fields.push(format!("Save label: {save_label}"));
     }
-    if let Some(provider_key) = &session.provider_key {
-        fields.push(format!("Provider: {provider_key}"));
-    }
-    if let Some(model) = &session.model {
-        fields.push(format!("Model: {model}"));
-    }
-
     fields.join("\n")
 }
 

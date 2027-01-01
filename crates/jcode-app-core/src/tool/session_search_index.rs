@@ -17,10 +17,38 @@
 //! with a ~2-3% false-positive rate, and membership probes are O(k) instead
 //! of O(log n).
 
+use crate::session::Session;
 use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+
+/// Resolve the display title for a jcode session, preferring an explicit
+/// custom title, then a saved bookmark label, then the todo plan's title hint,
+/// and finally the generated prompt title.
+pub(super) fn jcode_session_title(session: &Session) -> Option<String> {
+    session_display_title(
+        session,
+        crate::todo::load_session_title(&session.id).as_deref(),
+    )
+}
+
+fn session_display_title(session: &Session, todo_title: Option<&str>) -> Option<String> {
+    fn non_empty(value: Option<&str>) -> Option<&str> {
+        value.map(str::trim).filter(|value| !value.is_empty())
+    }
+
+    non_empty(session.custom_title.as_deref())
+        .or_else(|| {
+            session
+                .saved
+                .then(|| non_empty(session.save_label.as_deref()))
+                .flatten()
+        })
+        .or_else(|| non_empty(todo_title))
+        .or_else(|| non_empty(session.title.as_deref()))
+        .map(ToOwned::to_owned)
+}
 
 /// Tokens longer than this are dropped from the index (they are almost always
 /// hashes or base64 blobs). Query terms longer than this match every entry so
