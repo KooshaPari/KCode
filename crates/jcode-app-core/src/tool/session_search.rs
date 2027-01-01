@@ -6,7 +6,7 @@
 //! - snapshot + journal persistence is searched so recent messages are visible
 //! - results are grouped by session by default to avoid duplicate floods
 
-use super::session_search_index::{self, IndexFileSpec};
+use super::session_search_index::{self, IndexFileSpec, jcode_session_title};
 use super::{Tool, ToolContext, ToolOutput};
 use crate::message::ContentBlock;
 use crate::session::{Session, StoredMessage, session_journal_path_from_snapshot};
@@ -1520,15 +1520,18 @@ fn append_session_results(
         return;
     }
 
+    let display_title = jcode_session_title(session);
+
     if role_filter_allows_metadata(options)
         && session_datetime_matches(session.updated_at, options.after, options.before)
-        && let Some(match_score) = score_message_match(&metadata_text(session), query)
+        && let Some(match_score) =
+            score_message_match(&metadata_text(session, &display_title), query)
     {
         results.push(SearchResult {
             source: "jcode".to_string(),
             session_id: session.id.clone(),
             short_name: session.short_name.clone(),
-            title: session.display_title().map(ToOwned::to_owned),
+            title: display_title.clone(),
             working_dir: session.working_dir.clone(),
             provider_key: session.provider_key.clone(),
             model: session.model.clone(),
@@ -1582,7 +1585,7 @@ fn append_session_results(
             source: "jcode".to_string(),
             session_id: session.id.clone(),
             short_name: session.short_name.clone(),
-            title: session.display_title().map(ToOwned::to_owned),
+            title: display_title.clone(),
             working_dir: session.working_dir.clone(),
             provider_key: session.provider_key.clone(),
             model: session.model.clone(),
@@ -1601,7 +1604,7 @@ fn append_session_results(
     }
 }
 
-fn metadata_text(session: &Session) -> String {
+fn metadata_text(session: &Session, display_title: &Option<String>) -> String {
     let mut fields = vec![
         format!("Session ID: {}", session.id),
         format!("Updated: {}", format_datetime(session.updated_at)),
@@ -1611,12 +1614,11 @@ fn metadata_text(session: &Session) -> String {
     if let Some(short_name) = &session.short_name {
         fields.push(format!("Short name: {short_name}"));
     }
-    if let Some(title) = session.display_title() {
+    if let Some(title) = display_title {
         fields.push(format!("Title: {title}"));
     }
     if let Some(generated_title) = &session.title
-        && session.custom_title.is_some()
-        && Some(generated_title.as_str()) != session.display_title()
+        && Some(generated_title.as_str()) != display_title.as_deref()
     {
         fields.push(format!("Generated title: {generated_title}"));
     }
@@ -1626,13 +1628,6 @@ fn metadata_text(session: &Session) -> String {
     if let Some(save_label) = &session.save_label {
         fields.push(format!("Save label: {save_label}"));
     }
-    if let Some(provider_key) = &session.provider_key {
-        fields.push(format!("Provider: {provider_key}"));
-    }
-    if let Some(model) = &session.model {
-        fields.push(format!("Model: {model}"));
-    }
-
     fields.join("\n")
 }
 
