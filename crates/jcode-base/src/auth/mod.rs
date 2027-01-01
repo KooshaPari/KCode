@@ -74,8 +74,7 @@ const AUTH_STATUS_FAST_CACHE_TTL_SECS: u64 = 60;
 ///
 /// Lets downstream caches (notably the TUI's prepared-header cache) key on
 /// "have credentials changed" without re-running the expensive probes
-/// themselves, so a credential change repaints immediately instead of waiting
-/// out an unrelated TTL.
+/// themselves, so a credential change repaints immediately instead of waiting out an unrelated TTL.
 static AUTH_STATUS_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Current auth-status generation; see [`AUTH_STATUS_GENERATION`].
@@ -493,14 +492,15 @@ impl AuthStatus {
     }
 
     pub fn has_any_untrusted_external_auth() -> bool {
+        use crate::auth::claude::has_unconsented_external_auth as ext;
         crate::auth::codex::has_unconsented_legacy_credentials()
-            || crate::auth::claude::has_unconsented_external_auth().is_some()
+            || ext().is_some()
+            || crate::auth::claude::has_unconsented_native_auth()
             || crate::auth::external::has_any_unconsented_external_auth()
             || crate::auth::gemini::has_unconsented_cli_auth()
             || crate::auth::copilot::has_unconsented_external_auth().is_some()
             || crate::auth::cursor::has_unconsented_external_auth().is_some()
     }
-
     pub fn state_for_key(&self, key: LoginProviderAuthStateKey) -> AuthState {
         match key {
             LoginProviderAuthStateKey::ExternalImport => {

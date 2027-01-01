@@ -17,10 +17,8 @@ use std::sync::Arc;
 
 impl App {
     pub(super) fn open_auth_browser(url: &str) -> bool {
-        // Honors --no-browser/NO_BROWSER/KCODE_NO_BROWSER and never opens real
-        // browser windows from test binaries (login flows are exercised by TUI
-        // tests; without this guard a test run pops OAuth pages on the
-        // developer's desktop).
+        // Honors --no-browser/NO_BROWSER/KCODE_NO_BROWSER; never opens browser
+        // windows from test binaries (which would pop OAuth pages).
         super::helpers::open_path_or_url_detached(url).is_ok()
     }
 
@@ -118,27 +116,18 @@ impl App {
                 model.note
             ));
         }
-
-        message.push_str("\nBilling\n\n");
-        message.push_str("  - Set the monthly spending limit you control in your Jcode account\n");
-        message.push_str("  - Email and account warnings are sent at usage milestones\n");
-        message.push_str("  - Warning milestones do not rate limit hosted requests\n");
-        message.push_str("  - Charges begin at $20, then use progressively larger tranches\n");
-        message.push_str("  - Any unbilled remainder is collected at your limit or month end\n");
-
-        if configured_key {
-            message.push_str("\nFetching hosted usage and spending limit...");
+        #[allow(clippy::useless_concat)] message.push_str(concat!("\nBilling\n\n  - Set the monthly spending limit you control in your Jcode account\n  - Email and account warnings are sent at usage milestones\n  - Warning milestones do not rate limit hosted requests\n  - Charges begin at $20, then use progressively larger tranches\n  - Any unbilled remainder is collected at your limit or month end\n"));
+        let next = if configured_key {
+            "\nFetching usage and spending limit..."
         } else {
-            message.push_str(
-                "\nLog in with /login jcode to set a spending limit and connect hosted models.",
-            );
-        }
+            "\nLog in with /login jcode to set a limit and connect models."
+        };
+        message.push_str(next);
 
         self.push_display_message(DisplayMessage::system(message));
 
-        // With credentials present, fetch live account status (/v1/me) in the
-        // background and surface it via a UiActivity card. Short timeout keeps
-        // this responsive; offline failures degrade to a quiet log line.
+        // Fetch live account status (/v1/me) in the background; offline failures
+        // degrade quietly.
         if configured_key {
             let session_id = self.session.id.clone();
             if let Ok(handle) = tokio::runtime::Handle::try_current() {
@@ -910,9 +899,7 @@ impl App {
             Some(callback_available),
         );
 
-        // Spawn the loopback waiter. On success it publishes LoginCompleted just
-        // like the manual paste path, so onboarding and account UI react
-        // identically.
+        // Spawn loopback waiter; publishes LoginCompleted on success.
         if let (Some(listener), true) = (callback_listener, callback_available) {
             let verifier_clone = verifier.clone();
             let label_clone = label.to_string();
@@ -1024,7 +1011,7 @@ impl App {
                     "Switched to Anthropic account {}.",
                     label
                 )));
-                // Keep account-sensitive UI state in sync immediately.
+                // Sync account-sensitive UI state immediately.
                 crate::auth::AuthStatus::invalidate_cache();
                 self.set_context_limit_and_sync_budget(self.provider.context_window());
             }
@@ -2694,6 +2681,13 @@ impl App {
                     }
                 };
 
+                if selected.is_empty() {
+                    let skipped = String::from("Skipped external login import; use `/login`");
+                    self.push_display_message(DisplayMessage::system(skipped));
+                    self.set_status_notice("Login: auto import skipped");
+                    return;
+                }
+
                 self.set_status_notice("Login: importing approved sources...");
                 tokio::spawn(async move {
                     match crate::external_auth::run_external_auth_auto_import_candidates(
@@ -2710,8 +2704,14 @@ impl App {
                             for (provider, method) in &outcome.imported_auth_labels {
                                 crate::telemetry::record_auth_success(provider, method);
                             }
+                            use crate::auth::lifecycle::preferred_frontier_auth_provider as frontier;
+                            let imported_provider = (outcome.imported > 0)
+                                .then(|| frontier(&crate::auth::AuthStatus::check_fast()))
+                                .flatten()
+                                .or_else(|| outcome.preferred_activation_provider())
+                                .unwrap_or("auto-import");
                             Bus::global().publish(BusEvent::LoginCompleted(LoginCompleted {
-                                provider: "auto-import".to_string(),
+                                provider: imported_provider.to_string(),
                                 success: outcome.imported > 0,
                                 message: outcome.render_markdown(),
                             }));

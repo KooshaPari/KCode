@@ -48,7 +48,10 @@ const LARGE_FRAME_BYTES: usize = 256 * 1024;
 
 fn release_large_frame(buffer: &mut Vec<u8>) {
     if buffer.capacity() > LARGE_FRAME_BYTES {
-        *buffer = Vec::new();
+        #[allow(clippy::new_instead_of_clear)]
+        {
+            *buffer = Vec::new();
+        }
         allocator::trim();
     }
 }
