@@ -231,7 +231,7 @@ fn render_cell(
 
     if fixed + title_w + min_dashes + badge_w + 1 > box_width {
         // No room for the badge; drop it and give the title the space.
-        badge = String::new();
+        badge.clear();
         badge_w = 0;
         let title_budget = box_width.saturating_sub(fixed + min_dashes).max(1);
         title_text = truncate_w(&title_raw, title_budget);

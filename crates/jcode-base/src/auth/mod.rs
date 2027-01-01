@@ -74,8 +74,7 @@ const AUTH_STATUS_FAST_CACHE_TTL_SECS: u64 = 60;
 ///
 /// Lets downstream caches (notably the TUI's prepared-header cache) key on
 /// "have credentials changed" without re-running the expensive probes
-/// themselves, so a credential change repaints immediately instead of waiting
-/// out an unrelated TTL.
+/// themselves, so a credential change repaints immediately instead of waiting out an unrelated TTL.
 static AUTH_STATUS_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Current auth-status generation; see [`AUTH_STATUS_GENERATION`].

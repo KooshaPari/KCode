@@ -1,11 +1,7 @@
 //! External-auth-source review and auto-import flow.
 //!
-//! Discovers credentials left behind by other tools (Claude Code, Codex,
-//! Copilot, Cursor, Gemini CLI, ...), asks the user to approve trusting them,
-//! and imports approved sources. This is provider/auth domain logic that
-//! depends only on core modules (`auth`, `config`, `provider`,
-//! `provider_catalog`), so it lives in the core layer and can be driven by
-//! both the CLI login flow and the TUI auth UI.
+//! Discovers and imports credentials from neighboring tools using core modules
+//! only, so both the CLI login flow and the TUI auth UI can drive it.
 
 use anyhow::Result;
 use std::io::{self, IsTerminal, Write};
@@ -63,8 +59,7 @@ enum ExternalAuthReviewAction {
     SharedExternal(auth::external::ExternalAuthSource),
     CodexLegacy,
     ClaudeCode,
-    /// Claude Code's native credentials (macOS Keychain item or
-    /// `CLAUDE_CODE_OAUTH_TOKEN` env var), which have no stable on-disk path.
+    /// Claude Code's native credentials (Keychain or env var), with no stable path.
     ClaudeCodeNative,
     GeminiCli,
     Copilot(auth::copilot::ExternalCopilotAuthSource),
@@ -90,9 +85,7 @@ impl ExternalAuthReviewCandidate {
         &self.source_name
     }
 
-    /// Canonical Jcode provider ids (`claude`, `openai`, ...) this source would
-    /// sign in, matching `jcode auth status --json` ids. Lets a UI tell which
-    /// detected logins Jcode already has.
+    /// Canonical provider ids this source would sign in, as in `auth status --json`.
     pub fn provider_ids(&self) -> Vec<&'static str> {
         self.provider_summary
             .split(',')
@@ -105,9 +98,7 @@ impl ExternalAuthReviewCandidate {
         &self.path
     }
 
-    /// Build a synthetic candidate for tests / UI fixtures. The resulting
-    /// candidate points at the legacy Codex action so it can be summarized and
-    /// rendered, but is not expected to actually import successfully.
+    /// Build a synthetic legacy Codex candidate for tests / UI fixtures only.
     #[doc(hidden)]
     pub fn fixture(provider_summary: impl Into<String>, source_name: impl Into<String>) -> Self {
         Self {
@@ -120,14 +111,8 @@ impl ExternalAuthReviewCandidate {
 }
 
 impl ExternalAuthReviewCandidate {
-    /// Coarse telemetry `(provider, method)` labels for the providers this
-    /// candidate activates on a successful import. Used by the onboarding flow
-    /// to record `auth_success` so auto-imported logins show up in the
-    /// activation funnel (they previously did not, because auto-import never
-    /// flows through the manual `pending_login` telemetry path).
-    ///
-    /// The method is reported as `"import"` so import-driven activation can be
-    /// distinguished from manual login in the funnel.
+    /// Coarse `(provider, method)` telemetry labels for providers activated on
+    /// import; method is `"import"` to distinguish from manual login.
     pub fn telemetry_auth_labels(&self) -> Vec<(&'static str, &'static str)> {
         const METHOD: &str = "import";
         match &self.action {
@@ -149,9 +134,7 @@ impl ExternalAuthReviewCandidate {
     }
 }
 
-/// Map a human-facing provider label (as produced by
-/// [`auth::external::source_provider_labels`]) to the canonical telemetry
-/// provider id used by the activation funnel.
+/// Map a human-facing provider label to the canonical telemetry provider id.
 fn telemetry_provider_id_for_label(label: &str) -> Option<&'static str> {
     provider_id_for_label(label).filter(|id| *id != "cursor")
 }
@@ -173,18 +156,13 @@ fn provider_id_for_label(label: &str) -> Option<&'static str> {
 pub struct ExternalAuthAutoImportOutcome {
     pub imported: usize,
     pub messages: Vec<String>,
-    /// Coarse `(provider, method)` telemetry labels for each provider that was
-    /// successfully imported, so callers can record `auth_success` for the
-    /// activation funnel. May contain more entries than `imported` when a
-    /// single source carries multiple providers.
+    /// Coarse `(provider, method)` labels for imported providers.
     pub imported_auth_labels: Vec<(&'static str, &'static str)>,
 }
 
 impl ExternalAuthAutoImportOutcome {
-    /// Provider to activate after a successful multi-source import. This mirrors
-    /// jcode's global provider preference: Anthropic first, then OpenAI, followed
-    /// by the remaining supported providers. The precise OAuth/API-key variant
-    /// is resolved from `AuthStatus` by the caller when possible.
+    /// Provider to activate after a successful multi-source import (mirrors
+    /// jcode's global preference; variant resolved from `AuthStatus` by caller).
     pub fn preferred_activation_provider(&self) -> Option<&'static str> {
         const ORDER: &[&str] = &[
             "claude",
@@ -251,8 +229,7 @@ impl ExternalAuthAutoImportOutcome {
     }
 }
 
-/// Logins from other tools that jcode could import and has not been told to
-/// trust yet. This is what first-run onboarding offers.
+/// Logins from other tools jcode could import but has not yet been told to trust.
 pub fn pending_external_auth_review_candidates() -> Result<Vec<ExternalAuthReviewCandidate>> {
     Ok(detected_external_auth_review_candidates()?
         .into_iter()
@@ -260,11 +237,8 @@ pub fn pending_external_auth_review_candidates() -> Result<Vec<ExternalAuthRevie
         .collect())
 }
 
-/// Every importable login from another tool on this machine, whether or not
-/// jcode already trusts it. This is what a brand-new jcode install would find,
-/// so onboarding rehearsals use it to show the real first-run screen on a
-/// machine where jcode is already set up. Importing an already-trusted
-/// candidate is a no-op, so offering these is safe.
+/// Every importable login from another tool, trusted or not (rehearsals use
+/// these for first-run options; importing a trusted candidate is a no-op).
 pub fn detected_external_auth_review_candidates() -> Result<Vec<ExternalAuthReviewCandidate>> {
     let mut candidates = Vec::new();
 
@@ -432,9 +406,7 @@ fn prompt_to_review_external_auth_sources(
     parse_external_auth_review_selection(&input, candidates.len())
 }
 
-/// Whether jcode already trusts this candidate's source. Imports use this to
-/// stay idempotent: re-running onboarding (or importing again) must never undo
-/// or duplicate a decision the user already made.
+/// Whether jcode already trusts this candidate's source (idempotency guard).
 fn external_auth_review_candidate_trusted(candidate: &ExternalAuthReviewCandidate) -> bool {
     use crate::config::Config;
     match candidate.action {
@@ -545,9 +517,7 @@ fn revoke_external_auth_review_candidate(candidate: &ExternalAuthReviewCandidate
     Ok(())
 }
 
-/// Render a human-friendly note about how soon a token-based credential
-/// expires, used to tell the user when a re-login is likely needed without
-/// failing the import.
+/// Human-friendly note about how soon a token-based credential expires.
 fn token_freshness_note(expires_at_ms: i64) -> String {
     let now_ms = chrono::Utc::now().timestamp_millis();
     if expires_at_ms > 0 && expires_at_ms <= now_ms {
@@ -802,9 +772,7 @@ pub async fn run_external_auth_auto_import_candidates(
     Ok(outcome)
 }
 
-/// Whether Jcode already has a usable login for a canonical provider id, as
-/// returned by [`ExternalAuthReviewCandidate::provider_ids`]. API keys do not
-/// count for the OAuth providers, since importing an OAuth login adds to them.
+/// Whether Jcode has a usable login for a canonical provider id.
 pub fn provider_connected_in_jcode(status: &auth::AuthStatus, provider_id: &str) -> bool {
     use auth::AuthState::Available;
     match provider_id {
@@ -819,12 +787,9 @@ pub fn provider_connected_in_jcode(status: &auth::AuthStatus, provider_id: &str)
     }
 }
 
-/// Like [`run_external_auth_auto_import_candidates`], but never lets an
-/// imported source shadow a login Jcode already has. Connection state is
-/// re-read at import time, and any selected source that would touch an
-/// already connected provider is left alone. Those count as usable (the user
-/// asked for that login and Jcode has it), so re-running onboarding on a set-up
-/// install succeeds without asking the user to sign in again.
+/// Like [`run_external_auth_auto_import_candidates`], but never shadows an
+/// existing Jcode login; already-connected providers count as usable so
+/// re-running onboarding succeeds without re-signing in.
 pub async fn run_external_auth_import_candidates_preserving_existing(
     candidates: &[ExternalAuthReviewCandidate],
     selected: &[usize],
@@ -857,9 +822,8 @@ pub async fn run_external_auth_import_candidates_preserving_existing(
 }
 
 #[cfg(test)]
-mod rerun_safety_tests {
+mod external_auth_tests {
     use super::*;
-
     struct TempHome {
         _dir: tempfile::TempDir,
         prev: Option<std::ffi::OsString>,
@@ -1108,11 +1072,6 @@ mod rerun_safety_tests {
             outcome.messages
         );
     }
-}
-
-#[cfg(test)]
-mod render_markdown_tests {
-    use super::ExternalAuthAutoImportOutcome;
 
     #[test]
     fn empty_outcome_reports_nothing_imported() {

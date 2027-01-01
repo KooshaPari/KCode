@@ -218,11 +218,9 @@ fn build_file_diff_cache_entry(
                 DiffLineKind::Del => {
                     if !current_adds.is_empty() {
                         hunks.push(DiffHunk {
-                            dels: current_dels,
-                            adds: current_adds,
+                            dels: std::mem::take(&mut current_dels),
+                            adds: std::mem::take(&mut current_adds),
                         });
-                        current_dels = Vec::new();
-                        current_adds = Vec::new();
                     }
                     current_dels.push(dl.content.clone());
                 }
